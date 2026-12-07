@@ -1,0 +1,700 @@
+package br.com.softspend.app.network
+
+import android.util.Log
+import br.com.softspend.app.models.APIErrorResponse
+import br.com.softspend.app.models.AuthResponse
+import br.com.softspend.app.models.CampoRecusado
+import br.com.softspend.app.models.CicloCreateRequest
+import br.com.softspend.app.models.CicloResponse
+import br.com.softspend.app.models.CicloUpdateRequest
+import br.com.softspend.app.models.DiaLoteRequest
+import br.com.softspend.app.models.DiaSoftexResponse
+import br.com.softspend.app.models.EsqueciSenhaRequest
+import br.com.softspend.app.models.GastoCreateRequest
+import br.com.softspend.app.models.GastoUpdateRequest
+import br.com.softspend.app.models.GastosDiaResponse
+import br.com.softspend.app.models.EsqueciSenhaResponse
+import br.com.softspend.app.models.LoginRequest
+import br.com.softspend.app.models.LogoutRequest
+import br.com.softspend.app.models.RedefinirSenhaRequest
+import br.com.softspend.app.models.RefreshTokenRequest
+import br.com.softspend.app.models.RegisterRequest
+import java.io.IOException
+import java.util.Base64
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.toJavaDuration
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+
+// Espelho de `SoftexVamo/Network/NetworkManager.swift`. As regras da sessão
+// são as do iOS: `docs/refresh-token-janela-tolerancia.md` e
+// `docs/keychain-login.md` §1 e §2 do repositório SoftSpend.
+
+/**
+ * Esperas entre as tentativas de `/auth/refresh` quando a falha é transitória:
+ * 1 s antes da 2ª tentativa e 3 s antes da 3ª (3 tentativas no total). Cabe
+ * com folga na janela de 60 s em que o servidor aceita a réplica do mesmo
+ * refresh token.
+ */
+val esperasRefreshTransitorio: List<Duration> = listOf(1.seconds, 3.seconds)
+
+/**
+ * Falha que vale repetir o refresh: rede (timeout, sem conexão) ou 5xx.
+ * 401/403 e qualquer outro erro significam que o token não vale mais.
+ * Cancelamento não repete: quem cancelou não quer nova tentativa.
+ */
+fun ehFalhaTransitoriaDeRefresh(erro: Throwable): Boolean = when (erro) {
+    is CancellationException -> false
+    is IOException -> true
+    is APIError.ServerError -> erro.statusCode >= 500
+    else -> false
+}
+
+/**
+ * Falha do refresh que derruba a sessão. Não desloga: o `429` (o limitador
+ * recusa antes de a rota trocar o token, então o mesmo refresh continua
+ * valendo), o cancelamento, a conta trocada no meio e o login ilegível (esse
+ * desloga num ponto só, uma vez). Qualquer outro erro desloga.
+ */
+fun deveDeslogarAposFalhaDeRefresh(erro: Throwable): Boolean = when (erro) {
+    is CancellationException -> false
+    is APIError.SessaoTrocada -> false
+    is APIError.LoginIlegivel -> false
+    is APIError.ServerError -> erro.statusCode != 429
+    else -> true
+}
+
+/**
+ * Executa [operacao] e, se falhar de forma transitória, repete após cada
+ * espera de [esperas]. Erro não transitório, ou o da última tentativa, sobe.
+ *
+ * A operação reenvia sempre o MESMO refresh token: guardá-lo para tentar mais
+ * tarde não é seguro, porque depois de 60 s a réplica vira reuso e o servidor
+ * derruba todas as sessões da pessoa.
+ */
+suspend fun <T> repetindoSeTransitorio(
+    esperas: List<Duration>,
+    ehTransitorio: (Throwable) -> Boolean = ::ehFalhaTransitoriaDeRefresh,
+    dormir: suspend (Duration) -> Unit = { delay(it) },
+    operacao: suspend () -> T,
+): T {
+    val restantes = ArrayDeque(esperas)
+    while (true) {
+        try {
+            return operacao()
+        } catch (erro: Throwable) {
+            if (!ehTransitorio(erro) || restantes.isEmpty()) throw erro
+            dormir(restantes.removeFirst())
+        }
+    }
+}
+
+/**
+ * Renova o token e reenvia o pedido com o token novo. O reenvio fica FORA do
+ * `catch` da renovação: falha dele sobe intacta sem deslogar, porque o login
+ * renovado continua válido. Falha da renovação desloga (sem `/auth/logout`)
+ * só quando [deveDeslogarAposFalhaDeRefresh] manda; senão o erro sobe intacto.
+ */
+suspend fun <T> renovandoEReenviando(
+    renovar: suspend () -> String,
+    reenviar: suspend (String) -> T,
+    deslogar: () -> Unit,
+): T {
+    val token = try {
+        renovar()
+    } catch (erro: Throwable) {
+        if (!deveDeslogarAposFalhaDeRefresh(erro)) throw erro
+        deslogar()
+        throw APIError.Authentication()
+    }
+    return reenviar(token)
+}
+
+/**
+ * O `sub` (id do usuário) do payload de um JWT. Lê só o meio do token e **não
+ * confere a assinatura**: serve apenas para saber se dois tokens são da mesma
+ * conta, nunca para autorizar nada. Token ilegível ou sem `sub` devolve `null`.
+ */
+fun subDoJWT(token: String): String? {
+    val partes = token.split(".")
+    if (partes.size != 3) return null
+    var base64 = partes[1].replace('-', '+').replace('_', '/')
+    val resto = base64.length % 4
+    if (resto == 1) return null
+    if (resto > 0) base64 += "=".repeat(4 - resto)
+    return try {
+        val payload = Base64.getDecoder().decode(base64).decodeToString()
+        val sub = jsonDaAPI.parseToJsonElement(payload).jsonObject["sub"] as? JsonPrimitive
+        sub?.takeIf { it.isString }?.content?.takeIf { it.isNotEmpty() }
+    } catch (e: Exception) {
+        null
+    }
+}
+
+/** O que fazer com um `401` de um pedido que podia renovar o token. */
+sealed class DecisaoApos401 {
+    /** O cofre ainda tem o token enviado: renovar e reenviar. */
+    data object Renovar : DecisaoApos401()
+
+    /** Outra renovação da MESMA conta já trocou o token: reenviar uma vez com
+     *  o token atual, sem renovar de novo. */
+    class ReenviarCom(val token: String) : DecisaoApos401() {
+        override fun equals(other: Any?) = other is ReenviarCom && other.token == token
+        override fun hashCode() = token.hashCode()
+        override fun toString() = "ReenviarCom(***)"
+    }
+
+    /** A conta mudou (outro `sub`, token ilegível ou ninguém logado): o pedido
+     *  não sai de novo com o login de outra conta. */
+    data object SessaoTrocada : DecisaoApos401()
+}
+
+/**
+ * Compara o token que foi no pedido com o que está no cofre agora. Sem isso,
+ * um pedido de A que volta 401 depois de A sair e B entrar renovaria o login
+ * de B e seria reenviado com ele.
+ */
+fun decidirApos401(tokenEnviado: String?, tokenAtual: String?): DecisaoApos401 {
+    if (tokenEnviado == tokenAtual) return DecisaoApos401.Renovar
+    if (tokenEnviado == null || tokenAtual == null) return DecisaoApos401.SessaoTrocada
+    val subEnviado = subDoJWT(tokenEnviado) ?: return DecisaoApos401.SessaoTrocada
+    val subAtual = subDoJWT(tokenAtual) ?: return DecisaoApos401.SessaoTrocada
+    return if (subEnviado == subAtual) DecisaoApos401.ReenviarCom(tokenAtual) else DecisaoApos401.SessaoTrocada
+}
+
+/** O token de um cabeçalho `Authorization: Bearer <token>`. */
+fun tokenDoCabecalho(valor: String?): String? =
+    if (valor != null && valor.startsWith("Bearer ")) valor.removePrefix("Bearer ") else null
+
+/** Só o `401` (sessão vencida) renova o token. Qualquer outro status,
+ *  inclusive o `403 subscription_required`, volta como erro sem mexer na sessão. */
+fun deveRenovarToken(statusCode: Int, logout401: Boolean): Boolean = statusCode == 401 && logout401
+
+/**
+ * Par renovado que o cofre recusou gravar. O servidor já trocou o refresh: se
+ * o par novo se perder, a sessão acaba junto. Enquanto está pendente ele é "o
+ * cofre" para leitura e para a comparação de sessão. Só memória: nunca vai
+ * para disco ou log (o `toString` não mostra os tokens).
+ */
+class ParDeTokensPendente(val refreshToken: String, val accessToken: String) {
+    override fun equals(other: Any?) =
+        other is ParDeTokensPendente && other.refreshToken == refreshToken && other.accessToken == accessToken
+
+    override fun hashCode() = 31 * refreshToken.hashCode() + accessToken.hashCode()
+    override fun toString() = "ParDeTokensPendente(***)"
+}
+
+/**
+ * Cliente HTTP do app (OkHttp + kotlinx.serialization).
+ *
+ * - [cliente]: pedidos comuns, 8 s.
+ * - [clienteUpload]: uploads e chamadas que demoram no servidor (como o
+ *   `DELETE /auth/conta`): 90 s por leitura, 300 s no total.
+ * - [tokens]: onde os tokens ficam (Keystore no app, memória nos testes).
+ * - [aoDeslogar]: a sessão morreu (refresh recusado) — logout local, sem
+ *   chamar o `/auth/logout`.
+ * - [aoDeslogarPorLoginIlegivel]: o cofre não conseguiu ler o login — logout
+ *   local com a frase de [APIError.LoginIlegivel], uma vez só.
+ * - [registrar]: o log. Só método, caminho, status e tempo: token nunca.
+ */
+class NetworkManager(
+    private val tokens: CofreDeTokens,
+    private val aoDeslogar: () -> Unit,
+    private val aoDeslogarPorLoginIlegivel: () -> Unit,
+    baseUrl: String = APIConfig.baseUrl,
+    internal val cliente: OkHttpClient = clientePadrao(leitura = 8.seconds, total = 8.seconds),
+    internal val clienteUpload: OkHttpClient = clientePadrao(leitura = 90.seconds, total = 300.seconds),
+    private val esperasRefresh: List<Duration> = esperasRefreshTransitorio,
+    private val dormir: suspend (Duration) -> Unit = { delay(it) },
+    private val registrar: (String) -> Unit = { Log.i(TAG, it) },
+    private val despachante: CoroutineDispatcher = Dispatchers.IO,
+) : RedefinicaoSenhaAPI, SyncApi, ListasAPI {
+    private val baseUrl = baseUrl.trimEnd('/')
+    private val refresher = TokenRefresher()
+
+    /** Par renovado que o cofre recusou gravar, esperando nova tentativa. */
+    private val parPendente = AtomicReference<ParDeTokensPendente?>(null)
+
+    /** Serializa as gravações de par no cofre (a do par renovado e a
+     *  retentativa do pendente): uma retentativa que leu o pendente velho não
+     *  o grava depois do par novo. */
+    private val gravacaoDoPar = Any()
+
+    /** Logout por login ilegível já disparado: vários pedidos em voo não
+     *  deslogam várias vezes. Zera numa leitura que acha o token. */
+    private val jaDeslogouPorLoginIlegivel = AtomicBoolean(false)
+
+    // region Par pendente e login ilegível
+
+    /** Leitura do access token: com par pendente ele é o cofre (o cofre tem o
+     *  refresh velho, já trocado no servidor, e nem é consultado). */
+    fun buscarAccessToken(): ResultadoLeituraToken =
+        parPendente.get()?.let { ResultadoLeituraToken.Achou(it.accessToken) } ?: tokens.buscarAccessToken()
+
+    fun buscarRefreshToken(): ResultadoLeituraToken =
+        parPendente.get()?.let { ResultadoLeituraToken.Achou(it.refreshToken) } ?: tokens.buscarRefreshToken()
+
+    /** O par pendente, para os testes conferirem. */
+    internal val parDeTokensPendente: ParDeTokensPendente? get() = parPendente.get()
+
+    /**
+     * Grava o par que a renovação acabou de receber. Refresh antes do access:
+     * com o app fechado entre as duas gravações, o refresh antigo (já trocado
+     * no servidor) ficaria no cofre e, passado 1 minuto, reenviá-lo seria
+     * reuso. Recusou o refresh? O access nem tenta.
+     *
+     * - As duas gravaram: o pendente de antes é descartado (o refresh dele já
+     *   foi trocado no servidor por este).
+     * - Alguma recusou: o par novo fica em memória e a renovação dá certo do
+     *   mesmo jeito, sem erro e sem logout. O log leva o motivo, nunca o token.
+     */
+    internal fun gravarParRenovado(par: ParDeTokensPendente): Unit = synchronized(gravacaoDoPar) {
+        val gravacaoRefresh = tokens.gravarRefreshToken(par.refreshToken)
+        val gravacaoAccess =
+            if (gravacaoRefresh == ResultadoGravacaoToken.Gravou) tokens.gravarAccessToken(par.accessToken) else null
+        if (gravacaoRefresh == ResultadoGravacaoToken.Gravou && gravacaoAccess == ResultadoGravacaoToken.Gravou) {
+            parPendente.set(null)
+            return
+        }
+        val motivo = (gravacaoRefresh as? ResultadoGravacaoToken.Recusou ?: gravacaoAccess as? ResultadoGravacaoToken.Recusou)
+            ?.motivo
+        parPendente.set(par)
+        registrar("Par de tokens renovado ficou só em memória: $motivo")
+    }
+
+    /**
+     * Tenta gravar o par pendente de novo, na ordem refresh → access. Chamado
+     * no começo de cada pedido e antes de uma nova renovação. Recusou de
+     * novo: segue em memória, sem erro e sem logout.
+     */
+    fun tentarGravarParPendente() {
+        if (parPendente.get() == null) return
+        synchronized(gravacaoDoPar) {
+            val par = parPendente.get() ?: return
+            if (tokens.gravarRefreshToken(par.refreshToken) != ResultadoGravacaoToken.Gravou) return
+            if (tokens.gravarAccessToken(par.accessToken) != ResultadoGravacaoToken.Gravou) return
+            parPendente.compareAndSet(par, null)
+        }
+    }
+
+    /** Descarta o par pendente: logout, troca de conta e `deleteAccount`.
+     *  Quem desloga chama junto com o [CofreDeTokens.apagarTokens]. */
+    fun descartarParDeTokensPendente() {
+        parPendente.set(null)
+    }
+
+    /** O cofre não leu o login: logout local, sem revogar no servidor, uma
+     *  vez só por sessão ilegível. */
+    private fun deslogarPorLoginIlegivel() {
+        if (jaDeslogouPorLoginIlegivel.compareAndSet(false, true)) aoDeslogarPorLoginIlegivel()
+    }
+
+    // endregion
+
+    // region Pedido e execução
+
+    /** Monta o pedido (`makeRequest` do iOS). Com [incluirToken], vai o
+     *  access token do cofre; cofre ilegível: o pedido não sai. */
+    internal fun montarPedido(
+        caminho: String,
+        metodo: String = "GET",
+        corpo: String? = null,
+        tipo: String = "application/json",
+        incluirToken: Boolean = true,
+    ): Request {
+        // Par pendente aguardando gravação? O começo de cada pedido é uma das
+        // horas de tentar de novo (custo zero sem pendente).
+        tentarGravarParPendente()
+        val corpoDoPedido = corpo?.toRequestBody(tipo.toMediaType())
+            // O OkHttp exige corpo em POST/PUT/PATCH: sem corpo, vai vazio.
+            ?: if (metodo in METODOS_COM_CORPO) ByteArray(0).toRequestBody() else null
+        val construtor = Request.Builder().url(baseUrl + caminho).method(metodo, corpoDoPedido)
+        if (incluirToken) {
+            when (val busca = buscarAccessToken()) {
+                is ResultadoLeituraToken.Achou -> {
+                    // Voltou a ler: um login ilegível no futuro precisa deslogar de novo.
+                    jaDeslogouPorLoginIlegivel.set(false)
+                    construtor.header("Authorization", "Bearer ${busca.valor}")
+                }
+                // Sem login: sai sem token; o 401 leva ao refresh e, sem refresh token, ao logout.
+                ResultadoLeituraToken.NaoExiste -> Unit
+                is ResultadoLeituraToken.Ilegivel -> {
+                    registrar("montarPedido: login ilegível (${busca.motivo}), logout local")
+                    deslogarPorLoginIlegivel()
+                    throw APIError.LoginIlegivel()
+                }
+            }
+        }
+        return construtor.build()
+    }
+
+    /**
+     * Envia o pedido (`execute` do iOS). Fora de 2xx lança
+     * [APIError.ServerError] com o `error` e o `request_id` do corpo (`"-"`
+     * quando o corpo não veio da API); no 422 com `campos`, a frase de
+     * [mensagem422]. O 401 (com [logout401]) renova o token pelas regras do
+     * iOS; [permitirRenovar] é falso no reenvio, que acontece uma vez só.
+     */
+    internal suspend fun executar(
+        pedido: Request,
+        cliente: OkHttpClient = this.cliente,
+        logout401: Boolean = true,
+        permitirRenovar: Boolean = true,
+        refreshDaSessao: String? = null,
+        mensagem422: (List<String>?) -> String? = CampoRecusado::mensagem,
+    ): ByteArray = withContext(despachante) {
+        val caminho = pedido.url.encodedPath
+        registrar("execute: ${pedido.method} $caminho")
+        // O token que vai neste pedido: no 401, decide se o cofre ainda é da mesma sessão.
+        val tokenEnviado = tokenDoCabecalho(pedido.header("Authorization"))
+        // Reenvio: o refresh token da sessão com que ele saiu. No 401, só
+        // desloga se o cofre ainda tem esse.
+        val sessaoDoPedido = if (permitirRenovar) null else (refreshDaSessao ?: buscarRefreshToken().token)
+        val inicio = System.nanoTime()
+
+        val resposta = cliente.newCall(pedido).executarSuspenso()
+
+        registrar("execute: status ${resposta.status} em ${(System.nanoTime() - inicio) / 1_000_000} ms para $caminho")
+
+        if (deveRenovarToken(resposta.status, logout401)) {
+            if (!permitirRenovar) {
+                // 401 do reenvio: se o cofre já tem outra sessão (a conta mudou
+                // no meio), não desloga quem está logado agora.
+                val refreshAgora = buscarRefreshToken()
+                if (refreshAgora is ResultadoLeituraToken.Ilegivel) {
+                    deslogarPorLoginIlegivel()
+                    throw APIError.LoginIlegivel()
+                }
+                if (refreshAgora.token != sessaoDoPedido) throw APIError.SessaoTrocada()
+                aoDeslogar()
+                throw APIError.Authentication()
+            }
+
+            // Lidos juntos, sem suspensão no meio: o refresh token entregue à
+            // renovação é da mesma sessão do access token comparado.
+            val buscaAccess = buscarAccessToken()
+            val buscaRefresh = buscarRefreshToken()
+            if (buscaAccess is ResultadoLeituraToken.Ilegivel || buscaRefresh is ResultadoLeituraToken.Ilegivel) {
+                deslogarPorLoginIlegivel()
+                throw APIError.LoginIlegivel()
+            }
+            val refreshAtual = buscaRefresh.token
+
+            return@withContext when (val decisao = decidirApos401(tokenEnviado, buscaAccess.token)) {
+                // Sem renovar, sem reenviar e sem deslogar: o pedido era de outra conta.
+                DecisaoApos401.SessaoTrocada -> throw APIError.SessaoTrocada()
+
+                // Outra renovação da mesma conta já trocou o token.
+                is DecisaoApos401.ReenviarCom ->
+                    reenviarUmaVez(pedido, decisao.token, refreshAtual, cliente, mensagem422)
+
+                DecisaoApos401.Renovar -> {
+                    // O refresh que a renovação devolveu: é a sessão do reenvio.
+                    var refreshRenovado: String? = null
+                    renovandoEReenviando(
+                        renovar = {
+                            val par = refresher.renovar(refreshAtual)
+                            refreshRenovado = par.refreshToken
+                            par.accessToken
+                        },
+                        reenviar = { token -> reenviarUmaVez(pedido, token, refreshRenovado, cliente, mensagem422) },
+                        deslogar = {
+                            // A conta mudou entre a falha e aqui: não desloga a nova.
+                            if (buscarRefreshToken() == ResultadoLeituraToken.de(refreshAtual)) aoDeslogar()
+                        },
+                    )
+                }
+            }
+        }
+
+        if (resposta.status !in 200..299) {
+            val decodificado = try {
+                jsonDaAPI.decodeFromString(APIErrorResponse.serializer(), resposta.corpo.decodeToString())
+            } catch (e: Exception) {
+                null
+            }
+            // O 422 de validação traz `campos`: a frase diz o que editar em vez
+            // do genérico. Sem `campos`, segue a mensagem do servidor.
+            val mensagem = (if (resposta.status == 422) mensagem422(decodificado?.campos) else null)
+                ?: decodificado?.error
+                ?: "Erro no servidor"
+            throw APIError.ServerError(mensagem, decodificado?.requestId ?: "-", resposta.status)
+        }
+        resposta.corpo
+    }
+
+    /** Reenvia o pedido uma vez com [token], sem nova renovação. O 401 dele
+     *  desloga só se o cofre ainda tem [refreshDaSessao]. */
+    private suspend fun reenviarUmaVez(
+        pedido: Request,
+        token: String,
+        refreshDaSessao: String?,
+        cliente: OkHttpClient,
+        mensagem422: (List<String>?) -> String?,
+    ): ByteArray = executar(
+        pedido.newBuilder().header("Authorization", "Bearer $token").build(),
+        cliente = cliente,
+        logout401 = true,
+        permitirRenovar = false,
+        refreshDaSessao = refreshDaSessao,
+        mensagem422 = mensagem422,
+    )
+
+    // endregion
+
+    // region Rotas de conta (`/auth`)
+
+    suspend fun login(dados: LoginRequest): AuthResponse {
+        val pedido = montarPedido("/auth/login", "POST", jsonDaAPI.encodeToString(LoginRequest.serializer(), dados), incluirToken = false)
+        val corpo = executar(pedido, logout401 = false, mensagem422 = CampoRecusado::mensagemConta)
+        return decodificar(AuthResponse.serializer(), corpo)
+    }
+
+    suspend fun register(dados: RegisterRequest): AuthResponse {
+        val pedido = montarPedido("/auth/register", "POST", jsonDaAPI.encodeToString(RegisterRequest.serializer(), dados), incluirToken = false)
+        val corpo = executar(pedido, logout401 = false, mensagem422 = CampoRecusado::mensagemConta)
+        return decodificar(AuthResponse.serializer(), corpo)
+    }
+
+    suspend fun refreshAccessToken(refreshToken: String): AuthResponse {
+        val corpoDoPedido = jsonDaAPI.encodeToString(RefreshTokenRequest.serializer(), RefreshTokenRequest(refreshToken))
+        val pedido = montarPedido("/auth/refresh", "POST", corpoDoPedido, incluirToken = false)
+        return decodificar(AuthResponse.serializer(), executar(pedido, logout401 = false))
+    }
+
+    suspend fun logout(refreshToken: String) {
+        val corpoDoPedido = jsonDaAPI.encodeToString(LogoutRequest.serializer(), LogoutRequest(refreshToken))
+        executar(montarPedido("/auth/logout", "POST", corpoDoPedido, incluirToken = false), logout401 = false)
+    }
+
+    /** Apagar a conta demora no servidor (apaga tudo em cascata): vai pelo
+     *  cliente de upload, senão o app desiste com o servidor ainda apagando. */
+    suspend fun deleteAccount() {
+        executar(montarPedido("/auth/conta", "DELETE"), cliente = clienteUpload)
+    }
+
+    override suspend fun pedirCodigoRedefinicao(email: String): EsqueciSenhaResponse {
+        val corpoDoPedido = jsonDaAPI.encodeToString(EsqueciSenhaRequest.serializer(), EsqueciSenhaRequest.de(email))
+        val pedido = montarPedido("/auth/senha/esqueci", "POST", corpoDoPedido, incluirToken = false)
+        return decodificar(EsqueciSenhaResponse.serializer(), executar(pedido, logout401 = false))
+    }
+
+    override suspend fun redefinirSenha(email: String, codigo: String, novaSenha: String) {
+        val corpoDoPedido = jsonDaAPI.encodeToString(
+            RedefinirSenhaRequest.serializer(),
+            RedefinirSenhaRequest.de(email, codigo, novaSenha),
+        )
+        executar(montarPedido("/auth/senha/redefinir", "POST", corpoDoPedido, incluirToken = false), logout401 = false)
+    }
+
+    private fun <T> decodificar(serializador: kotlinx.serialization.DeserializationStrategy<T>, corpo: ByteArray): T =
+        jsonDaAPI.decodeFromString(serializador, corpo.decodeToString())
+
+    // endregion
+
+    // region Rotas do sync (`SyncApi`, docs/sync-android.md §3)
+    //
+    // Só os caminhos e os ids no log: título, valor e categoria nunca.
+    // Sem `PUT /ciclos/{id}/dias/lote` de propósito (R3/T3).
+
+    // region Rotas de leitura (`ListasAPI`, fase 3d)
+
+    override suspend fun getCiclosResumo(antesDe: Long?, skip: Int, limit: Int): List<CicloResponse> {
+        var caminho = "/usuario/ciclos/resumo?skip=$skip&limit=$limit"
+        if (antesDe != null) caminho += "&antes_de=$antesDe"
+        return decodificar(
+            kotlinx.serialization.builtins.ListSerializer(CicloResponse.serializer()),
+            executar(montarPedido(caminho)),
+        )
+    }
+
+    override suspend fun getDias(cicloId: Long, skip: Int, limit: Int): List<DiaSoftexResponse> =
+        decodificar(
+            kotlinx.serialization.builtins.ListSerializer(DiaSoftexResponse.serializer()),
+            executar(montarPedido("/ciclos/$cicloId/dias?skip=$skip&limit=$limit")),
+        )
+
+    // endregion
+
+    override suspend fun postCiclo(pedido: CicloCreateRequest): CicloResponse {
+        val corpo = jsonDaAPI.encodeToString(CicloCreateRequest.serializer(), pedido)
+        return decodificar(CicloResponse.serializer(), executar(montarPedido("/ciclos", "POST", corpo)))
+    }
+
+    override suspend fun putCiclo(cicloId: Long, pedido: CicloUpdateRequest): CicloResponse {
+        val corpo = jsonDaAPI.encodeToString(CicloUpdateRequest.serializer(), pedido)
+        return decodificar(CicloResponse.serializer(), executar(montarPedido("/ciclos/$cicloId", "PUT", corpo)))
+    }
+
+    override suspend fun deleteCiclo(cicloId: Long) {
+        executar(montarPedido("/ciclos/$cicloId", "DELETE"))
+    }
+
+    override suspend fun postDiasLote(cicloId: Long, dias: List<DiaLoteRequest>): List<DiaSoftexResponse> {
+        val corpo = jsonDaAPI.encodeToString(ListSerializer(DiaLoteRequest.serializer()), dias)
+        val resposta = executar(montarPedido("/ciclos/$cicloId/dias/lote", "POST", corpo))
+        return decodificar(ListSerializer(DiaSoftexResponse.serializer()), resposta)
+    }
+
+    override suspend fun deleteDia(diaId: Long) {
+        executar(montarPedido("/dias/$diaId", "DELETE"))
+    }
+
+    override suspend fun postGasto(pedido: GastoCreateRequest): GastosDiaResponse {
+        val corpo = jsonDaAPI.encodeToString(GastoCreateRequest.serializer(), pedido)
+        val resposta = executar(montarPedido("/dias/${pedido.diaId}/gastos", "POST", corpo))
+        return decodificar(GastosDiaResponse.serializer(), resposta)
+    }
+
+    override suspend fun putGasto(gastoId: Long, pedido: GastoUpdateRequest): GastosDiaResponse {
+        val corpo = jsonDaAPI.encodeToString(GastoUpdateRequest.serializer(), pedido)
+        return decodificar(GastosDiaResponse.serializer(), executar(montarPedido("/gastos/$gastoId", "PUT", corpo)))
+    }
+
+    override suspend fun deleteGasto(gastoId: Long) {
+        executar(montarPedido("/gastos/$gastoId", "DELETE"))
+    }
+
+    // endregion
+
+    /**
+     * Uma renovação por vez (`TokenRefresher` do iOS). Vários 401 ao mesmo
+     * tempo esperam a MESMA renovação em voo: um único `/auth/refresh`. A
+     * renovação roda num escopo próprio: se quem a começou for cancelado, os
+     * outros que esperam continuam recebendo o resultado.
+     */
+    private inner class TokenRefresher {
+        private val trava = Mutex()
+        private val escopo = CoroutineScope(SupervisorJob() + despachante)
+
+        /** A renovação em voo e o refresh token que ela enviou. */
+        private var emVoo: Pair<String, Deferred<AuthResponse>>? = null
+
+        suspend fun renovar(refreshToken: String?): AuthResponse {
+            if (refreshToken == null) throw APIError.Authentication()
+
+            // Antes de uma nova renovação vale tentar gravar o par pendente.
+            tentarGravarParPendente()
+
+            val tarefa = trava.withLock {
+                val atual = emVoo
+                if (atual != null) {
+                    // A renovação em voo é de outra sessão: o resultado dela não serve.
+                    if (atual.first != refreshToken) throw APIError.SessaoTrocada()
+                    atual.second
+                } else {
+                    val nova = escopo.async(start = CoroutineStart.LAZY) {
+                        val eu = coroutineContext.job
+                        try {
+                            renovarDeFato(refreshToken)
+                        } finally {
+                            withContext(NonCancellable) {
+                                trava.withLock { if (emVoo?.second === eu) emVoo = null }
+                            }
+                        }
+                    }
+                    emVoo = refreshToken to nova
+                    nova.start()
+                    nova
+                }
+            }
+            return tarefa.await()
+        }
+
+        private suspend fun renovarDeFato(refreshToken: String): AuthResponse {
+            // Todas as tentativas reenviam este mesmo token.
+            val resposta = try {
+                repetindoSeTransitorio(esperasRefresh, dormir = dormir) { refreshAccessToken(refreshToken) }
+            } catch (erro: Throwable) {
+                // A conta mudou enquanto a renovação estava fora: a falha é da
+                // sessão antiga e não pode deslogar a nova.
+                if (erro !is CancellationException) conferirMesmaSessao(refreshToken)
+                throw erro
+            }
+            // Só grava se o cofre ainda é da sessão que renovou: senão os
+            // tokens de A iriam por cima dos de B.
+            conferirMesmaSessao(refreshToken)
+            gravarParRenovado(ParDeTokensPendente(refreshToken = resposta.refreshToken, accessToken = resposta.accessToken))
+            return resposta
+        }
+
+        /** O cofre ainda tem [refreshToken]? Ilegível lança [APIError.LoginIlegivel]
+         *  (sem gravar nem deslogar: o próximo pedido cai no logout único);
+         *  outro token, ou nenhum, lança [APIError.SessaoTrocada]. */
+        private fun conferirMesmaSessao(refreshToken: String) {
+            when (val busca = buscarRefreshToken()) {
+                is ResultadoLeituraToken.Ilegivel -> throw APIError.LoginIlegivel()
+                is ResultadoLeituraToken.Achou -> if (busca.valor != refreshToken) throw APIError.SessaoTrocada()
+                ResultadoLeituraToken.NaoExiste -> throw APIError.SessaoTrocada()
+            }
+        }
+    }
+
+    companion object {
+        private const val TAG = "NetworkManager"
+        private val METODOS_COM_CORPO = setOf("POST", "PUT", "PATCH")
+
+        /** Base compartilhada: os dois clientes usam o mesmo pool de conexões. */
+        private val base by lazy { OkHttpClient() }
+
+        /** [leitura] vale para conectar, ler e escrever (o `timeoutIntervalForRequest`
+         *  do iOS); [total] é o teto do pedido inteiro (`timeoutIntervalForResource`). */
+        fun clientePadrao(leitura: Duration, total: Duration): OkHttpClient = base.newBuilder()
+            .connectTimeout(leitura.toJavaDuration())
+            .readTimeout(leitura.toJavaDuration())
+            .writeTimeout(leitura.toJavaDuration())
+            .callTimeout(total.toJavaDuration())
+            .build()
+    }
+}
+
+/** Status e corpo de uma resposta já lida. */
+private class RespostaHttp(val status: Int, val corpo: ByteArray)
+
+/** Envia sem bloquear a coroutine; cancelar a coroutine cancela o pedido. */
+private suspend fun Call.executarSuspenso(): RespostaHttp = suspendCancellableCoroutine { continuacao ->
+    continuacao.invokeOnCancellation { cancel() }
+    enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) {
+            continuacao.resumeWithException(e)
+        }
+
+        override fun onResponse(call: Call, response: Response) {
+            val lida = try {
+                response.use { RespostaHttp(it.code, it.body?.bytes() ?: ByteArray(0)) }
+            } catch (e: IOException) {
+                continuacao.resumeWithException(e)
+                return
+            }
+            continuacao.resume(lida)
+        }
+    })
+}
