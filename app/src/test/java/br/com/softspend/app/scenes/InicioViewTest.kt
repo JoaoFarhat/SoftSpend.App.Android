@@ -22,6 +22,9 @@ import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.TimeZone
+import org.junit.After
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -41,6 +44,12 @@ class InicioViewTest {
 
     private val fuso: ZoneId = ZoneId.of("America/Sao_Paulo")
     private val usuario = UsuarioMenu("João Farhat", "joao@x.com")
+    private val fusoOriginal: TimeZone = TimeZone.getDefault()
+
+    // A hora da linha de gasto usa o fuso do aparelho; fixa São Paulo para não depender da máquina (o CI roda em UTC).
+    @Before fun fixarFuso() = TimeZone.setDefault(TimeZone.getTimeZone(fuso))
+
+    @After fun restaurarFuso() = TimeZone.setDefault(fusoOriginal)
 
     private fun relogio(dia: Int) = RelogioDoDia(
         relogio = Clock.fixed(Instant.parse("2026-07-${"%02d".format(dia)}T12:00:00Z"), ZoneId.of("UTC")),
