@@ -136,6 +136,39 @@ class ApagarDadosLocaisTest {
         assertFalse(camera.exists())
     }
 
+    /**
+     * Fase 5e: as compras da fila "sem viagem" do usuário
+     * (`noBackupFilesDir/compras-aguardando-viagem.json`) saem; as de outra
+     * conta do aparelho ficam no arquivo.
+     */
+    @Test fun apagaAFilaSemViagemDoUsuarioEMantemADoOutro() = runTest {
+        val fila = ComprasAguardandoViagem(
+            File(contexto.noBackupFilesDir, ComprasAguardandoViagem.NOME_ARQUIVO),
+        )
+        fila.adicionar(compraDeTeste("u1"))
+        fila.adicionar(compraDeTeste("u1"))
+        fila.adicionar(compraDeTeste("u2"))
+
+        ApagarDadosLocais.apagar("u1", contexto, CofreEmMemoria()) { aberturaNoArquivo() }
+
+        val depois = ComprasAguardandoViagem(
+            File(contexto.noBackupFilesDir, ComprasAguardandoViagem.NOME_ARQUIVO),
+        )
+        assertTrue(depois.ler("u1").isEmpty())
+        assertEquals(1, depois.ler("u2").size)
+        assertEquals(1, depois.todas().size)
+    }
+
+    private fun compraDeTeste(userId: String) = CompraAguardandoViagem(
+        id = java.util.UUID.randomUUID(),
+        userId = userId,
+        valor = java.math.BigDecimal("43.10"),
+        estabelecimento = "Spoleto",
+        cartao = null,
+        categoria = br.com.softspend.app.models.Categoria.ALIMENTACAO,
+        recebidaEm = java.time.Instant.parse("2026-11-14T14:32:00Z"),
+    )
+
     /** O banco não abriu: as preferências e o cofre saem do mesmo jeito, e o erro sobe no fim. */
     @Test fun falhaNoBancoNaoImpedePreferenciasECofre() = runTest {
         val cofre = CofreEmMemoria()

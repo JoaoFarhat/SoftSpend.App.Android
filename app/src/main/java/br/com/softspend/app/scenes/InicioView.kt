@@ -40,6 +40,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import br.com.softspend.app.componentes.AlertaPendencia
 import br.com.softspend.app.componentes.AvatarIniciais
 import br.com.softspend.app.componentes.BotaoPrincipal
@@ -55,6 +56,7 @@ import br.com.softspend.app.models.Gasto
 import br.com.softspend.app.models.diaPorExtenso
 import br.com.softspend.app.models.intervaloViagem
 import br.com.softspend.app.models.periodoPorExtenso
+import br.com.softspend.app.models.textoComprasSemViagem
 import br.com.softspend.app.tema.Espaco
 import br.com.softspend.app.tema.coresTema
 import br.com.softspend.app.tema.formatarBRL
@@ -89,6 +91,13 @@ fun InicioView(
     val estado by vm.estado.collectAsState()
     val scroll = rememberScrollState()
 
+    // Voltar para o Início relê a fila "sem viagem" (§10.3): ela pode ter
+    // recebido compras enquanto o app estava em segundo plano.
+    LifecycleResumeEffect(Unit) {
+        vm.recarregarFila()
+        onPauseOrDispose { }
+    }
+
     PullToRefreshBox(
         isRefreshing = sincronizando,
         onRefresh = { vm.puxarParaAtualizar() },
@@ -110,6 +119,7 @@ fun InicioView(
                     }
                 }
                 estado.viagem == null || resumo == null -> {
+                    AvisoFila(quantidade = estado.comprasFila.size, aoVer = { vm.abrirFila() })
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.fillMaxWidth().padding(vertical = Espaco.g),
@@ -151,6 +161,8 @@ fun InicioView(
                                 .semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
+
+                    AvisoFila(quantidade = estado.comprasFila.size, aoVer = { vm.abrirFila() })
 
                     when (val e = resumo.estado) {
                         is EstadoViagem.Antes -> {
@@ -238,6 +250,35 @@ fun InicioView(
     }
 
     DialogoDeErro(erro = estado.erro, aoFechar = { vm.erroLido() })
+
+    // A folha "Compras sem viagem" (§10.3); fecha sozinha quando a última sai.
+    if (estado.filaAberta && estado.comprasFila.isNotEmpty()) {
+        ComprasSemViagemView(
+            compras = estado.comprasFila,
+            destinos = estado.destinosCompras,
+            aoFechar = { vm.fecharFila() },
+            aoLancar = { vm.lancar(it) },
+            aoDescartar = { vm.descartar(it) },
+        )
+    }
+}
+
+/**
+ * O aviso da fila "sem viagem" (`avisoFila` do iOS, §10.3): "N compras
+ * esperando uma viagem" + "Ver" abre a folha. Como no iOS aparece em todos os
+ * estados do Início — inclusive sem viagem ("Nenhuma viagem agora"), que é
+ * quando a compra da fila mais precisa de destino.
+ */
+@Composable
+private fun AvisoFila(quantidade: Int, aoVer: () -> Unit) {
+    AlertaPendencia(
+        quantidade = quantidade,
+        aoAdicionar = aoVer,
+        texto = textoComprasSemViagem(quantidade),
+        rotulo = "Ver",
+        dica = "Ver as compras",
+        modifier = Modifier.fillMaxWidth().padding(top = Espaco.g),
+    )
 }
 
 /** Topo: `SimboloBilhete` + "SoftSpend" (cabeçalho) e o avatar do menu da conta. */

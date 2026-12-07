@@ -67,7 +67,15 @@ internal class FakeRepositorioViagens : Repositorio {
         viagens.value = viagens.value.filter { it.id != cicloId }
     }
     /** Uma chamada de `criarGasto`/`editarGasto` que chegou a gravar (`gastoId` nulo = criar). */
-    data class GastoGravado(val gastoId: UUID?, val diaId: UUID, val titulo: String, val valor: BigDecimal, val categoria: Categoria)
+    data class GastoGravado(
+        val gastoId: UUID?,
+        val diaId: UUID,
+        val titulo: String,
+        val valor: BigDecimal,
+        val categoria: Categoria,
+        /** O `recebidaEm` da fila "sem viagem" (fase 5e); `null` no lançamento comum. */
+        val criadoEm: Instant? = null,
+    )
     val gastosGravados = mutableListOf<GastoGravado>()
     val gastosApagados = mutableListOf<UUID>()
 
@@ -80,10 +88,11 @@ internal class FakeRepositorioViagens : Repositorio {
         valor: BigDecimal,
         categoria: Categoria,
         comprovante: ComprovanteParaGravar?,
+        criadoEm: Instant?,
     ) {
         segurarEscrita?.await()
         falharSePreciso()
-        gastosGravados += GastoGravado(null, diaId, titulo, valor, categoria)
+        gastosGravados += GastoGravado(null, diaId, titulo, valor, categoria, criadoEm)
         if (comprovante != null) comprovantesAnexados += gastosGravados.size.toString() to comprovante.mime
     }
 

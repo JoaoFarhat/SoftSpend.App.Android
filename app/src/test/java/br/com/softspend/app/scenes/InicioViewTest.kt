@@ -11,6 +11,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import br.com.softspend.app.models.Categoria
+import br.com.softspend.app.services.CompraAguardandoViagem
+import br.com.softspend.app.services.ComprasAguardandoViagem
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.gastoDeTeste
@@ -18,11 +21,15 @@ import br.com.softspend.app.services.viagemDeTeste
 import br.com.softspend.app.tema.SoftSpendTema
 import br.com.softspend.app.viewmodels.InicioViewModel
 import br.com.softspend.app.viewmodels.UsuarioMenu
+import java.io.File
+import java.math.BigDecimal
+import java.nio.file.Files
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.TimeZone
+import java.util.UUID
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -57,8 +64,27 @@ class InicioViewTest {
         fuso = fuso,
     )
 
-    private fun vm(repo: FakeRepositorioViagens, dia: Int): InicioViewModel =
-        InicioViewModel(repo, relogio(dia)) {}
+    private fun vm(
+        repo: FakeRepositorioViagens,
+        dia: Int,
+        fila: ComprasAguardandoViagem? = null,
+        usuarioId: () -> String? = { null },
+    ): InicioViewModel =
+        InicioViewModel(repo, relogio(dia), fila = fila, usuarioId = usuarioId) {}
+
+    /** Uma fila de verdade num arquivo temporário (a tela só lê/regrava). */
+    private fun fila(): ComprasAguardandoViagem =
+        ComprasAguardandoViagem(File(Files.createTempDirectory("fila-inicio").toFile(), "fila.json"))
+
+    private fun compra(
+        userId: String = "u1",
+        estabelecimento: String = "Spoleto",
+        recebidaEm: Instant = Instant.parse("2026-11-14T14:32:00Z"),
+    ) = CompraAguardandoViagem(
+        id = UUID.randomUUID(), userId = userId, valor = BigDecimal("43.10"),
+        estabelecimento = estabelecimento, cartao = "Nubank",
+        categoria = Categoria.ALIMENTACAO, recebidaEm = recebidaEm,
+    )
 
     private fun desenhar(vm: InicioViewModel, fontScale: Float = 1f, irPara: (String) -> Unit = {}) {
         regra.setContent {
@@ -152,6 +178,54 @@ class InicioViewTest {
             val h = with(regra.density) { no.fetchSemanticsNode().boundsInRoot.height.toDp() }
             assert(h >= 48.dp) { "Alvo de toque com ${h} de altura (< 48dp): ${no.fetchSemanticsNode()}" }
         }
+    }
+
+    /** §12.7: o aviso da fila "sem viagem" com uma compra (estado sem viagem). */
+    @Test fun avisoFilaComUmaCompra() {
+        val repo = FakeRepositorioViagens()
+        val fila = fila()
+        fila.adicionar(compra())
+        desenhar(vm(repo, 5, fila = fila, usuarioId = { "u1" }))
+        regra.onNodeWithText("1 compra esperando uma viagem").assertIsDisplayed()
+        regra.onNodeWithText("Ver").assertIsDisplayed()
+    }
+
+    /** §12.7: o aviso da fila "sem viagem" com N compras, numa viagem em andamento. */
+    @Test fun avisoFilaComNCompras() {
+        val repo = FakeRepositorioViagens()
+        repo.viagens.value = listOf(viagemDeTeste(ida = LocalDate.of(2026, 7, 1), volta = LocalDate.of(2026, 7, 10)))
+        val fila = fila()
+        repeat(3) { fila.adicionar(compra()) }
+        desenhar(vm(repo, 5, fila = fila, usuarioId = { "u1" }))
+        // O aviso fica abaixo do CartaoPassagem; rola até ele na tela pequena do teste.
+        regra.onNodeWithText("3 compras esperando uma viagem").performScrollTo().assertIsDisplayed()
+        regra.onNodeWithText("Ver").assertIsDisplayed()
+    }
+
+    /** Sem usuário logado, o aviso não aparece (as compras são de outra conta). */
+    @Test fun avisoFilaSemUsuarioNaoAparece() {
+        val repo = FakeRepositorioViagens()
+        val fila = fila()
+        fila.adicionar(compra(userId = "u1"))
+        desenhar(vm(repo, 5, fila = fila, usuarioId = { null }))
+        regra.onNodeWithText("1 compra esperando uma viagem").assertDoesNotExist()
+    }
+
+    /** "Ver" abre a folha "Compras sem viagem" com o cartão da compra. */
+    @Test fun verAbreAFolhaDeCompras() {
+        val repo = FakeRepositorioViagens()
+        val fila = fila()
+        fila.adicionar(compra())
+        desenhar(vm(repo, 5, fila = fila, usuarioId = { "u1" }))
+
+        regra.onNodeWithText("Ver").performClick()
+        regra.waitForIdle()
+
+        regra.onNodeWithText("Compras sem viagem").assertIsDisplayed()
+        regra.onNodeWithText("Spoleto").assertIsDisplayed()
+        // Sem viagem naquela data (a repo falso não tem viagem em 14/11).
+        regra.onNodeWithText("Crie a viagem desta data para lançar").performScrollTo().assertIsDisplayed()
+        regra.onNodeWithText("Descartar").assertIsDisplayed()
     }
 
     @Test fun linhaDeGastoEUmNoSo() {

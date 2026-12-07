@@ -9,6 +9,7 @@ import br.com.softspend.app.models.BancoLocal
 import br.com.softspend.app.models.SoftSpendDatabase
 import br.com.softspend.app.network.ListasAPI
 import br.com.softspend.app.services.AuthService
+import br.com.softspend.app.services.ComprasAguardandoViagem
 import br.com.softspend.app.services.GuardaTema
 import br.com.softspend.app.services.NotasCifradas
 import br.com.softspend.app.services.RelogioDoDia
@@ -48,6 +49,8 @@ class ContainerDoApp(
     val guardaTema: GuardaTema = TemaSalvo(contexto),
     /** As notas cifradas (fase 5a); `null` nos testes de navegação. */
     val notas: NotasCifradas? = null,
+    /** A fila "sem viagem" (fase 5e); `null` nos testes que não a usam. */
+    val filaCompras: ComprasAguardandoViagem? = null,
 ) {
     private var bancoCache: SoftSpendDatabase? = null
     var semEspacoNoDisco: Boolean = false
@@ -108,7 +111,14 @@ class ContainerDoApp(
                 modelClass.isAssignableFrom(AbasViewModel::class.java) ->
                     AbasViewModel(relogio, syncManager, authService) as T
                 modelClass.isAssignableFrom(InicioViewModel::class.java) ->
-                    InicioViewModel(repositorio, relogio) { syncManager.sync(forcar = true) } as T
+                    InicioViewModel(
+                        repositorio,
+                        relogio,
+                        sincronizar = { syncManager.sync(forcar = true) },
+                        fila = filaCompras,
+                        usuarioId = { authService.usuarioAtual?.id },
+                        semEspaco = { semEspacoNoDisco },
+                    ) as T
                 modelClass.isAssignableFrom(ViagensViewModel::class.java) ->
                     ViagensViewModel(repositorio, relogio) as T
                 // O `SavedStateHandle` da entrada da pilha: traz o `cicloId` da

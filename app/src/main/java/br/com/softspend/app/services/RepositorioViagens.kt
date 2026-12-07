@@ -18,6 +18,7 @@ import br.com.softspend.app.models.SoftSpendDatabase
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.ValoresViagem
 import br.com.softspend.app.models.Viagem
+import br.com.softspend.app.models.agoraNoBanco
 import br.com.softspend.app.models.copiarOpenFinance
 import br.com.softspend.app.models.temAlteracaoLocal
 import br.com.softspend.app.models.temComprovanteValido
@@ -68,6 +69,8 @@ interface Repositorio {
     /**
      * Cria o gasto e, com [comprovante], a nota junto: se a nota não deu para
      * proteger, **nenhum** gasto é salvo (lança [ErroDeComprovante.FalhaAoProteger]).
+     * [criadoEm] é o `recebidaEm` da fila "sem viagem" (fase 5e): o gasto nasce
+     * na data em que a compra aconteceu, não na de hoje.
      */
     suspend fun criarGasto(
         diaId: UUID,
@@ -75,6 +78,7 @@ interface Repositorio {
         valor: BigDecimal,
         categoria: Categoria,
         comprovante: ComprovanteParaGravar? = null,
+        criadoEm: Instant? = null,
     )
     suspend fun editarGasto(gastoId: UUID, diaId: UUID, titulo: String, valor: BigDecimal, categoria: Categoria)
     suspend fun apagarGasto(gastoId: UUID)
@@ -677,6 +681,7 @@ class RepositorioViagens(
         valor: BigDecimal,
         categoria: Categoria,
         comprovante: ComprovanteParaGravar?,
+        criadoEm: Instant?,
     ) {
         garantirGravavel()
         val userId = usuarioAtual() ?: throw APIError.ServerError("Usuario nao esta logado", "-", 401)
@@ -689,8 +694,11 @@ class RepositorioViagens(
                 val dia = diaDao.buscar(diaId, userId)
                     ?: throw APIError.ServerError("Dia selecionado não encontrado no ciclo atual", "-", 404)
                 val ciclo = cicloDao.buscar(dia.cicloId, userId) ?: return@withTransaction
-                val gasto = GastosDia(diaId = diaId, valor = valor, titulo = LimiteTexto.titulo(titulo), categoria = categoria)
-                    .copy(
+                val gasto = GastosDia(
+                    diaId = diaId, valor = valor, titulo = LimiteTexto.titulo(titulo), categoria = categoria,
+                    // O `recebidaEm` da fila "sem viagem" (fase 5e); lançamento comum = agora.
+                    criadoEm = criadoEm ?: agoraNoBanco(),
+                ).copy(
                         comprovanteDataCriptografado = ponteiro,
                         comprovanteMime = comprovante?.mime ?: GastosDia.MIME_PADRAO,
                     )

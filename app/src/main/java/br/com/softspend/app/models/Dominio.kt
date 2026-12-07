@@ -143,5 +143,11 @@ fun textoAlteracoesAguardando(quantidade: Int): String =
 fun textoGastosSemFoto(quantidade: Int): String =
     if (quantidade == 1) "1 gasto sem foto" else "$quantidade gastos sem foto"
 
+/** "1 compra esperando uma viagem" / "N compras esperando uma viagem" — o
+ *  aviso da fila "sem viagem" no Início (§10.3 de docs/comprovante-android.md;
+ *  o `textoComprasApplePay` do iOS, sem o "do Apple Pay" — D8 do doc). */
+fun textoComprasSemViagem(quantidade: Int): String =
+    if (quantidade == 1) "1 compra esperando uma viagem" else "$quantidade compras esperando uma viagem"
+
 fun Instant.comoLocalDate(fuso: ZoneId = ZoneId.systemDefault()): LocalDate =
     atZone(fuso).toLocalDate()

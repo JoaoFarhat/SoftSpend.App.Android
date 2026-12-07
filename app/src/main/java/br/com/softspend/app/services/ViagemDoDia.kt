@@ -1,0 +1,91 @@
+package br.com.softspend.app.services
+
+import br.com.softspend.app.models.Dia
+import br.com.softspend.app.models.Viagem
+import br.com.softspend.app.models.comecouAntes
+import br.com.softspend.app.models.intervaloViagem
+import java.time.LocalDate
+import java.time.ZoneId
+
+// `viagemEDia` e `lancar` do `Services/RegistroApplePay.swift` do iOS
+// (§10.2/§10.3 de docs/comprovante-android.md): a viagem do dia da compra e a
+// gravação do gasto a partir da fila "sem viagem".
+
+/** Erros do "Lançar" da fila "sem viagem" (o `ErroRegistro` do iOS). */
+sealed class ErroCompraSemViagem(mensagem: String) : Exception(mensagem) {
+
+    /**
+     * O banco abriu só em memória por falta de espaço
+     * ([BancoLocal.Abertura.semEspacoNoDisco]): gravar agora perderia o gasto
+     * ao fechar o app, e a compra sairia da fila para sempre. A recusa vem
+     * **antes** de gravar e sem tirar da fila — com internet ou sem, como no
+     * iOS. Liberado o espaço, a compra ainda está lá para lançar.
+     */
+    class SemEspaco : ErroCompraSemViagem("Sem espaço no celular; libere espaço e lance de novo.")
+}
+
+object ViagemDoDia {
+
+    /** Destino do "Lançar": a viagem do dia da compra e o dia vivo dela. */
+    data class Destino(val viagem: Viagem, val dia: Dia)
+
+    /**
+     * A viagem cujo intervalo (o mesmo `intervaloViagem` da fase 4) **contém**
+     * [data] e o dia vivo daquela data; em sobreposição, a que começou
+     * primeiro (`comecouAntes` — primeiro dia mais antigo, empate na
+     * `criadoEm`). `null` quando não há onde lançar: a folha "sem viagem"
+     * mostra só "Descartar" nesse caso.
+     *
+     * As [viagens] vêm do **banco**, já vivas e já do usuário logado
+     * ([Repositorio.observarViagens] filtra `userId` e `deletadoEm`), e não
+     * do estado da tela: a lista da tela pode ainda não ter carregado e a
+     * folha diria "Crie a viagem desta data" por engano.
+     */
+    fun viagemEDia(data: LocalDate, viagens: List<Viagem>, fuso: ZoneId = ZoneId.systemDefault()): Destino? {
+        val contendo = viagens.mapNotNull { viagem ->
+            val intervalo = intervaloViagem(viagem, fuso) ?: return@mapNotNull null
+            if (data < intervalo.first || data > intervalo.second) return@mapNotNull null
+            viagem to intervalo.first
+        }
+        val viagem = contendo.minWithOrNull { a, b ->
+            if (comecouAntes(a.first, a.second, b.first, b.second)) -1 else 1
+        }?.first ?: return null
+        val dia = viagem.dias.firstOrNull { it.data == data } ?: return null
+        return Destino(viagem, dia)
+    }
+
+    /**
+     * "Lançar em …" (§10.3): grava o gasto no [dia] da compra pelo
+     * [Repositorio] — título `TituloDoGasto.formatar`, `criadoEm` =
+     * `recebidaEm` (a data em que a compra aconteceu, não a de hoje), soma no
+     * total da viagem e `pending` — e **só depois de gravar** tira o item da
+     * fila: se a gravação falha, o item fica.
+     *
+     * Confere que o `id` **ainda está na fila** antes de gravar: a lista da
+     * folha é uma cópia e um toque duplo em "Lançar" não pode criar o gasto
+     * duas vezes (o segundo toque vira no-op).
+     *
+     * [semEspaco] espelha `BancoLocal.Abertura.semEspacoNoDisco` e entra por
+     * parâmetro para o teste: `true` recusa com [ErroCompraSemViagem.SemEspaco]
+     * **antes** de gravar e sem tirar da fila — com o banco só em memória, o
+     * gasto e a compra se perderiam ao fechar o app.
+     */
+    suspend fun lancar(
+        compra: CompraAguardandoViagem,
+        dia: Dia,
+        repositorio: Repositorio,
+        fila: ComprasAguardandoViagem,
+        semEspaco: () -> Boolean,
+    ) {
+        if (semEspaco()) throw ErroCompraSemViagem.SemEspaco()
+        if (!fila.contem(compra.id)) return
+        repositorio.criarGasto(
+            diaId = dia.id,
+            titulo = TituloDoGasto.formatar(compra.estabelecimento),
+            valor = compra.valor,
+            categoria = compra.categoria,
+            criadoEm = compra.recebidaEm,
+        )
+        fila.remover(compra.id)
+    }
+}

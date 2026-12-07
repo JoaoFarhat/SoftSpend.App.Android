@@ -9,10 +9,15 @@ import br.com.softspend.app.models.MensagemDeErro
 import br.com.softspend.app.models.ResumoViagem
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.cicloDoInicio
+import br.com.softspend.app.models.comoLocalDate
 import br.com.softspend.app.models.paraErro
+import br.com.softspend.app.services.CompraAguardandoViagem
+import br.com.softspend.app.services.ComprasAguardandoViagem
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.Repositorio
+import br.com.softspend.app.services.ViagemDoDia
 import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.delay
@@ -20,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -36,16 +42,31 @@ data class EstadoInicio(
     val diaTocado: DiaResumo? = null,
     val carregando: Boolean = true,
     val erro: MensagemDeErro? = null,
+    /** A fila "sem viagem" do usuário (§10.3), da mais recente à mais antiga. */
+    val comprasFila: List<CompraAguardandoViagem> = emptyList(),
+    /** A folha "Compras sem viagem" está aberta. */
+    val filaAberta: Boolean = false,
+    /** O destino do "Lançar em …" de cada compra, resolvido ao abrir a folha. */
+    val destinosCompras: Map<UUID, ViagemDoDia.Destino> = emptyMap(),
 )
 
 /**
  * O ViewModel do Início (§7.1). Os dados vêm de [observarViagens] — o Room
  * emite de novo a cada escrita e o estado recalcula; o "hoje" vem do
- * [RelogioDoDia], que muda na virada do dia (e refaz o resumo).
+ * [RelogioDoDia], que muda na virada do dia (e refaz o resumo). A fila
+ * "sem viagem" vem do JSON (§10) — não do banco — e é relida por
+ * [recarregarFila] na abertura e na retomada da tela.
  */
 class InicioViewModel(
     private val repositorio: Repositorio,
     relogio: RelogioDoDia,
+    /** A fila "sem viagem" (§10.1); `null` nos testes que não a usam. */
+    private val fila: ComprasAguardandoViagem? = null,
+    /** O usuário logado (`AuthService.usuarioAtual?.id`); sem usuário, a fila lê como vazia. */
+    private val usuarioId: () -> String? = { null },
+    /** `BancoLocal.Abertura.semEspacoNoDisco` — recusa do "Lançar" antes de gravar. */
+    private val semEspaco: () -> Boolean = { false },
+    private val fuso: ZoneId = ZoneId.systemDefault(),
     /** `sync(forcar = true)` (do `SyncManager` em produção; contável nos testes). */
     private val sincronizar: suspend () -> Unit,
 ) : ViewModel() {
@@ -80,6 +101,68 @@ class InicioViewModel(
                         )
                     }
                 }
+        }
+        recarregarFila()
+    }
+
+    /**
+     * Relê a fila "sem viagem" (§10.1): na abertura do Início e quando a tela
+     * volta à frente (a fila pode ter recebido compras em segundo plano). Da
+     * mais recente à mais antiga, como o `recarregarFila` do iOS.
+     */
+    fun recarregarFila() {
+        val id = usuarioId()
+        val compras = if (id == null || fila == null) {
+            emptyList()
+        } else {
+            fila.ler(id).sortedByDescending { it.recebidaEm }
+        }
+        _estado.update { it.copy(comprasFila = compras) }
+    }
+
+    /**
+     * O "Ver" do aviso: abre a folha já com o destino de cada compra — o
+     * `viagemEDia` lê as viagens do **banco** (§10.2), não do estado da tela,
+     * que pode ainda não ter carregado.
+     */
+    fun abrirFila() {
+        viewModelScope.launch {
+            val viagens = runCatching { repositorio.observarViagens().first() }.getOrDefault(emptyList())
+            val destinos = _estado.value.comprasFila.mapNotNull { compra ->
+                ViagemDoDia.viagemEDia(compra.recebidaEm.comoLocalDate(fuso), viagens, fuso)
+                    ?.let { compra.id to it }
+            }.toMap()
+            _estado.update { it.copy(destinosCompras = destinos, filaAberta = true) }
+        }
+    }
+
+    fun fecharFila() {
+        _estado.update { it.copy(filaAberta = false) }
+    }
+
+    /** "Descartar" confirmado: sai da fila; a tela fecha a folha quando a fila esvazia. */
+    fun descartar(compra: CompraAguardandoViagem) {
+        fila?.remover(compra.id)
+        recarregarFila()
+    }
+
+    /**
+     * "Lançar em …" (§10.3): o item sai da fila só depois de o gasto gravar;
+     * falha → diálogo de erro e o item fica. Depois pede o envio, como o iOS.
+     */
+    fun lancar(compra: CompraAguardandoViagem) {
+        val f = fila ?: return
+        val dia = _estado.value.destinosCompras[compra.id]?.dia ?: return
+        viewModelScope.launch {
+            try {
+                ViagemDoDia.lancar(compra, dia, repositorio, f, semEspaco)
+                sincronizar()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _estado.update { it.copy(erro = e.paraErro()) }
+            }
+            recarregarFila()
         }
     }
 
