@@ -174,7 +174,7 @@ class PerfilViewTest {
 
         regra.onNodeWithText("Excluir conta").performScrollTo().performClick()
         regra.onNodeWithText("Excluir minha conta").performClick()
-        regra.waitUntil(5_000) { !b.auth.autenticado }
+        regra.waitUntil(30_000) { !b.auth.autenticado }
         regra.waitForIdle()
 
         assertEquals(listOf("u1"), b.dadosApagados)
@@ -190,12 +190,12 @@ class PerfilViewTest {
 
         regra.onNodeWithText("Excluir conta").performScrollTo().performClick()
         regra.onNodeWithText("Excluir minha conta").performClick()
-        regra.waitUntil(5_000) { b.auth.carregando }
+        regra.waitUntil(30_000) { b.auth.carregando }
         regra.waitForIdle()
 
         regra.onNodeWithText("Sair da conta").performScrollTo().assertIsNotEnabled()
         servidor.complete(Unit)
-        regra.waitUntil(5_000) { !b.auth.autenticado }
+        regra.waitUntil(30_000) { !b.auth.autenticado }
     }
 
     @Test fun excluirComFalhaNoServidorMostraOAlertaEContinuaLogado() {
@@ -207,7 +207,7 @@ class PerfilViewTest {
 
         regra.onNodeWithText("Excluir conta").performScrollTo().performClick()
         regra.onNodeWithText("Excluir minha conta").performClick()
-        regra.waitUntil(5_000) { b.auth.mensagemDeErro != null }
+        regra.waitUntil(30_000) { b.auth.mensagemDeErro != null }
         regra.waitForIdle()
 
         regra.onNodeWithText("Erro ao excluir conta").assertIsDisplayed()

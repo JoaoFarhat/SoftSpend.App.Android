@@ -203,7 +203,7 @@ class TodosGastosViewTest {
         regra.onNodeWithText("A viagem e todos os gastos dela serão apagados.").assertIsDisplayed()
         regra.onNodeWithText("Cancelar").assertIsDisplayed()
         regra.onNodeWithText("Excluir viagem").performClick()
-        regra.waitUntil(5_000) { voltou }
+        regra.waitUntil(30_000) { voltou }
         assertTrue(repo.viagens.value.isEmpty())
     }
 

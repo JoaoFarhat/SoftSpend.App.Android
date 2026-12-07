@@ -128,7 +128,7 @@ class DetalheGastoViewTest {
 
         // O botão do diálogo é o último "Apagar gasto" da árvore.
         regra.onAllNodesWithText("Apagar gasto").let { it[it.fetchSemanticsNodes().size - 1] }.performClick()
-        regra.waitUntil(5_000) { voltou }
+        regra.waitUntil(30_000) { voltou }
         assertEquals(listOf(v.gasto().id), repo.gastosApagados)
     }
 

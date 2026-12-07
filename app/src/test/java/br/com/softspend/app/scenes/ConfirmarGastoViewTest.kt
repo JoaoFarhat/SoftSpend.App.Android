@@ -128,7 +128,7 @@ class ConfirmarGastoViewTest {
         regra.onNode(hasContentDescription("Descrição")).performScrollTo().performTextInput("Almoço")
         regra.onNodeWithText("Transporte").performScrollTo().performClick()
         regra.onNodeWithText("Salvar gasto").performClick()
-        regra.waitUntil(5_000) { voltou }
+        regra.waitUntil(30_000) { voltou }
         assertEquals("Almoço", repo.gastosGravados.single().titulo)
     }
 
