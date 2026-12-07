@@ -22,6 +22,8 @@ import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import org.junit.After
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,6 +42,13 @@ class InicioViewTest {
     @get:Rule val regra = createComposeRule()
 
     private val fuso: ZoneId = ZoneId.of("America/Sao_Paulo")
+    private val fusoOriginal: java.util.TimeZone = java.util.TimeZone.getDefault()
+
+    // `horaCurta` usa o fuso do aparelho; fixa em São Paulo para o teste não depender da máquina (o CI roda em UTC).
+    @Before fun fixarFuso() = java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone(fuso))
+
+    @After fun restaurarFuso() = java.util.TimeZone.setDefault(fusoOriginal)
+
     private val usuario = UsuarioMenu("João Farhat", "joao@x.com")
 
     private fun relogio(dia: Int) = RelogioDoDia(
