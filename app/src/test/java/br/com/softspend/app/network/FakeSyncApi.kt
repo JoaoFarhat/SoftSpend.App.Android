@@ -114,6 +114,9 @@ class FakeSyncApi : SyncApi {
         synchronized(trava) { respostasPerdidas += endpoint }
     }
 
+    /** O `postCiclo` processa (a viagem fica no servidor) mas responde sem `id`. */
+    @Volatile var responderViagemSemId = false
+
     /** Esquece as chamadas registradas: o teste confere só o que o sync em teste fez. */
     fun limparChamadas() {
         synchronized(trava) {
@@ -197,7 +200,7 @@ class FakeSyncApi : SyncApi {
                 respostaCiclo(ciclo)
             }
         }
-        return entregar(resposta, Endpoint.POST_CICLO)
+        return entregar(if (responderViagemSemId) resposta.copy(id = null) else resposta, Endpoint.POST_CICLO)
     }
 
     override suspend fun putCiclo(cicloId: Long, pedido: CicloUpdateRequest): CicloResponse {

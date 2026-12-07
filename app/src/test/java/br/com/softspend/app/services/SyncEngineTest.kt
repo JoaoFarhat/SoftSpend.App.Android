@@ -182,20 +182,62 @@ class SyncEngineTest {
 
     // MARK: Encaixe do comprovante (§4.8)
 
-    /** Fase 3: com a implementação vazia, o gasto com nota guardada sobe, mas fica pendente esperando a fase 5. */
-    @Test fun gastoComNotaFicaPendenteComONadaAEnviar() = runTest {
+    /**
+     * Fase 3: com a implementação vazia, o gasto com nota guardada sobe, mas
+     * fica pendente esperando a fase 5 — sem erro, sem backoff e com uma
+     * tentativa só por `sync` (as passadas seguintes não repetem o envio).
+     */
+    @Test fun gastoComNotaFicaPendenteComUmaTentativaPorSync() = runTest {
         cenario.criarViagemOffline()
         val gasto = cenario.gastos().single()
         cenario.alterarGasto(gasto.id) { it.copy(comprovanteDataCriptografado = ComprovanteCifrado(byteArrayOf(1, 2, 3))) }
 
-        assertEquals(1, cenario.sync())
+        assertEquals(1, cenario.sync(forcar = true))
 
-        // Como no iOS sem o upload: o gasto segue pendente e a passada seguinte repete o PUT.
-        assertEquals(listOf(POST_CICLO, POST_DIAS_LOTE, POST_GASTO), api.chamadas.take(3))
+        assertEquals(listOf(POST_CICLO, POST_DIAS_LOTE, POST_GASTO), api.chamadas)
         assertEquals(1, api.gastos.size)
         val depois = checkNotNull(cenario.gasto(gasto.id))
         assertNotNull(depois.backendId)
         assertEquals(SyncStatus.PENDING, depois.syncStatus)
+        assertEquals(0, depois.tentativas)
+        assertNull(depois.syncError)
+        assertNull(depois.proximaTentativaEm)
+
+        // O sync seguinte tenta uma vez de novo (um PUT), e só.
+        api.limparChamadas()
+        assertEquals(1, cenario.sync(forcar = true))
+        assertEquals(listOf(PUT_GASTO), api.chamadas)
+        assertEquals(0, checkNotNull(cenario.gasto(gasto.id)).tentativas)
+    }
+
+    /**
+     * Resposta do POST da viagem sem `id`: falha comum com backoff, como no
+     * gasto. DIVERGÊNCIA PROPOSITAL do iOS, que marcaria `synced` com
+     * `backendId` nulo e os dias nunca subiriam. Depois, o reenvio com o mesmo
+     * `client_id` acha a viagem já criada, sem duplicar.
+     */
+    @Test fun postDaViagemSemIdEhFalhaComBackoff() = runTest {
+        val ciclo = cenario.criarViagemOffline()
+        api.responderViagemSemId = true
+
+        assertEquals(3, cenario.sync())
+
+        assertEquals(listOf(POST_CICLO), api.chamadas)
+        val falha = checkNotNull(cenario.ciclo(ciclo.id))
+        assertNull(falha.backendId)
+        assertEquals(SyncStatus.FAILED, falha.syncStatus)
+        assertEquals(1, falha.tentativas)
+        assertEquals(cenario.agora.plusSeconds(120), falha.proximaTentativaEm)
+        assertEquals("Resposta do servidor sem id da viagem", falha.syncError)
+        assertEquals(SyncStatus.PENDING, cenario.dias().single().syncStatus)
+
+        api.responderViagemSemId = false
+        assertEquals(0, cenario.sync(forcar = true))
+
+        assertEquals(1, api.ciclos.size)
+        assertEquals(api.ciclos.single().id, cenario.ciclo(ciclo.id)?.backendId)
+        assertEquals(SyncStatus.SYNCED, cenario.ciclo(ciclo.id)?.syncStatus)
+        assertEquals(1, api.dias.size)
     }
 
     /** O passo do comprovante roda depois do envio do gasto, com o `backendId`, e pode concluir o gasto. */

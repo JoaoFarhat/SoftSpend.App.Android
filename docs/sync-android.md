@@ -292,6 +292,15 @@ Sem o ramo "chave indisponível" (iPhone trancado não existe no Android).
 `viagens (synced != , deletadoEm == null, userId) + dias + gastos`, onde dia e gasto só contam se a viagem (e, no gasto, o dia)
 do mesmo `userId` **não** têm `deletadoEm`. Alimenta a faixa "N alterações aguardando envio". Não chama a rede.
 
+### 4.10 Divergências propositais do iOS (decididas na revisão da 3b, 07/12)
+
+1. **POST de viagem sem `id` na resposta:** falha comum com backoff (`syncError` "Resposta do servidor sem id da viagem"),
+   igual ao gasto. O iOS grava `synced` com `backendId` nulo, e os dias da viagem nunca sobem, sem aviso.
+2. **Gasto com nota guardada:** enquanto a nota não sobe (fase 5), o gasto fica `pending`, sem erro e sem backoff, e é
+   enviado no máximo uma vez por `sync` (as passadas seguintes não repetem o PUT).
+3. **Troca de conta no meio das exclusões:** o motor relê `usuarioAtual` antes do encerramento da cascata e, se mudou,
+   sai sem escrever. O iOS encerra mesmo assim; aqui a cascata é refeita no próximo sync da conta certa.
+
 ## 5. `SyncManager` (gatilhos e fila de pedidos)
 
 Singleton de aplicação com `StateFlow<Boolean> isSyncing` e `StateFlow<Int> pendentesRestantes`. Recebe `estaConectado: () -> Boolean`

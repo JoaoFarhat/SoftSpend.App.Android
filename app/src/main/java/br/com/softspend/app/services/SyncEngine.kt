@@ -131,6 +131,14 @@ class SyncEngine(
         /** Viagens recusadas com 403 `subscription_required` neste `sync`: um POST por viagem. */
         private val aguardandoAssinatura = mutableSetOf<UUID>()
 
+        /**
+         * Gastos já enviados neste `sync` que ficaram pendentes só pela nota
+         * (a enviar ou a remover): não são reenviados nas passadas seguintes.
+         * Sem isso, enquanto a nota não sobe (fase 5), cada passada repetiria
+         * o PUT. Não é erro nem backoff: o gasto segue `pending`.
+         */
+        private val esperandoComprovante = mutableSetOf<UUID>()
+
         private val deveParar: Boolean get() = limiteAtingido || usuarioTrocou
 
         // region Usuário, tempo e classificação de erros
@@ -212,8 +220,12 @@ class SyncEngine(
         override fun concluirGasto(atual: GastosDia, mudou: Boolean): GastosDia = when {
             mudou -> atual.com(marcarMudou())
             !temComprovantePendente(atual) -> atual.com(EstadoSync.sucesso())
-            // Nota a enviar ou a apagar: o `syncComprovantes` conclui.
-            else -> atual
+            // Nota a enviar ou a apagar: o `syncComprovantes` conclui. O gasto não
+            // volta ao `syncGastos` neste `sync`.
+            else -> {
+                esperandoComprovante += atual.id
+                atual
+            }
         }
 
         override fun marcarFalha(atual: GastosDia, erro: String): GastosDia = atual.com(falha(atual.estadoSync, erro))
@@ -305,7 +317,13 @@ class SyncEngine(
                     periodo = ciclo.periodo,
                 )
                 if (!mesmoUsuario()) break
-                when (val resultado = chamar { api.postCiclo(pedido) }) {
+                // Resposta sem `id` é falha comum, como no gasto. DIVERGÊNCIA PROPOSITAL
+                // do iOS (que grava `synced` com `backendId` nulo): a viagem ficaria
+                // marcada como enviada e os dias dela nunca subiriam, sem aviso.
+                val resultado = chamar {
+                    api.postCiclo(pedido).also { if (it.id == null) throw RespostaSemId("Resposta do servidor sem id da viagem") }
+                }
+                when (resultado) {
                     is Resultado.Ok -> {
                         if (!mesmoUsuario()) break
                         val resposta = resultado.valor
@@ -492,7 +510,8 @@ class SyncEngine(
 
         suspend fun syncGastos() {
             if (deveParar) return
-            val gastos = gastoDao.listarParaEnviar(userId).filter { deveTentar(it.gasto.proximaTentativaEm) }
+            val gastos = gastoDao.listarParaEnviar(userId)
+                .filter { deveTentar(it.gasto.proximaTentativaEm) && it.gasto.id !in esperandoComprovante }
             registrar("syncGastos: ${gastos.size} gasto(s) pendente(s)")
 
             for (item in gastos) {
@@ -643,6 +662,10 @@ class SyncEngine(
                 if (!apagarNoServidor({ api.deleteCiclo(backendId) }, marcar)) break
             }
 
+            // DIVERGÊNCIA PROPOSITAL do iOS (que encerra mesmo depois da troca):
+            // com outra conta logada (ou a troca já vista), sai sem escrever nada.
+            // A cascata é refeita no próximo sync da conta certa.
+            if (!mesmoUsuario()) return
             encerrarCascata(diasApagados, gastosApagados)
         }
 

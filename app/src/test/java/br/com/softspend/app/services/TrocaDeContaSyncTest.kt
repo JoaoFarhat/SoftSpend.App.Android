@@ -2,6 +2,7 @@ package br.com.softspend.app.services
 
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.network.FakeSyncApi
+import br.com.softspend.app.network.FakeSyncApi.Endpoint.DELETE_DIA
 import br.com.softspend.app.network.FakeSyncApi.Endpoint.DELETE_GASTO
 import br.com.softspend.app.network.FakeSyncApi.Endpoint.POST_CICLO
 import br.com.softspend.app.network.FakeSyncApi.Endpoint.POST_DIAS_LOTE
@@ -172,6 +173,42 @@ class TrocaDeContaSyncTest {
         val depois = checkNotNull(cenario.gasto(gasto.id))
         assertEquals(SyncStatus.PENDING, depois.syncStatus)
         assertEquals(0, depois.tentativas)
+    }
+
+    /**
+     * Troca de conta logo depois do `DELETE` do dia e antes do encerramento da
+     * cascata: o motor relê o usuário e sai sem escrever — os gastos do dia
+     * não concluem. DIVERGÊNCIA PROPOSITAL do iOS, que encerraria mesmo assim.
+     * No sync seguinte da conta certa a cascata conclui, sem nenhum pedido.
+     */
+    @Test fun trocaAntesDoEncerramentoDaCascataNaoEscreve() = runTest {
+        cenario.criarViagem(qtdDias = 2, gastosPorDia = 2)
+        assertEquals(0, cenario.sync(forcar = true))
+        val dia = cenario.dias().last()
+        cenario.apagarDiaComGastos(dia.id)
+        api.limparChamadas()
+
+        // O logado vira "B" assim que o DELETE do dia é dado como feito.
+        val engine = SyncEngine(
+            banco = cenario.banco,
+            api = api,
+            relogio = cenario.relogio,
+            usuarioAtual = { if (cenario.dia(dia.id)?.syncStatus == SyncStatus.SYNCED) "B" else "A" },
+            registrar = {},
+        )
+        engine.sync("A", forcar = true)
+
+        assertEquals(listOf(DELETE_DIA), api.chamadas)
+        assertEquals(SyncStatus.SYNCED, cenario.dia(dia.id)?.syncStatus)
+        val marcados = cenario.gastos().filter { it.deletadoEm != null }
+        assertEquals(2, marcados.size)
+        assertTrue(marcados.all { it.syncStatus == SyncStatus.PENDING })
+
+        // A conta certa de volta: a cascata conclui sem pedido nenhum.
+        api.limparChamadas()
+        assertEquals(0, cenario.sync(forcar = true))
+        assertTrue(api.chamadas.isEmpty())
+        assertTrue(cenario.gastos().all { it.syncStatus == SyncStatus.SYNCED })
     }
 
     /** (c) Sem troca, o envio é igual ao de sempre. */
