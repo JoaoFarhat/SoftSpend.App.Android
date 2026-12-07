@@ -22,6 +22,9 @@ import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.TimeZone
+import org.junit.After
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -38,6 +41,13 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class InicioViewTest {
     @get:Rule val regra = createComposeRule()
+
+    // `horaCurta` usa o fuso do aparelho; fixa o de Brasília para o teste não depender da máquina (o CI roda em UTC).
+    private val fusoOriginal: TimeZone = TimeZone.getDefault()
+
+    @Before fun fixarFuso() = TimeZone.setDefault(TimeZone.getTimeZone("America/Sao_Paulo"))
+
+    @After fun restaurarFuso() = TimeZone.setDefault(fusoOriginal)
 
     private val fuso: ZoneId = ZoneId.of("America/Sao_Paulo")
     private val usuario = UsuarioMenu("João Farhat", "joao@x.com")
