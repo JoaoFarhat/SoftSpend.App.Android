@@ -140,20 +140,44 @@ object NotaFiscal {
         if (limites.outWidth <= 0 || limites.outHeight <= 0) return null
         val opcoes = BitmapFactory.Options().apply { inSampleSize = amostraParaDecodificar(limites.outWidth, limites.outHeight) }
         val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opcoes) ?: return null
+        if (rotacao != null) return endireitar(bitmap, rotacao, espelhada = false)
+        val orientacao = runCatching {
+            ExifInterface(ByteArrayInputStream(bytes))
+                .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        return endireitar(bitmap, orientacao)
+    }
+
+    /** (graus no sentido horário, espelhada) de cada orientação EXIF: espelhar primeiro, girar depois. */
+    fun grausEEspelhoDoExif(orientacao: Int): Pair<Int, Boolean> = when (orientacao) {
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> 0 to true
+        ExifInterface.ORIENTATION_ROTATE_180 -> 180 to false
+        ExifInterface.ORIENTATION_FLIP_VERTICAL -> 180 to true
+        ExifInterface.ORIENTATION_TRANSPOSE -> 270 to true
+        ExifInterface.ORIENTATION_ROTATE_90 -> 90 to false
+        ExifInterface.ORIENTATION_TRANSVERSE -> 90 to true
+        ExifInterface.ORIENTATION_ROTATE_270 -> 270 to false
+        else -> 0 to false
+    }
+
+    /** Deixa de pé uma imagem com a [orientacao] EXIF (1 a 8). */
+    fun endireitar(bitmap: Bitmap, orientacao: Int): Bitmap {
+        val (graus, espelhada) = grausEEspelhoDoExif(orientacao)
+        return endireitar(bitmap, graus, espelhada)
+    }
+
+    /**
+     * Espelha (na horizontal) **antes** e gira [graus] no sentido horário
+     * depois: é a ordem que reproduz as orientações EXIF 5 e 7 (espelhadas e
+     * giradas). Giros de 90° em 90° mapeiam pixel em pixel: sem filtro.
+     */
+    fun endireitar(bitmap: Bitmap, graus: Int, espelhada: Boolean): Bitmap {
+        val normalizado = ((graus % 360) + 360) % 360
+        if (normalizado == 0 && !espelhada) return bitmap
         val matriz = Matrix()
-        if (rotacao != null) {
-            if (rotacao % 360 == 0) return bitmap
-            matriz.postRotate(rotacao.toFloat())
-        } else {
-            val exif = runCatching { ExifInterface(ByteArrayInputStream(bytes)) }.getOrNull() ?: return bitmap
-            val graus = exif.rotationDegrees
-            val espelhada = exif.isFlipped
-            if (graus == 0 && !espelhada) return bitmap
-            // Gira e depois espelha: é a ordem que reproduz as 8 orientações do EXIF.
-            matriz.postRotate(graus.toFloat())
-            if (espelhada) matriz.postScale(-1f, 1f)
-        }
-        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matriz, true)
+        if (espelhada) matriz.postScale(-1f, 1f)
+        if (normalizado != 0) matriz.postRotate(normalizado.toFloat())
+        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matriz, false)
     }
 
     /** O arquivo escolhido em "Fotos" ou "Arquivos". */
