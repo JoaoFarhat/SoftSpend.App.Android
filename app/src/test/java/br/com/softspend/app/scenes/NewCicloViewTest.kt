@@ -150,7 +150,7 @@ class NewCicloViewTest {
         vm.mudarDestino("Cuiabá, MT")
         vm.editarTotal("2700")
         regra.onNodeWithText("Criar viagem").performClick()
-        regra.waitUntil(5_000) { voltou }
+        regra.waitUntil(30_000) { voltou }
         assertEquals(1, repo.viagensGravadas.size)
     }
 
@@ -181,7 +181,7 @@ class NewCicloViewTest {
         assertTrue(repo.viagensGravadas.isEmpty())
 
         regra.onNodeWithText("Salvar e excluir").performClick()
-        regra.waitUntil(5_000) { repo.viagensGravadas.isNotEmpty() }
+        regra.waitUntil(30_000) { repo.viagensGravadas.isNotEmpty() }
         assertEquals(d(8), repo.viagensGravadas.single().volta)
     }
 

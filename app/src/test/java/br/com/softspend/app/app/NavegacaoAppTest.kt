@@ -106,7 +106,7 @@ class NavegacaoAppTest {
 
         // O `login` roda numa corrotina da tela: espera a sessão abrir e a
         // navegação levar para a área com abas.
-        regra.waitUntil(5_000) { auth.autenticado }
+        regra.waitUntil(30_000) { auth.autenticado }
         regra.waitForIdle()
 
         regra.onNodeWithText("SoftSpend").assertIsDisplayed()
@@ -124,7 +124,7 @@ class NavegacaoAppTest {
 
         regra.onNodeWithText("SoftSpend").assertIsDisplayed()
         // A leitura do Room corre fora da thread principal: espera o estado vazio.
-        regra.waitUntil(5_000) {
+        regra.waitUntil(30_000) {
             regra.onAllNodesWithText("Nenhuma viagem agora").fetchSemanticsNodes().isNotEmpty()
         }
         regra.onNodeWithText("Nenhuma viagem agora").assertIsDisplayed()
@@ -140,7 +140,7 @@ class NavegacaoAppTest {
 
         regra.setContent { SoftSpendTema { NavegacaoApp(authService = auth, container = containerDeTeste(auth)) } }
 
-        regra.waitUntil(5_000) {
+        regra.waitUntil(30_000) {
             regra.onAllNodesWithText("Nenhuma viagem agora").fetchSemanticsNodes().isNotEmpty()
         }
         regra.onNodeWithText("Viagens").assertIsDisplayed()

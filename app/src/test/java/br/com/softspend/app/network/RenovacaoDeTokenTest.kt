@@ -31,22 +31,28 @@ class RenovacaoDeTokenTest {
     private fun ehRefresh(caminho: String?) = caminho.orEmpty().endsWith("/auth/refresh")
 
     @Test fun doisPedidosCom401AoMesmoTempoFazemUmSoRefresh() {
+        // Tokens JWT da mesma conta, como no app: o 401 que chega depois de a
+        // renovação já ter gravado o token novo é reenviado com ele (sem
+        // renovar de novo). Com tokens que não são JWT esse 401 tardio virava
+        // `SessaoTrocada` e o teste falhava às vezes no CI.
+        val velho = jwt("u1", "velho")
+        val novo = jwt("u1", "novo")
         val doisLevaram401 = CountDownLatch(2)
         servidor.rota = { pedido ->
             when {
                 ehRefresh(pedido.path) -> {
                     // Só responde depois que os dois pedidos voltaram 401.
                     doisLevaram401.await(5, TimeUnit.SECONDS)
-                    resposta(200, jsonAuth())
+                    resposta(200, jsonAuth(access = novo))
                 }
-                pedido.getHeader("Authorization") == "Bearer token-velho" -> {
+                pedido.getHeader("Authorization") == "Bearer $velho" -> {
                     doisLevaram401.countDown()
                     resposta(401, """{"error":"expirado","request_id":"r"}""")
                 }
                 else -> resposta(200, "ok")
             }
         }
-        val cofre = CofreDeTokensFalso()
+        val cofre = CofreDeTokensFalso(access = velho)
         val deslogar = Contador()
         val manager = managerDeTeste(servidor, cofre, deslogar)
 
@@ -60,9 +66,9 @@ class RenovacaoDeTokenTest {
         assertEquals(listOf("ok", "ok"), corpos)
         assertEquals(0, doisLevaram401.count)
         assertEquals(1, servidor.pedidosPara("/auth/refresh").size)
-        val reenvios = servidor.pedidosPara("/api/features").filter { it.getHeader("Authorization") == "Bearer token-novo" }
+        val reenvios = servidor.pedidosPara("/api/features").filter { it.getHeader("Authorization") == "Bearer $novo" }
         assertEquals(2, reenvios.size)
-        assertEquals("token-novo", cofre.accessToken)
+        assertEquals(novo, cofre.accessToken)
         assertEquals(0, deslogar.chamadas)
     }
 

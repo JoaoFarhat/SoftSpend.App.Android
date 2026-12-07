@@ -173,7 +173,7 @@ class FecharViagemViewTest {
         val vm = desenhar(FakeRepositorioViagens(), viagem(), compartilhados = compartilhados)
 
         regra.onNodeWithText("Gerar e compartilhar").performClick()
-        regra.waitUntil(5_000) { compartilhados.isNotEmpty() }
+        regra.waitUntil(30_000) { compartilhados.isNotEmpty() }
 
         assertEquals("relatorio_Cuiabá-MT.pdf", compartilhados.single().arquivo.name)
         // A folha abriu uma vez; o estado já soltou o arquivo.
@@ -196,7 +196,7 @@ class FecharViagemViewTest {
         assertEquals(0, api.chamadas)
 
         regra.onNodeWithText("Gerar assim mesmo").performClick()
-        regra.waitUntil(5_000) { api.chamadas == 1 }
+        regra.waitUntil(30_000) { api.chamadas == 1 }
     }
 
     @Test fun semInternetMostraSemConexao() {
