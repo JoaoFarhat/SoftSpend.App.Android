@@ -61,6 +61,82 @@ private val LocalCoresSoftSpend = staticCompositionLocalOf { Cores.claro }
 val coresSoftSpend: CoresSoftSpend
     @Composable @ReadOnlyComposable get() = LocalCoresSoftSpend.current
 
+/**
+ * Colorsets de `Assets.xcassets/Tema` do iOS (o `enum Tema` do
+ * `Tema/Tema.swift`): mesmos nomes, em camelCase. Valores dos
+ * `Contents.json`, claro e escuro. Usar via `coresTema`, nunca
+ * `Color(0xFF…)` solto nas telas.
+ */
+data class CoresTema(
+    val fundo: Color,
+    val superficie: Color,
+    val superficie2: Color,
+    val borda: Color,
+    val texto: Color,
+    val textoFraco: Color,
+    val barraDia: Color,
+    val marca: Color,
+    val marcaBotao: Color,
+    val marcaTexto: Color,
+    val marcaFundo: Color,
+    val estouro: Color,
+    val alertaTexto: Color,
+    val alertaFundo: Color,
+    val alertaBorda: Color,
+    val ok: Color,
+    val okFundo: Color,
+    val sobreCor: Color,
+)
+
+object CoresDoTema {
+    val claro = CoresTema(
+        fundo = Color(0xFFF2F2F7),
+        superficie = Color(0xFFFFFFFF),
+        superficie2 = Color(0xFFE9E8EE),
+        borda = Color(0xFFE3E1E8),
+        texto = Color(0xFF1C1B1F),
+        textoFraco = Color(0xFF6B6870),
+        barraDia = Color(0xFFD9D6DF),
+        marca = Color(0xFF6D28D9),
+        marcaBotao = Color(0xFF6D28D9),
+        marcaTexto = Color(0xFF6D28D9),
+        marcaFundo = Color(0xFFEFE8FD),
+        estouro = Color(0xFFB93A0C),
+        alertaTexto = Color(0xFFA14800),
+        alertaFundo = Color(0xFFFFF3E2),
+        alertaBorda = Color(0xFFF6DCB8),
+        ok = Color(0xFF15803D),
+        okFundo = Color(0xFFE7F6EC),
+        sobreCor = Color(0xFFFFFFFF),
+    )
+    val escuro = CoresTema(
+        fundo = Color(0xFF000000),
+        superficie = Color(0xFF1C1C1E),
+        superficie2 = Color(0xFF2C2C2E),
+        borda = Color(0xFF2C2C2E),
+        texto = Color(0xFFF5F4F7),
+        textoFraco = Color(0xFF9A98A1),
+        barraDia = Color(0xFF3A3A3E),
+        marca = Color(0xFF8B5CF6),
+        marcaBotao = Color(0xFF6D28D9),
+        marcaTexto = Color(0xFFC4B2FF),
+        marcaFundo = Color(0xFF261B40),
+        estouro = Color(0xFFEF6A45),
+        alertaTexto = Color(0xFFF3A957),
+        alertaFundo = Color(0xFF2B1F12),
+        alertaBorda = Color(0xFF3D2A14),
+        ok = Color(0xFF4ADE80),
+        okFundo = Color(0xFF12261A),
+        sobreCor = Color(0xFFFFFFFF),
+    )
+}
+
+private val LocalCoresTema = staticCompositionLocalOf { CoresDoTema.claro }
+
+/** As cores do `Tema` do iOS já resolvidas para o modo claro ou escuro. */
+val coresTema: CoresTema
+    @Composable @ReadOnlyComposable get() = LocalCoresTema.current
+
 /** `Espaco` do `Tema.swift` do iOS. */
 object Espaco {
     val p: Dp = 8.dp
@@ -122,7 +198,10 @@ fun SoftSpendTema(escuro: Boolean = isSystemInDarkTheme(), content: @Composable 
         surfaceVariant = cores.cinza,
         onSurfaceVariant = cores.textSecondary,
     )
-    CompositionLocalProvider(LocalCoresSoftSpend provides cores) {
+    CompositionLocalProvider(
+        LocalCoresSoftSpend provides cores,
+        LocalCoresTema provides if (escuro) CoresDoTema.escuro else CoresDoTema.claro,
+    ) {
         MaterialTheme(colorScheme = esquema, content = content)
     }
 }

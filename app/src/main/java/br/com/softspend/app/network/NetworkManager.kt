@@ -227,7 +227,7 @@ class NetworkManager(
     private val dormir: suspend (Duration) -> Unit = { delay(it) },
     private val registrar: (String) -> Unit = { Log.i(TAG, it) },
     private val despachante: CoroutineDispatcher = Dispatchers.IO,
-) {
+) : RedefinicaoSenhaAPI {
     private val baseUrl = baseUrl.trimEnd('/')
     private val refresher = TokenRefresher()
 
@@ -492,13 +492,13 @@ class NetworkManager(
         executar(montarPedido("/auth/conta", "DELETE"), cliente = clienteUpload)
     }
 
-    suspend fun pedirCodigoRedefinicao(email: String): EsqueciSenhaResponse {
+    override suspend fun pedirCodigoRedefinicao(email: String): EsqueciSenhaResponse {
         val corpoDoPedido = jsonDaAPI.encodeToString(EsqueciSenhaRequest.serializer(), EsqueciSenhaRequest.de(email))
         val pedido = montarPedido("/auth/senha/esqueci", "POST", corpoDoPedido, incluirToken = false)
         return decodificar(EsqueciSenhaResponse.serializer(), executar(pedido, logout401 = false))
     }
 
-    suspend fun redefinirSenha(email: String, codigo: String, novaSenha: String) {
+    override suspend fun redefinirSenha(email: String, codigo: String, novaSenha: String) {
         val corpoDoPedido = jsonDaAPI.encodeToString(
             RedefinirSenhaRequest.serializer(),
             RedefinirSenhaRequest.de(email, codigo, novaSenha),
