@@ -62,6 +62,16 @@ class SyncEngine(
     private val trava = Mutex()
 
     /**
+     * Gastos cujo envio já deu certo e que ficaram só esperando a nota, com a
+     * "foto" do que o servidor recebeu. Vale entre `sync`s (só é lida e
+     * escrita com a [trava]): enquanto o gasto não muda no aparelho, o
+     * `syncGastos` não o reenvia por causa da nota. A falha da nota segue o
+     * backoff normal do próprio gasto (§4.10 item 2). Só em memória: depois de
+     * reiniciar o app, o gasto é reenviado uma vez e volta a ser anotado.
+     */
+    private val gastosEnviadosAguardandoNota = mutableMapOf<UUID, FotoGasto>()
+
+    /**
      * Sobe o que está pendente de [userId] em até [MAX_PASSADAS] passadas, na
      * ordem viagens → dias → gastos → comprovantes → exclusões, e devolve
      * quantas alterações ficaram aguardando envio ([contarPendentes]).
@@ -227,14 +237,21 @@ class SyncEngine(
         }
 
         override fun concluirGasto(atual: GastosDia, mudou: Boolean): GastosDia = when {
-            mudou -> atual.com(marcarMudou())
-            !temComprovantePendente(atual) -> atual.com(EstadoSync.sucesso())
+            mudou -> {
+                gastosEnviadosAguardandoNota -= atual.id
+                atual.com(marcarMudou())
+            }
+            !temComprovantePendente(atual) -> {
+                gastosEnviadosAguardandoNota -= atual.id
+                atual.com(EstadoSync.sucesso())
+            }
             // Nota a enviar ou a apagar: o `syncComprovantes` conclui. O gasto não
             // volta ao `syncGastos` neste `sync`. O envio do gasto deu certo, então
             // um `failed` de antes sai: `pending`, sem erro, sem tentativa e sem
             // backoff (§4.10 item 2), para a nota subir no ritmo normal.
             else -> {
                 esperandoComprovante += atual.id
+                gastosEnviadosAguardandoNota[atual.id] = FotoGasto(atual)
                 atual.com(EstadoSync.aguardandoComprovante())
             }
         }
@@ -512,10 +529,22 @@ class SyncEngine(
 
         // region Gastos
 
+        /**
+         * O gasto já subiu com estes dados e só a nota falta: o `syncComprovantes`
+         * cuida dela, no ritmo do backoff. Mudou no aparelho? Sai da lista e é reenviado.
+         */
+        private fun jaEnviadoSemMudanca(gasto: GastosDia): Boolean {
+            val enviado = gastosEnviadosAguardandoNota[gasto.id] ?: return false
+            if (gasto.backendId != null && enviado == FotoGasto(gasto)) return true
+            gastosEnviadosAguardandoNota -= gasto.id
+            return false
+        }
+
         suspend fun syncGastos() {
             if (deveParar) return
             val gastos = gastoDao.listarParaEnviar(userId)
                 .filter { deveTentar(it.gasto.proximaTentativaEm) && it.gasto.id !in esperandoComprovante }
+                .filterNot { jaEnviadoSemMudanca(it.gasto) }
             registrar("syncGastos: ${gastos.size} gasto(s) pendente(s)")
 
             for (item in gastos) {
