@@ -348,6 +348,10 @@ e R6, e é por isso que a fase 3 não termina sem ela.
     anterior com `skip = 0` (ciclo apagado entre duas páginas não desloca a lista). Só apaga na última página (menor que o `limit`) e
     só se nenhuma foi pulada; falha, cancelamento ou offline invalidam a leitura; viagem sincronizada durante a leitura fica.
 - `gastoTotal` da viagem segue `receberGastoTotalDoServidor` (§4.3).
+- `abrirViagem` com falha na leitura dos dias **não apaga nada**; com dias locais o erro é engolido (offline-first); sem
+  **nenhum** dia local (a tela ficaria vazia e muda), sobe `ErroLeituraDaViagem` — a frase de rede das telas. Sem rede vale o mesmo.
+- `atualizar` sem `forcar` confere `hasLoadedOnce` de novo **dentro** da trava: duas chamadas juntas leem uma vez só.
+- Offline o `carregarMaisViagens` não perde o cursor: `temMaisPaginas` fica como estava e a página é pedida quando a rede volta.
 
 Também fazem parte do repositório as escritas locais do usuário (criar/editar/apagar viagem, dia e gasto), com as regras que o
 sync assume: toda edição põe `pending`, limpa `syncError`/`proximaTentativaEm` e atualiza `atualizadoEm`; apagar viagem **não**

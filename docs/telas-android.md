@@ -241,7 +241,10 @@ Duas formas, as mesmas do iOS:
 
 `ErroSemEspaco` tem a frase própria (§3). `CancellationException` **nunca** vira mensagem (relança), como a 2a e o
 `AuthService` já fazem. Sem internet **não é erro** nas telas de leitura: mostra o que há no aparelho (o repositório já lê do
-Room primeiro); só "Fechar viagem → Gerar e compartilhar" precisa de internet (§7.4).
+Room primeiro); só "Fechar viagem → Gerar e compartilhar" precisa de internet (§7.4). A única exceção é abrir uma viagem que
+**não tem nenhum dia no aparelho** e cuja leitura falhou (ou não há rede): sem aviso a tela ficaria vazia, então
+`abrirViagem` sobe `ErroLeituraDaViagem` com a frase de rede de sempre ("Sem conexão com o servidor. Confira a internet e
+tente de novo.") e a tela mostra o diálogo.
 
 ### 6.4 Vazio
 

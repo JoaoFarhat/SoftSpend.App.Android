@@ -1,6 +1,8 @@
 package br.com.softspend.app.viewmodels
 
 import androidx.lifecycle.SavedStateHandle
+import br.com.softspend.app.services.AuthService
+import br.com.softspend.app.services.ErroLeituraDaViagem
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.viagemDeTeste
 import java.time.LocalDate
@@ -42,6 +44,15 @@ class DetalheViagemViewModelTest {
         val vm = abrir()
         assertEquals(listOf(viagem.id), repo.viagensAbertas)
         assertEquals(viagem.id, vm.estado.value.viagem?.id)
+    }
+
+    /** Falha ao ler os dias sem nada da viagem no aparelho: a frase de rede vira o diálogo (§6.3). */
+    @Test fun falhaAoAbrirSemDiasLocaisMostraAErroDeRede() {
+        repo.erroNaAbertura = ErroLeituraDaViagem()
+        val vm = abrir()
+        assertEquals(AuthService.SEM_CONEXAO, vm.estado.value.erro?.mensagem)
+        vm.erroLido()
+        assertNull(vm.estado.value.erro)
     }
 
     @Test fun tituloDoExcluirComACidade() {

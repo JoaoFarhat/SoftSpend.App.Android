@@ -185,7 +185,7 @@ class RepositorioViagens(
      */
     override suspend fun atualizar(forcar: Boolean) {
         if (hasLoadedOnce && !forcar) return
-        carregarPagina(append = false)
+        carregarPagina(append = false, forcar = forcar)
     }
 
     /** A próxima página do resumo (`antes_de` = menor `backendId` da anterior). */
@@ -194,11 +194,15 @@ class RepositorioViagens(
         carregarPagina(append = true)
     }
 
-    private suspend fun carregarPagina(append: Boolean) {
+    private suspend fun carregarPagina(append: Boolean, forcar: Boolean = true) {
         val userId = usuarioAtual() ?: run { _estadoDaLeitura.value = EstadoDaLeitura(carregando = false); return }
-        // Offline não marca como lida: a próxima chamada (volta da rede, puxar) tenta de novo.
-        if (!estaConectado()) { _estadoDaLeitura.value = EstadoDaLeitura(carregando = false, temMaisPaginas = false); return }
+        // Offline não marca como lida nem perde o cursor de página: a próxima
+        // chamada (volta da rede, puxar, rolar de novo) tenta de novo.
+        if (!estaConectado()) { _estadoDaLeitura.value = _estadoDaLeitura.value.copy(carregando = false); return }
         travaLeitura.withLock {
+            // Duas chamadas juntas de `atualizar` passam na checagem de fora:
+            // dentro da trava, a segunda vê a leitura da primeira e sai sem reler.
+            if (!append && !forcar && hasLoadedOnce) return@withLock
             _estadoDaLeitura.value = _estadoDaLeitura.value.copy(carregando = true)
             val antesDe = if (append) proximoAntesDe else null
             try {
@@ -235,8 +239,13 @@ class RepositorioViagens(
      */
     override suspend fun abrirViagem(cicloId: UUID) {
         val userId = usuarioAtual() ?: return
-        if (!estaConectado()) return
         val ciclo = cicloDao.buscar(cicloId, userId) ?: return
+        if (!estaConectado()) {
+            // Sem rede: com dias no aparelho eles aparecem; sem nenhum, a tela
+            // ficaria vazia e muda — o erro sobe para o diálogo das telas.
+            if (ciclo.backendId != null && semDiaLocal(cicloId, userId)) throw ErroLeituraDaViagem()
+            return
+        }
         val cicloBackendId = ciclo.backendId ?: return
         val diasAntes = diaDao.listarDaViagem(cicloId, userId)
         val diasSincronizadosAntes = diasAntes.filter { it.syncStatus == SyncStatus.SYNCED }.mapNotNull { it.backendId }.toSet()
@@ -266,12 +275,19 @@ class RepositorioViagens(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            return // Com dias locais na tela, falha de rede não interrompe (offline-first).
+            // Com dias locais na tela, falha de rede não interrompe (offline-first);
+            // sem nenhum, a tela ficaria vazia sem aviso.
+            if (semDiaLocal(cicloId, userId)) throw ErroLeituraDaViagem(e)
+            return
         }
         banco.withTransaction {
             removerSumidos(ciclo, userId, diasSincronizadosAntes, diasNoServidor, gastosSincronizadosAntes, gastosNoServidor)
         }
     }
+
+    /** Dia com exclusão pendente não aparece na tela: só contam os vivos. */
+    private suspend fun semDiaLocal(cicloId: UUID, userId: String): Boolean =
+        diaDao.listarDaViagem(cicloId, userId).none { it.deletadoEm == null }
 
     /** Com a lista completa: o sincronizado antes que não veio foi apagado no servidor (T5). */
     private suspend fun removerSumidos(
@@ -664,3 +680,10 @@ class RepositorioViagens(
 class ErroSemEspaco : Exception(
     "Sem espaço no celular e sem internet: o gasto se perderia ao fechar o app. Libere espaço ou conecte à internet.",
 )
+
+/**
+ * `abrirViagem` não conseguiu ler os dias (sem rede ou falha) e a viagem não
+ * tem nenhum dia no aparelho: sem este erro a tela ficaria vazia e muda. A
+ * frase é a de rede que as telas já usam (`AuthService.SEM_CONEXAO`).
+ */
+class ErroLeituraDaViagem(causa: Throwable? = null) : Exception(AuthService.SEM_CONEXAO, causa)

@@ -56,7 +56,9 @@ class DetalheViagemViewModel(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    // Sem internet não é erro numa tela de leitura (§6.3): fica o que há no aparelho.
+                    // Com dias no aparelho o repositório não propaga (§6.3); o
+                    // que chega aqui é o "sem nada para mostrar": vira diálogo.
+                    _estado.update { it.copy(erro = e.paraErro()) }
                 }
             }
             viewModelScope.launch {

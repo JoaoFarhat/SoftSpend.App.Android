@@ -14,6 +14,10 @@ import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -38,6 +42,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 // O build roda em Java 17; o SDK 36 do targetSdk pediria Java 21 no Robolectric.
 @Config(sdk = [34])
+@OptIn(ExperimentalCoroutinesApi::class)
 class RepositorioViagensTest {
 
     /** Banco em memória + API falsa + repositório real, como o `CenarioDeSync` dos testes do motor. */
@@ -130,6 +135,94 @@ class RepositorioViagensTest {
         assertEquals(1, c.api.chamadasResumo.size) // já lida nesta sessão não relê
         c.repo.atualizar(forcar = true)
         assertEquals(2, c.api.chamadasResumo.size)
+    }
+
+    @Test fun offlineNoCarregarMaisGuardaOTemMaisPaginas() = runTest {
+        c = Cenario()
+        c.api.paginasDeResumo = listOf(
+            (10L until 15L).map { cicloResp(it) },
+            listOf(cicloResp(60)),
+        )
+        c.repo.atualizar()
+        assertTrue(c.repo.estadoDaLeitura.value.temMaisPaginas)
+        c.conectado = false
+        c.repo.carregarMaisViagens()
+        assertEquals(1, c.api.chamadasResumo.size) // sem rede não pede nada
+        assertTrue(c.repo.estadoDaLeitura.value.temMaisPaginas) // e o cursor não se perde
+        c.conectado = true
+        c.repo.carregarMaisViagens()
+        assertEquals(2, c.api.chamadasResumo.size)
+        assertEquals(10L, c.api.chamadasResumo[1].first) // a página seguinte, de onde parou
+    }
+
+    @Test fun duasChamadasJuntasDeAtualizarLeemUmaVezSo() = runTest {
+        c = Cenario()
+        c.api.paginasDeResumo = listOf(listOf(cicloResp(50)))
+        val portao = CompletableDeferred<Unit>()
+        c.api.duranteResumo = { portao.await() }
+        val primeira = async { c.repo.atualizar() }
+        val segunda = async { c.repo.atualizar() }
+        runCurrent() // a primeira entra na trava e para no portão; a segunda espera a trava
+        portao.complete(Unit)
+        primeira.await()
+        segunda.await()
+        assertEquals(1, c.api.chamadasResumo.size) // a segunda viu a leitura da primeira
+    }
+
+    // endregion
+
+    // region Abrir viagem sem dias locais: o erro não é engolido
+
+    @Test fun abrirViagemSemRedeESemDiasLocaisPropagaErro() = runTest {
+        c = Cenario().apply { conectado = false }
+        val ciclo = cicloServidor(c.s, 10)
+        try {
+            c.repo.abrirViagem(ciclo.id)
+            fail("esperava ErroLeituraDaViagem")
+        } catch (e: ErroLeituraDaViagem) {
+            assertEquals(AuthService.SEM_CONEXAO, e.message)
+        }
+    }
+
+    @Test fun abrirViagemSemRedeComDiasLocaisFicaQuieta() = runTest {
+        c = Cenario().apply { conectado = false }
+        val ciclo = cicloServidor(c.s, 10)
+        diaServidor(c.s, ciclo.id, 100)
+        c.repo.abrirViagem(ciclo.id) // sem erro: a tela mostra o que há no aparelho
+        assertTrue(c.api.chamadasDias.isEmpty())
+    }
+
+    @Test fun falhaNaLeituraDosDiasSemDiaLocalPropagaErro() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        c.api.erroNaChamadaDias = 1
+        try {
+            c.repo.abrirViagem(ciclo.id)
+            fail("esperava ErroLeituraDaViagem")
+        } catch (e: ErroLeituraDaViagem) {
+            assertEquals(AuthService.SEM_CONEXAO, e.message)
+        }
+    }
+
+    @Test fun falhaNaLeituraDosDiasComDiaLocalFicaQuieta() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        diaServidor(c.s, ciclo.id, 100)
+        c.api.erroNaChamadaDias = 1
+        c.repo.abrirViagem(ciclo.id) // offline-first: com dias na tela, a falha não interrompe
+        assertNotNull(c.s.dia(c.s.dias().single().id))
+    }
+
+    @Test fun falhaNaSegundaPaginaComDiasDaPrimeiraFicaQuieta() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        // A primeira página cheia (100 dias) já salvou; a segunda falha: há o que mostrar.
+        c.api.diasPorCiclo = mapOf(10L to listOf(
+            (0 until 100).map { diaResp(500L + it, data = c.s.hoje(it.toLong())) },
+        ))
+        c.api.erroNaChamadaDias = 2
+        c.repo.abrirViagem(ciclo.id)
+        assertEquals(100, c.s.dias().size)
     }
 
     // endregion

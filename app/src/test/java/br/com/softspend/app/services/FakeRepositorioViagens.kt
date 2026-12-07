@@ -42,7 +42,13 @@ internal class FakeRepositorioViagens : Repositorio {
         if (forcar) chamadasAtualizarForcado++
     }
     override suspend fun carregarMaisViagens() { chamadasCarregarMais++ }
-    override suspend fun abrirViagem(cicloId: UUID) { viagensAbertas += cicloId }
+
+    /** Com valor, a próxima `abrirViagem` falha com ele (o `ErroLeituraDaViagem` de "sem dias locais"). */
+    var erroNaAbertura: Exception? = null
+    override suspend fun abrirViagem(cicloId: UUID) {
+        erroNaAbertura?.let { erroNaAbertura = null; throw it }
+        viagensAbertas += cicloId
+    }
 
     /** Uma chamada de `criarViagem`/`editarViagem` que chegou a gravar (`cicloId` nulo = criar). */
     data class ViagemGravada(val cicloId: UUID?, val destino: String, val ida: LocalDate, val volta: LocalDate, val total: BigDecimal)
