@@ -1,0 +1,253 @@
+package br.com.softspend.app.services
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import br.com.softspend.app.models.Categoria
+import br.com.softspend.app.models.CicloSoftex
+import br.com.softspend.app.models.DiaSoftex
+import br.com.softspend.app.models.GastosDia
+import br.com.softspend.app.models.ResumoViagem
+import br.com.softspend.app.models.SoftSpendDatabase
+import br.com.softspend.app.models.bancoEmMemoria
+import br.com.softspend.app.network.FakeListasAPI
+import java.math.BigDecimal
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * `ComparacaoViagensTests.swift` do iOS sobre `services/ComparacaoViagens.kt`:
+ * quais viagens entram na comparação, a ordem, os totais e a sugestão de
+ * diária da próxima viagem.
+ *
+ * Diferença com o iOS: lá `comparar` filtra `deletadoEm` dentro da função;
+ * aqui a lista já chega só com o que está vivo (`observarViagens`), então os
+ * testes rodam com Room em memória e o [RepositorioViagens] — viagem, dia e
+ * gasto apagados saem no repositório, não na função.
+ */
+@RunWith(RobolectricTestRunner::class)
+// O build roda em Java 17; o SDK 36 do targetSdk pediria Java 21 no Robolectric.
+@Config(sdk = [34])
+class ComparacaoViagensTest {
+
+    private val userId = "u1"
+    private val fuso: ZoneId = ZoneId.of("America/Sao_Paulo")
+    private val contexto: Context get() = ApplicationProvider.getApplicationContext()
+    private var banco: SoftSpendDatabase? = null
+
+    @After fun fechar() { banco?.close() }
+
+    private fun banco(): SoftSpendDatabase = banco ?: bancoEmMemoria(contexto).also { banco = it }
+
+    private fun repositorio() = RepositorioViagens(
+        banco = banco(),
+        api = FakeListasAPI(),
+        usuarioAtual = { userId },
+        estaConectado = { true },
+        semEspaco = { false },
+        fuso = fuso,
+    )
+
+    // region Montagem (os mesmos helpers do teste do iOS)
+
+    /** "20/07" vira 2026-07-20. */
+    private fun d(s: String): LocalDate {
+        val p = s.split("/").map { it.toInt() }
+        return LocalDate.of(2026, p[1], p[0])
+    }
+
+    private fun dec(s: String) = BigDecimal(s)
+
+    /** O `deletadoEm` dos marcados (20/07, como no iOS). */
+    private val apagadoEm: Instant get() = d("20/07").atStartOfDay(fuso).toInstant()
+
+    /** Ciclo com um dia por data entre [de] e [ate] (dias do mês [mes]). */
+    private suspend fun ciclo(
+        titulo: String = "Cuiabá, MT",
+        de: Int,
+        ate: Int,
+        mes: Int = 7,
+        diaria: BigDecimal = dec("450"),
+    ): CicloSoftex {
+        val c = CicloSoftex(
+            userId = userId,
+            valorTotal = diaria.multiply(BigDecimal(ate - de + 1)),
+            gastoTotal = BigDecimal.ZERO,
+            diaria = diaria,
+            periodo = "",
+            titulo = titulo,
+        )
+        check(banco().cicloDao().inserir(c, userId))
+        for (n in de..ate) {
+            val data = LocalDate.of(2026, mes, n).atStartOfDay(fuso).toInstant()
+            check(banco().diaDao().inserir(DiaSoftex(cicloId = c.id, data = data, saldo = diaria), userId))
+        }
+        return c
+    }
+
+    private suspend fun dia(c: CicloSoftex, n: Int, mes: Int = 7): DiaSoftex =
+        banco().diaDao().listarDaViagem(c.id, userId).first {
+            it.data.atZone(fuso).toLocalDate() == LocalDate.of(2026, mes, n)
+        }
+
+    private suspend fun gasto(
+        valor: String,
+        em: DiaSoftex,
+        categoria: Categoria = Categoria.ALIMENTACAO,
+        deletado: Boolean = false,
+    ): GastosDia {
+        var g = GastosDia(diaId = em.id, valor = dec(valor), titulo = "x", categoria = categoria)
+        if (deletado) g = g.copy(deletadoEm = apagadoEm)
+        check(banco().gastoDao().inserir(g, userId))
+        return g
+    }
+
+    /** Viagem encerrada com [total] gasto no primeiro dia, terminando em [fimDia]/[mes]. */
+    private suspend fun viagemComTotal(
+        total: String,
+        fimDia: Int,
+        mes: Int = 7,
+        dias: Int = 2,
+        diaria: BigDecimal = dec("100"),
+        titulo: String = "V",
+    ): CicloSoftex {
+        val c = ciclo(titulo = titulo, de = fimDia - dias + 1, ate = fimDia, mes = mes, diaria = diaria)
+        gasto(total, em = dia(c, fimDia - dias + 1, mes))
+        return c
+    }
+
+    private suspend fun comparar(hoje: String = "20/07"): List<ComparacaoViagens.ViagemComparada> =
+        ComparacaoViagens.comparar(repositorio().observarViagens().first(), d(hoje), fuso)
+
+    // endregion
+
+    @Test fun entraSoAEncerradaComGastoVivo() = runTest {
+        val andamento = ciclo(titulo = "Andamento", de = 18, ate = 25)
+        gasto("10", em = dia(andamento, 20))
+        val futura = ciclo(titulo = "Futura", de = 1, ate = 3, mes = 8)
+        gasto("10", em = dia(futura, 1, 8))
+        val apagada = ciclo(titulo = "Apagada", de = 1, ate = 3, mes = 6)
+        gasto("10", em = dia(apagada, 1, 6))
+        check(banco().cicloDao().atualizar(apagada.copy(deletadoEm = apagadoEm), userId))
+        ciclo(titulo = "Sem gasto", de = 5, ate = 8, mes = 6)
+        val soApagado = ciclo(titulo = "Só apagado", de = 10, ate = 12, mes = 6)
+        gasto("10", em = dia(soApagado, 10, 6), deletado = true)
+        val valida = ciclo(titulo = "Válida", de = 1, ate = 4)
+        gasto("10", em = dia(valida, 2))
+
+        val lista = comparar()
+        assertEquals(listOf(valida.id), lista.map { it.cicloId })
+        assertEquals("Válida", lista.first().titulo)
+    }
+
+    @Test fun ordemDoFimMaisRecenteParaAMaisAntiga() = runTest {
+        val antiga = ciclo(titulo = "Antiga", de = 1, ate = 3, mes = 6)
+        gasto("10", em = dia(antiga, 1, 6))
+        val recente = ciclo(titulo = "Recente", de = 10, ate = 12)
+        gasto("10", em = dia(recente, 10))
+        val meio = ciclo(titulo = "Meio", de = 20, ate = 22, mes = 6)
+        gasto("10", em = dia(meio, 20, 6))
+
+        val lista = comparar()
+        assertEquals(listOf("Recente", "Meio", "Antiga"), lista.map { it.titulo })
+        assertEquals(LocalDate.of(2026, 7, 12), lista.first().fim)
+    }
+
+    @Test fun gastoApagadoNaoEntraNoTotalNemNaCategoria() = runTest {
+        val c = ciclo(de = 1, ate = 4)
+        gasto("100", em = dia(c, 1))
+        gasto("50", em = dia(c, 2), categoria = Categoria.TRANSPORTE, deletado = true)
+        val v = comparar().first()
+        assertValor("100", v.gastoTotal)
+        assertValor("100", v.porCategoria[Categoria.ALIMENTACAO])
+        assertNull(v.porCategoria[Categoria.TRANSPORTE])
+    }
+
+    @Test fun mediaDividePorTodosOsDiasMesmoComDiaSemGasto() = runTest {
+        val c = ciclo(de = 1, ate = 4)  // 4 dias
+        gasto("200", em = dia(c, 1))
+        gasto("200", em = dia(c, 2))
+        gasto("200", em = dia(c, 4))  // dia 3 sem gasto
+        val v = comparar().first()
+        assertEquals(4, v.dias)
+        assertValor("600", v.gastoTotal)
+        assertValor("150", v.mediaPorDia)
+    }
+
+    @Test fun mediaArredondaEm2Casas() = runTest {
+        val c = ciclo(de = 1, ate = 3)
+        gasto("100", em = dia(c, 1))
+        assertValor("33.33", comparar().first().mediaPorDia)
+    }
+
+    @Test fun somaDasCategoriasDaOGastoTotal() = runTest {
+        val c = ciclo(de = 1, ate = 3)
+        gasto("100.50", em = dia(c, 1), categoria = Categoria.ALIMENTACAO)
+        gasto("40.25", em = dia(c, 1), categoria = Categoria.TRANSPORTE)
+        gasto("9.25", em = dia(c, 2), categoria = Categoria.LAZER)
+        val v = comparar().first()
+        assertValor("150", v.gastoTotal)
+        assertValor("150", v.porCategoria.values.fold(BigDecimal.ZERO) { acc, x -> acc.add(x) })
+        assertValor("9.25", v.porCategoria[Categoria.LAZER])
+    }
+
+    @Test fun diasAcimaDaDiariaBateComOResumoViagem() = runTest {
+        val c = ciclo(de = 1, ate = 4, diaria = dec("100"))
+        gasto("150", em = dia(c, 1))   // estourou
+        gasto("50", em = dia(c, 2))
+        gasto("300", em = dia(c, 3))   // estourou
+        // dia 4 sem gasto
+        val v = comparar().first()
+        val viagem = repositorio().observarViagens().first().first { it.id == c.id }
+        val resumo = ResumoViagem(viagem, d("20/07"), fuso)
+        assertEquals(resumo.diasEstourados, v.diasAcimaDaDiaria)
+        assertEquals(2, v.diasAcimaDaDiaria)
+    }
+
+    @Test fun limitaEm10Viagens() = runTest {
+        for (m in 1..11) viagemComTotal("50", fimDia = 2, mes = m, titulo = "V$m")
+        val lista = comparar(hoje = "20/12")
+        assertEquals(10, lista.size)
+        assertEquals("V11", lista.first().titulo)
+        assertEquals("V2", lista.last().titulo)
+        assertTrue(lista.none { it.titulo == "V1" })
+    }
+
+    @Test fun sugestaoComMedias150172210Da175() = runTest {
+        viagemComTotal("600", fimDia = 5, dias = 4, titulo = "A")   // média 150
+        viagemComTotal("688", fimDia = 10, dias = 4, titulo = "B")  // média 172
+        viagemComTotal("420", fimDia = 15, dias = 2, titulo = "C")  // média 210
+        val lista = comparar()
+        lista.forEachIndexed { i, v -> assertValor(listOf("210", "172", "150")[i], v.mediaPorDia) }
+        assertValor("175", ComparacaoViagens.sugestaoDiaria(lista))
+    }
+
+    @Test fun sugestaoComUmaViagemOuNenhumaDaNil() = runTest {
+        assertNull(ComparacaoViagens.sugestaoDiaria(emptyList()))
+        viagemComTotal("300", fimDia = 5, titulo = "A")
+        assertNull(ComparacaoViagens.sugestaoDiaria(comparar()))
+    }
+
+    @Test fun sugestaoUsaSoAs5MaisRecentes() = runTest {
+        // As 5 mais recentes têm médias 140–180 → mediana 160. A mais antiga
+        // (média 500) ficaria fora: com ela a mediana seria 165.
+        listOf("360", "340", "320", "300", "280").forEachIndexed { i, total ->
+            viagemComTotal(total, fimDia = 28 - i * 5, mes = 6, titulo = "R$i")
+        }
+        viagemComTotal("1000", fimDia = 2, mes = 6, titulo = "Antiga")
+        val lista = comparar()
+        assertEquals(6, lista.size)
+        assertEquals("R0", lista.first().titulo)
+        assertValor("160", ComparacaoViagens.sugestaoDiaria(lista))
+    }
+}
