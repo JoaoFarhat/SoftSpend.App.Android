@@ -1,0 +1,391 @@
+package br.com.softspend.app.scenes
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import br.com.softspend.app.componentes.BotaoPrincipal
+import br.com.softspend.app.componentes.DialogoDeErro
+import br.com.softspend.app.models.EstadoViagem
+import br.com.softspend.app.models.ResumoViagem
+import br.com.softspend.app.models.Viagem
+import br.com.softspend.app.models.codigoCidade
+import br.com.softspend.app.models.intervaloViagem
+import br.com.softspend.app.models.nomeCidade
+import br.com.softspend.app.models.periodoPorExtenso
+import br.com.softspend.app.tema.Espaco
+import br.com.softspend.app.tema.Raio
+import br.com.softspend.app.tema.coresTema
+import br.com.softspend.app.tema.formatarBRLCurto
+import br.com.softspend.app.viewmodels.DetalheViagemViewModel
+import br.com.softspend.app.viewmodels.TodosGastosViewModel
+import br.com.softspend.app.viewmodels.ViagensViewModel
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
+
+/** Estado da viagem à direita do código ("dia 4/6", "amanhã", "em N dias", "encerrada"). */
+private fun estadoCurto(viagem: Viagem, hoje: LocalDate): String {
+    val intervalo = intervaloViagem(viagem) ?: return ""
+    val (ini, fim) = intervalo
+    val total = ChronoUnit.DAYS.between(ini, fim).toInt() + 1
+    return when {
+        hoje < ini -> {
+            val faltando = ChronoUnit.DAYS.between(hoje, ini).toInt()
+            if (faltando == 1) "amanhã" else "em $faltando dias"
+        }
+        hoje > fim -> "encerrada"
+        else -> "dia ${ChronoUnit.DAYS.between(ini, hoje).toInt() + 1}/$total"
+    }
+}
+
+/** Frase única do TalkBack do cartão da viagem "Agora" (§7.2). */
+private fun rotuloAgora(viagem: Viagem, hoje: LocalDate): String {
+    val intervalo = intervaloViagem(viagem)
+    val periodo = intervalo?.let { periodoPorExtenso(it.first, it.second) } ?: viagem.periodo
+    val posicao = intervalo?.let { (ini, fim) ->
+        when {
+            hoje < ini -> estadoCurto(viagem, hoje)
+            hoje > fim -> "encerrada"
+            else -> "dia ${ChronoUnit.DAYS.between(ini, hoje).toInt() + 1} de ${ChronoUnit.DAYS.between(ini, fim).toInt() + 1}"
+        }
+    } ?: ""
+    val gasto = formatarBRLCurto(viagem.gastoTotal)
+    val total = formatarBRLCurto(viagem.valorTotal)
+    return "${nomeCidade(viagem.titulo)}, $periodo${if (posicao.isEmpty()) "" else ", $posicao"}. Gastou $gasto de $total"
+}
+
+/** Linha de texto da viagem (Próximas/Anteriores): "{Cidade}, {20 a 25 de julho}". */
+private fun linhaDeViagem(viagem: Viagem): String {
+    val intervalo = intervaloViagem(viagem)
+    val periodo = intervalo?.let { periodoPorExtenso(it.first, it.second) } ?: viagem.periodo
+    return "${nomeCidade(viagem.titulo)}, $periodo"
+}
+
+/**
+ * `ViagensView.swift` do iOS (docs/telas-android.md §7.2): título "Viagens",
+ * "+" (Nova viagem) e as seções "Agora" / "Próximas" / "Anteriores".
+ */
+@Composable
+fun ViagensView(
+    vm: ViagensViewModel,
+    irPara: (String) -> Unit = {},
+) {
+    val estado by vm.estado.collectAsState()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(coresTema.fundo)
+            .padding(horizontal = Espaco.g),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().padding(top = Espaco.m),
+        ) {
+            Text(
+                "Viagens",
+                fontSize = 30.sp,
+                fontWeight = FontWeight.Bold,
+                color = coresTema.texto,
+                modifier = Modifier.semantics { heading() },
+            )
+            Spacer(Modifier.weight(1f))
+            IconButton(
+                onClick = { irPara("nova_viagem") },
+                modifier = Modifier.size(48.dp).semantics { contentDescription = "Nova viagem" },
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = null, tint = coresTema.marca)
+            }
+        }
+
+        val semNenhuma = estado.agora == null && estado.proximas.isEmpty() && estado.anteriores.isEmpty()
+        if (semNenhuma && !estado.carregando) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth().padding(vertical = Espaco.g),
+            ) {
+                Text(
+                    "Nenhuma viagem ainda",
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = coresTema.texto,
+                    modifier = Modifier.padding(top = Espaco.g),
+                )
+                BotaoPrincipal(
+                    "Nova viagem",
+                    onClick = { irPara("nova_viagem") },
+                    modifier = Modifier.padding(top = Espaco.g),
+                )
+            }
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(Espaco.m)) {
+                estado.agora?.let { agora ->
+                    item(key = "agora") {
+                        SecaoTitulo("Agora", modifier = Modifier.padding(top = Espaco.m))
+                        CartaoAgora(
+                            viagem = agora,
+                            hoje = estado.hoje,
+                            aoAbrir = { vm.abrirViagem(agora.id); irPara("viagem/${agora.id}") },
+                            aoFechar = { irPara("fechar_viagem/${agora.id}") },
+                            modifier = Modifier.padding(top = Espaco.m),
+                        )
+                    }
+                }
+                if (estado.proximas.isNotEmpty()) {
+                    item(key = "proximas") { SecaoTitulo("Próximas", modifier = Modifier.padding(top = Espaco.m)) }
+                    items(estado.proximas.size, key = { "prox_${estado.proximas[it].id}" }) { i ->
+                        val v = estado.proximas[i]
+                        LinhaDeViagem(
+                            viagem = v,
+                            valor = "total de ${formatarBRLCurto(v.valorTotal)}",
+                            rotulo = "${linhaDeViagem(v)}, total de ${formatarBRLCurto(v.valorTotal)}",
+                            mostrarPdf = false,
+                            aoAbrir = { vm.abrirViagem(v.id); irPara("viagem/${v.id}") },
+                            aoFechar = { irPara("fechar_viagem/${v.id}") },
+                        )
+                    }
+                }
+                if (estado.anteriores.isNotEmpty()) {
+                    item(key = "anteriores") { SecaoTitulo("Anteriores", modifier = Modifier.padding(top = Espaco.m)) }
+                    items(estado.anteriores.size, key = { "ant_${estado.anteriores[it].id}" }) { i ->
+                        val v = estado.anteriores[i]
+                        if (i == estado.anteriores.lastIndex) {
+                            androidx.compose.runtime.LaunchedEffect(v.id) { vm.carregarMaisViagens() }
+                        }
+                        LinhaDeViagem(
+                            viagem = v,
+                            valor = formatarBRLCurto(v.gastoTotal),
+                            rotulo = "${linhaDeViagem(v)}, gastou ${formatarBRLCurto(v.gastoTotal)}",
+                            mostrarPdf = true,
+                            aoAbrir = { vm.abrirViagem(v.id); irPara("viagem/${v.id}") },
+                            aoFechar = { irPara("fechar_viagem/${v.id}") },
+                        )
+                    }
+                }
+                item { Spacer(Modifier.heightIn(min = 48.dp)) }
+            }
+        }
+    }
+
+    DialogoDeErro(erro = estado.erro, aoFechar = { vm.erroLido() })
+}
+
+/** O cartão "Agora": contorno `marca`, código de 3 letras + estado, progresso e "{gasto} de {total}". */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun CartaoAgora(
+    viagem: Viagem,
+    hoje: LocalDate,
+    aoAbrir: () -> Unit,
+    aoFechar: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var menuAberto by remember { mutableStateOf(false) }
+    val progresso = if (viagem.valorTotal > BigDecimal.ZERO) {
+        viagem.gastoTotal.divide(viagem.valorTotal, 4, RoundingMode.HALF_UP).toFloat().coerceIn(0f, 1f)
+    } else 0f
+    Box(modifier) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(Raio.lista))
+                .border(1.5.dp, coresTema.marca, RoundedCornerShape(Raio.lista))
+                .semantics {
+                    contentDescription = rotuloAgora(viagem, hoje)
+                    customActions = listOf(
+                        CustomAccessibilityAction("Abrir viagem") { aoAbrir(); true },
+                        CustomAccessibilityAction("Fechar viagem e PDF") { aoFechar(); true },
+                    )
+                }
+                .combinedClickable(onClick = aoAbrir, onLongClick = { menuAberto = true })
+                .padding(Espaco.g),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text(codigoCidade(viagem.titulo), fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = coresTema.texto)
+                Spacer(Modifier.weight(1f))
+                Text(estadoCurto(viagem, hoje), fontSize = 15.sp, color = coresTema.textoFraco)
+            }
+            Text(linhaDeViagem(viagem), fontSize = 15.sp, color = coresTema.textoFraco, modifier = Modifier.padding(top = 2.dp))
+            LinearProgressIndicator(
+                progress = { progresso },
+                color = coresTema.marca,
+                trackColor = coresTema.superficie2,
+                modifier = Modifier.fillMaxWidth().padding(top = Espaco.m),
+            )
+            Text(
+                "${formatarBRLCurto(viagem.gastoTotal)} de ${formatarBRLCurto(viagem.valorTotal)}",
+                fontSize = 13.sp,
+                color = coresTema.textoFraco,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
+        DropdownMenu(expanded = menuAberto, onDismissRequest = { menuAberto = false }) {
+            DropdownMenuItem(text = { Text("Abrir viagem") }, onClick = { menuAberto = false; aoAbrir() })
+            DropdownMenuItem(text = { Text("Fechar viagem e PDF") }, onClick = { menuAberto = false; aoFechar() })
+        }
+    }
+}
+
+/** Linha de viagem das seções Próximas/Anteriores (toque abre, longa dá o menu). */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun LinhaDeViagem(
+    viagem: Viagem,
+    valor: String,
+    rotulo: String,
+    mostrarPdf: Boolean,
+    aoAbrir: () -> Unit,
+    aoFechar: () -> Unit,
+) {
+    var menuAberto by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(Raio.lista))
+                .background(coresTema.superficie)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = rotulo
+                    customActions = listOf(
+                        CustomAccessibilityAction("Abrir viagem") { aoAbrir(); true },
+                        CustomAccessibilityAction("Fechar viagem e PDF") { aoFechar(); true },
+                    )
+                }
+                .combinedClickable(onClick = aoAbrir, onLongClick = { menuAberto = true })
+                .padding(horizontal = Espaco.g, vertical = Espaco.m),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(linhaDeViagem(viagem), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = coresTema.texto, maxLines = 1)
+                Text(valor, fontSize = 13.sp, color = coresTema.textoFraco, maxLines = 1)
+            }
+            if (mostrarPdf) {
+                TextButton(
+                    onClick = aoFechar,
+                    modifier = Modifier.semantics { contentDescription = "PDF de ${nomeCidade(viagem.titulo)}" },
+                ) {
+                    Text("PDF", color = coresTema.marcaTexto, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        DropdownMenu(expanded = menuAberto, onDismissRequest = { menuAberto = false }) {
+            DropdownMenuItem(text = { Text("Abrir viagem") }, onClick = { menuAberto = false; aoAbrir() })
+            DropdownMenuItem(text = { Text("Fechar viagem e PDF") }, onClick = { menuAberto = false; aoFechar() })
+        }
+    }
+}
+
+/**
+ * `DetalheViagemView` do `ViagensView.swift` (docs/telas-android.md §7.7): a
+ * lista de Todos os gastos daquela viagem ([lista], com o mesmo `cicloId`) e o
+ * menu "Ações da viagem". Não troca a viagem do Início.
+ */
+@Composable
+fun DetalheViagemView(
+    vm: DetalheViagemViewModel,
+    lista: TodosGastosViewModel,
+    aoVoltar: () -> Unit,
+    irPara: (String) -> Unit = {},
+) {
+    val estado by vm.estado.collectAsState()
+    var menuAberto by remember { mutableStateOf(false) }
+
+    // Excluiu: volta.
+    LaunchedEffect(estado.concluido) { if (estado.concluido) aoVoltar() }
+
+    TodosGastosView(vm = lista, raiz = false, irPara = irPara, aoVoltar = aoVoltar) {
+        val viagem = estado.viagem
+        if (viagem != null) {
+            Box {
+                IconButton(
+                    onClick = { menuAberto = true },
+                    modifier = Modifier.size(48.dp).semantics { contentDescription = "Ações da viagem" },
+                ) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = null, tint = coresTema.marcaTexto)
+                }
+                DropdownMenu(expanded = menuAberto, onDismissRequest = { menuAberto = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Lançar gasto") },
+                        onClick = { menuAberto = false; irPara("lancar/${viagem.id}") },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Fechar viagem e PDF") },
+                        onClick = { menuAberto = false; irPara("fechar_viagem/${viagem.id}") },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Editar viagem") },
+                        onClick = { menuAberto = false; irPara("editar_viagem/${viagem.id}") },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Excluir viagem", color = coresTema.estouro) },
+                        onClick = { menuAberto = false; vm.pedirExcluir() },
+                    )
+                }
+            }
+        }
+    }
+
+    if (estado.confirmandoExcluir) {
+        AlertDialog(
+            onDismissRequest = { vm.cancelarExcluir() },
+            title = { Text(estado.tituloExcluir) },
+            text = { Text("A viagem e todos os gastos dela serão apagados.") },
+            confirmButton = {
+                TextButton(onClick = { vm.confirmarExcluir() }) {
+                    Text("Excluir viagem", color = coresTema.estouro)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { vm.cancelarExcluir() }) {
+                    Text("Cancelar", color = coresTema.marcaTexto)
+                }
+            },
+        )
+    }
+
+    DialogoDeErro(erro = estado.erro, aoFechar = { vm.erroLido() })
+}

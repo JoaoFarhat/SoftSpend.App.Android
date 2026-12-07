@@ -1,0 +1,883 @@
+package br.com.softspend.app.services
+
+import android.util.Log
+import androidx.room.withTransaction
+import br.com.softspend.app.models.CicloCreateRequest
+import br.com.softspend.app.models.CicloSoftex
+import br.com.softspend.app.models.CicloUpdateRequest
+import br.com.softspend.app.models.DiaLoteRequest
+import br.com.softspend.app.models.DiaParaEnviar
+import br.com.softspend.app.models.DiaSoftex
+import br.com.softspend.app.models.GastoCreateRequest
+import br.com.softspend.app.models.GastoParaEnviar
+import br.com.softspend.app.models.GastoUpdateRequest
+import br.com.softspend.app.models.GastosDia
+import br.com.softspend.app.models.SoftSpendDatabase
+import br.com.softspend.app.models.SyncStatus
+import br.com.softspend.app.models.copiarOpenFinance
+import br.com.softspend.app.network.APIError
+import br.com.softspend.app.network.SyncApi
+import java.math.BigDecimal
+import java.time.Clock
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+import java.util.UUID
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/** Relê um item na transação e grava o [EstadoSync] que a função devolver (`null`: nada a gravar). */
+private typealias MarcarEstado = suspend (etapa: String, alterar: (EstadoSync) -> EstadoSync?) -> Unit
+
+/**
+ * O motor de envio (`SyncActor` de `Services/SyncManager.swift` do iOS;
+ * docs/sync-android.md §4). Sobe para o servidor o que mudou no aparelho:
+ * viagens, dias, gastos, comprovantes (fase 5) e exclusões.
+ *
+ * - Um [sync] por vez ([Mutex]); cada um tem o próprio estado ([Rodada]).
+ * - **Mudança durante o envio (T2):** cada envio tira uma "foto" dos campos
+ *   que vão ao servidor, faz a chamada e, numa transação nova, relê o item
+ *   pelo `id`, grava sempre o que o servidor devolveu e só marca `synced` se a
+ *   releitura bate com a foto. Se não bate, o item fica `pending` sem backoff
+ *   e o `sync` roda outra passada.
+ * - **Troca de conta (§4.7):** [usuarioAtual] é consultado antes e depois de
+ *   cada chamada à API; se o logado deixou de ser o dono do `sync`, o motor
+ *   sai sem marcar nada. Todas as consultas filtram por `userId`.
+ * - O "agora" vem do [relogio] (backoff e esperas), para os testes.
+ *
+ * Diferente do iOS, não existe a trava `tokenIndisponivelNesteSync` (iPhone
+ * trancado): no Android a chave não depende da tela (decidido na fase 2a).
+ */
+class SyncEngine(
+    private val banco: SoftSpendDatabase,
+    private val api: SyncApi,
+    private val relogio: Clock,
+    private val usuarioAtual: suspend () -> String?,
+    private val envioDeComprovante: EnvioDeComprovante = EnvioDeComprovante.NADA_A_ENVIAR,
+    private val registrar: (String) -> Unit = { Log.i(TAG, it) },
+) {
+    private val cicloDao = banco.cicloDao()
+    private val diaDao = banco.diaDao()
+    private val gastoDao = banco.gastoDao()
+    private val trava = Mutex()
+
+    /**
+     * Sobe o que está pendente de [userId] em até [MAX_PASSADAS] passadas, na
+     * ordem viagens → dias → gastos → comprovantes → exclusões, e devolve
+     * quantas alterações ficaram aguardando envio ([contarPendentes]).
+     *
+     * [forcar] ignora o backoff (`proximaTentativaEm`): ação explícita do
+     * usuário, a rede voltar, o app abrir. Não ignora o freio do 429 nem a
+     * espera da assinatura neste `sync`.
+     */
+    suspend fun sync(userId: String, forcar: Boolean = false): Int = trava.withLock {
+        val rodada = Rodada(userId, agoraDoRelogio(), forcar)
+        rodada.descartarAntigosApagadosEmOutroAparelho()
+
+        var pendentesDepois = 0
+        for (passada in 0 until MAX_PASSADAS) {
+            rodada.mudouDuranteEnvio = false
+            val pendentesAntes = contarPendentes(userId)
+            rodada.syncCiclos()
+            rodada.syncDias()
+            rodada.syncGastos()
+            rodada.syncComprovantes()
+            rodada.syncDeletions()
+            pendentesDepois = contarPendentes(userId)
+            registrar(
+                "sync: passada $passada, pendentes $pendentesAntes -> $pendentesDepois, " +
+                    "mudouDuranteEnvio=${rodada.mudouDuranteEnvio}",
+            )
+            if (rodada.limiteAtingido) {
+                registrar("sync: limite por minuto (429), passadas restantes canceladas")
+                break
+            }
+            if (rodada.usuarioTrocou) {
+                registrar("sync: o usuário trocou, passadas restantes canceladas")
+                break
+            }
+            if (rodada.mudouDuranteEnvio) continue
+            if (pendentesDepois == 0 || pendentesDepois >= pendentesAntes) break
+        }
+        pendentesDepois
+    }
+
+    /**
+     * "N alterações aguardando envio" de [userId] (§4.9), sem rodar etapa nem
+     * chamar a rede. Filho de pai apagado não conta (T8).
+     */
+    suspend fun contarPendentes(userId: String): Int = cicloDao.contarPendentes(userId)
+
+    private fun agoraDoRelogio(): Instant = Instant.now(relogio).truncatedTo(ChronoUnit.MILLIS)
+
+    /** O estado de um [sync]: zera a cada chamada (§4.1). */
+    private inner class Rodada(
+        private val userId: String,
+        override val agora: Instant,
+        private val forcar: Boolean,
+    ) : EnvioEmAndamento {
+
+        /** Algum item mudou durante o envio nesta passada: vale rodar outra. */
+        var mudouDuranteEnvio = false
+
+        /** 429 por minuto neste `sync`: nenhuma chamada à API depois dele, mesmo com [forcar]. */
+        var limiteAtingido = false
+            private set
+
+        /** O logado deixou de ser [userId]: nada mais é chamado nem marcado. */
+        var usuarioTrocou = false
+            private set
+
+        /** Viagens recusadas com 403 `subscription_required` neste `sync`: um POST por viagem. */
+        private val aguardandoAssinatura = mutableSetOf<UUID>()
+
+        /**
+         * Gastos já enviados neste `sync` que ficaram pendentes só pela nota
+         * (a enviar ou a remover): não são reenviados nas passadas seguintes.
+         * Sem isso, enquanto a nota não sobe (fase 5), cada passada repetiria
+         * o PUT. Não é erro nem backoff: o gasto segue `pending`.
+         */
+        private val esperandoComprovante = mutableSetOf<UUID>()
+
+        private val deveParar: Boolean get() = limiteAtingido || usuarioTrocou
+
+        // region Usuário, tempo e classificação de erros
+
+        override suspend fun mesmoUsuario(): Boolean {
+            if (usuarioTrocou) return false
+            val atual = usuarioAtual()
+            // Outra checagem pode ter ligado a trava durante a consulta acima.
+            if (usuarioTrocou) return false
+            if (atual == userId) return true
+            usuarioTrocou = true
+            registrar("sync: o usuário logado mudou durante o envio, nada mais é marcado")
+            return false
+        }
+
+        fun deveTentar(proximaTentativaEm: Instant?): Boolean =
+            forcar || proximaTentativaEm == null || !proximaTentativaEm.isAfter(agora)
+
+        /** 429 por minuto? Liga o freio e devolve `true` (o chamador marca a espera e para). */
+        fun deveEsperarSemFalhar(erro: Exception): Boolean {
+            if (!ehLimitePorMinuto(erro)) return false
+            limiteAtingido = true
+            return true
+        }
+
+        fun falha(atual: EstadoSync, erro: String) = EstadoSync.falha(atual, erro, agoraDoRelogio())
+
+        /** "Mudou durante o envio": o estado e o pedido de outra passada. */
+        fun marcarMudou(): EstadoSync {
+            mudouDuranteEnvio = true
+            return EstadoSync.mudouDuranteEnvio()
+        }
+
+        // endregion
+
+        // region Gravação (sempre relendo pelo id numa transação nova)
+
+        /** Roda [bloco] numa transação; erro do banco só vai para o log (o `salvar` do iOS). */
+        suspend fun gravar(etapa: String, bloco: suspend () -> Unit) {
+            try {
+                banco.withTransaction { bloco() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                registrar("$etapa: falha ao salvar (${e.javaClass.simpleName})")
+            }
+        }
+
+        suspend fun gravarCiclo(id: UUID, etapa: String, alterar: suspend (CicloSoftex) -> CicloSoftex?) =
+            gravar(etapa) {
+                val atual = cicloDao.buscar(id, userId)
+                if (atual == null) {
+                    registrar("$etapa: viagem não existe mais no aparelho, resposta descartada")
+                } else {
+                    alterar(atual)?.takeIf { it != atual }?.let { cicloDao.atualizar(it, userId) }
+                }
+            }
+
+        suspend fun gravarDia(id: UUID, etapa: String, alterar: suspend (DiaSoftex) -> DiaSoftex?) =
+            gravar(etapa) {
+                val atual = diaDao.buscar(id, userId)
+                if (atual == null) {
+                    registrar("$etapa: dia não existe mais no aparelho, resposta descartada")
+                } else {
+                    alterar(atual)?.takeIf { it != atual }?.let { diaDao.atualizar(it, userId) }
+                }
+            }
+
+        override suspend fun gravarGasto(id: UUID, etapa: String, alterar: suspend (GastosDia) -> GastosDia?) =
+            gravar(etapa) {
+                val atual = gastoDao.buscar(id, userId)
+                if (atual == null) {
+                    registrar("$etapa: gasto não existe mais no aparelho, resposta descartada")
+                } else {
+                    alterar(atual)?.takeIf { it != atual }?.let { gastoDao.atualizar(it, userId) }
+                }
+            }
+
+        override fun concluirGasto(atual: GastosDia, mudou: Boolean): GastosDia = when {
+            mudou -> atual.com(marcarMudou())
+            !temComprovantePendente(atual) -> atual.com(EstadoSync.sucesso())
+            // Nota a enviar ou a apagar: o `syncComprovantes` conclui. O gasto não
+            // volta ao `syncGastos` neste `sync`.
+            else -> {
+                esperandoComprovante += atual.id
+                atual
+            }
+        }
+
+        override fun marcarFalha(atual: GastosDia, erro: String): GastosDia = atual.com(falha(atual.estadoSync, erro))
+
+        // endregion
+
+        // region Descarte do que foi apagado em outro aparelho (§4.5, decisão de 12/11)
+
+        /** Tira [gasto] do banco e, se ele ainda não tinha saído do total (sem `deletadoEm`), desconta da viagem. */
+        private suspend fun descartarNaTransacao(gasto: GastosDia) {
+            if (gasto.deletadoEm == null) {
+                val ciclo = diaDao.buscar(gasto.diaId, userId)?.let { cicloDao.buscar(it.cicloId, userId) }
+                if (ciclo != null) cicloDao.atualizar(ciclo.copy(gastoTotal = ciclo.gastoTotal - gasto.valor), userId)
+            }
+            gastoDao.apagar(gasto.id, userId)
+        }
+
+        /** Tira [dia] do banco (a cascata leva os gastos) e desconta do total os gastos vivos dele. */
+        private suspend fun descartarNaTransacao(dia: DiaSoftex) {
+            val ciclo = cicloDao.buscar(dia.cicloId, userId)
+            if (ciclo != null) {
+                val vivos = gastoDao.listarDoDia(dia.id, userId).filter { it.deletadoEm == null }
+                val soma = vivos.fold(BigDecimal.ZERO) { total, gasto -> total + gasto.valor }
+                cicloDao.atualizar(ciclo.copy(gastoTotal = ciclo.gastoTotal - soma), userId)
+            }
+            diaDao.apagar(dia.id, userId)
+        }
+
+        /** 404 no POST do dia: a viagem foi apagada em outro aparelho. */
+        private suspend fun descartarDia(id: UUID, etapa: String) = gravar(etapa) {
+            diaDao.buscar(id, userId)?.let { descartarNaTransacao(it) }
+                ?: registrar("$etapa: dia não existe mais no aparelho")
+        }
+
+        /** 404 no POST/PUT do gasto: o dia (ou o próprio gasto) foi apagado em outro aparelho. */
+        private suspend fun descartarGasto(id: UUID, etapa: String) = gravar(etapa) {
+            gastoDao.buscar(id, userId)?.let { descartarNaTransacao(it) }
+                ?: registrar("$etapa: gasto não existe mais no aparelho")
+        }
+
+        /**
+         * Versões anteriores guardavam com [ERRO_APAGADO_EM_OUTRO_APARELHO] o
+         * item que recebia 404; hoje ele é descartado, sem requisição. Os gastos
+         * saem (e são salvos) antes de os dias serem lidos: um gasto antigo
+         * dentro de um dia antigo não é descontado duas vezes do total.
+         */
+        suspend fun descartarAntigosApagadosEmOutroAparelho() {
+            var gastos = 0
+            var dias = 0
+            gravar("descartarAntigos-gastos") {
+                gastoDao.listarComErro(userId, ERRO_APAGADO_EM_OUTRO_APARELHO).forEach {
+                    descartarNaTransacao(it)
+                    gastos++
+                }
+            }
+            gravar("descartarAntigos-dias") {
+                diaDao.listarComErro(userId, ERRO_APAGADO_EM_OUTRO_APARELHO).forEach {
+                    descartarNaTransacao(it)
+                    dias++
+                }
+            }
+            if (gastos > 0 || dias > 0) registrar("Descartados $gastos gasto(s) e $dias dia(s) apagados em outro aparelho")
+        }
+
+        // endregion
+
+        // region Viagens
+
+        suspend fun syncCiclos() {
+            if (deveParar) return
+            val ciclos = cicloDao.listarParaEnviar(userId).filter { deveTentar(it.proximaTentativaEm) }
+            registrar("syncCiclos: ${ciclos.size} viagem(ns) pendente(s)")
+
+            for (ciclo in ciclos) {
+                if (deveParar) break
+                if (ciclo.backendId != null) {
+                    sincronizarEdicaoCiclo(ciclo, ciclo.backendId)
+                    continue
+                }
+                if (ciclo.id in aguardandoAssinatura) continue
+
+                val foto = FotoCiclo(ciclo)
+                // Título cortado só no corpo: o banco e a foto ficam com o inteiro.
+                val pedido = CicloCreateRequest(
+                    clientId = ciclo.clientId,
+                    titulo = LimiteTexto.titulo(ciclo.titulo),
+                    valorTotal = ciclo.valorTotal,
+                    diaria = ciclo.diaria,
+                    periodo = ciclo.periodo,
+                )
+                if (!mesmoUsuario()) break
+                // Resposta sem `id` é falha comum, como no gasto. DIVERGÊNCIA PROPOSITAL
+                // do iOS (que grava `synced` com `backendId` nulo): a viagem ficaria
+                // marcada como enviada e os dias dela nunca subiriam, sem aviso.
+                val resultado = chamar {
+                    api.postCiclo(pedido).also { if (it.id == null) throw RespostaSemId("Resposta do servidor sem id da viagem") }
+                }
+                when (resultado) {
+                    is Resultado.Ok -> {
+                        if (!mesmoUsuario()) break
+                        val resposta = resultado.valor
+                        gravarCiclo(ciclo.id, "syncCiclos") { atual ->
+                            // O `gastoTotal` local fica: o servidor ainda não tem os gastos
+                            // desta viagem (só sobem com este `backendId`); copiar o 0 da
+                            // resposta apagaria do total os gastos feitos sem internet.
+                            val comId = atual.copy(backendId = resposta.id)
+                            comId.com(if (FotoCiclo(atual) == foto) EstadoSync.sucesso() else marcarMudou())
+                        }
+                        registrar("syncCiclos: POST ok, backendId=${resposta.id}")
+                    }
+                    is Resultado.Erro -> {
+                        val erro = resultado.erro
+                        if (!mesmoUsuario()) break
+                        if (ehAssinaturaNecessaria(erro)) {
+                            // Sem assinatura: espera na fila (sem backoff, sem descarte, sem
+                            // logout). Dias e gastos esperam o `backendId` da viagem.
+                            aguardandoAssinatura += ciclo.id
+                            gravarCiclo(ciclo.id, "syncCiclos-assinatura") { it.com(EstadoSync.aguardandoAssinatura(it.estadoSync)) }
+                            registrar("syncCiclos: POST recusado, assinatura necessária")
+                            continue
+                        }
+                        if (deveEsperarSemFalhar(erro)) {
+                            gravarCiclo(ciclo.id, "syncCiclos-limite") { it.com(EstadoSync.aguardandoLimite(it.estadoSync, agora)) }
+                            break
+                        }
+                        gravarCiclo(ciclo.id, "syncCiclos-catch") { it.com(falha(it.estadoSync, mensagem(erro))) }
+                        registrar("syncCiclos: POST falhou (${erro.javaClass.simpleName})")
+                    }
+                }
+            }
+        }
+
+        /** PUT da viagem já no servidor. Não envia a lista de dias (T3). */
+        private suspend fun sincronizarEdicaoCiclo(ciclo: CicloSoftex, backendId: Long) {
+            val foto = FotoCiclo(ciclo)
+            val pedido = CicloUpdateRequest(
+                titulo = LimiteTexto.titulo(ciclo.titulo),
+                valorTotal = ciclo.valorTotal,
+                diaria = ciclo.diaria,
+                periodo = ciclo.periodo,
+            )
+            if (!mesmoUsuario()) return
+            when (val resultado = chamar { api.putCiclo(backendId, pedido) }) {
+                is Resultado.Ok -> {
+                    if (!mesmoUsuario()) return
+                    val resposta = resultado.valor
+                    gravarCiclo(ciclo.id, "sincronizarEdicaoCiclo") { atual ->
+                        val comResposta = if (FotoCiclo(atual) == foto) {
+                            atual.copy(
+                                titulo = resposta.titulo,
+                                valorTotal = resposta.valorTotal,
+                                periodo = resposta.periodo,
+                                diaria = resposta.diaria,
+                            ).com(EstadoSync.sucesso())
+                        } else {
+                            // Editada durante o envio: os campos locais são os novos.
+                            atual.com(marcarMudou())
+                        }
+                        // `receberGastoTotalDoServidor`: dia ou gasto ainda não enviado
+                        // (ou exclusão que não subiu) faz o total local, que já conta, ficar.
+                        if (cicloDao.contarAlteracoesNaViagem(atual.id, userId) == 0) {
+                            comResposta.copy(gastoTotal = resposta.gastoTotal)
+                        } else {
+                            comResposta
+                        }
+                    }
+                }
+                is Resultado.Erro -> {
+                    val erro = resultado.erro
+                    if (!mesmoUsuario()) return
+                    if (deveEsperarSemFalhar(erro)) {
+                        gravarCiclo(ciclo.id, "sincronizarEdicaoCiclo-limite") {
+                            it.com(EstadoSync.aguardandoLimite(it.estadoSync, agora))
+                        }
+                        return
+                    }
+                    gravarCiclo(ciclo.id, "sincronizarEdicaoCiclo-catch") { it.com(falha(it.estadoSync, mensagem(erro))) }
+                }
+            }
+        }
+
+        // endregion
+
+        // region Dias
+
+        suspend fun syncDias() {
+            if (deveParar) return
+            val dias = diaDao.listarParaEnviar(userId).filter { deveTentar(it.dia.proximaTentativaEm) }
+
+            // Um pedido por viagem, em partes de MAX_DIAS_POR_LOTE. Dia cuja viagem
+            // ainda não tem `backendId` espera a passada seguinte.
+            val porCiclo = LinkedHashMap<Long, MutableList<DiaSoftex>>()
+            for (item in dias) {
+                val cicloBackendId = item.cicloBackendId ?: continue
+                porCiclo.getOrPut(cicloBackendId) { mutableListOf() }.add(item.dia)
+            }
+            registrar("syncDias: ${dias.size} dia(s) pendente(s) em ${porCiclo.size} viagem(ns)")
+
+            for ((cicloBackendId, lote) in porCiclo) {
+                if (deveParar) break
+                for (parte in lote.chunked(MAX_DIAS_POR_LOTE)) {
+                    if (deveParar) break
+                    enviarDiasEmLote(parte, cicloBackendId)
+                }
+            }
+        }
+
+        /** O que foi enviado de cada dia, antes da chamada. */
+        private inner class EnvioDeDia(dia: DiaSoftex) {
+            val id: UUID = dia.id
+            val clientId: String = dia.clientId
+            val foto = FotoDia(dia)
+            val saldoEnviado: BigDecimal = dia.saldo
+
+            /** Reenvio de um dia que já tinha `backendId`: o saldo devolvido não conta os
+             *  gastos locais que ainda não subiram, então o local fica. */
+            val tinhaBackendId: Boolean = dia.backendId != null
+        }
+
+        /**
+         * Um `POST .../dias/lote` com até [MAX_DIAS_POR_LOTE] dias da mesma
+         * viagem. Cada dia da resposta casa pelo `client_id`, nunca pela
+         * posição: o que não voltou falha sozinho.
+         */
+        private suspend fun enviarDiasEmLote(dias: List<DiaSoftex>, cicloBackendId: Long) {
+            val envios = dias.map { EnvioDeDia(it) }
+            val pedidos = dias.map { DiaLoteRequest.de(it.clientId, it.data) }
+            if (!mesmoUsuario()) return
+            when (val resultado = chamar { api.postDiasLote(cicloBackendId, pedidos) }) {
+                is Resultado.Ok -> {
+                    if (!mesmoUsuario()) return
+                    val porClientId = resultado.valor.filter { it.clientId != null }.associateBy { it.clientId }
+                    for (envio in envios) {
+                        val remoto = porClientId[envio.clientId]
+                        if (remoto == null) {
+                            gravarDia(envio.id, "syncDias-ausente") { it.com(falha(it.estadoSync, ERRO_DIA_AUSENTE)) }
+                            continue
+                        }
+                        val dataRemota = remoto.dataNoAparelho().truncatedTo(ChronoUnit.MILLIS)
+                        gravarDia(envio.id, "syncDias") { atual ->
+                            // A foto compara o que o usuário tem agora com o que foi enviado,
+                            // ANTES de aplicar a resposta: a data do servidor é o início do
+                            // dia e quase sempre difere da guardada; trocá-la antes marcaria
+                            // "mudou" num dia que ninguém tocou e o lote subiria duas vezes.
+                            val mesmaFoto = FotoDia(atual) == envio.foto
+                            val mexeuNoSaldo = atual.saldo.compareTo(envio.saldoEnviado) != 0
+                            var novo = atual.copy(backendId = remoto.id)
+                            // O saldo do servidor só entra na criação (ele pode ajustar o
+                            // inicial) e se o usuário não mexeu no saldo durante o envio.
+                            if (!mexeuNoSaldo && !envio.tinhaBackendId) novo = novo.copy(saldo = remoto.saldo)
+                            // A data do servidor manda, se o usuário não mexeu nela no meio.
+                            if (atual.data == envio.foto.data) novo = novo.copy(data = dataRemota)
+                            novo.com(if (mesmaFoto && !mexeuNoSaldo) EstadoSync.sucesso() else marcarMudou())
+                        }
+                    }
+                }
+                is Resultado.Erro -> {
+                    val erro = resultado.erro
+                    if (!mesmoUsuario()) return
+                    if (deveEsperarSemFalhar(erro)) {
+                        envios.forEach { envio ->
+                            gravarDia(envio.id, "syncDias-limite") { it.com(EstadoSync.aguardandoLimite(it.estadoSync, agora)) }
+                        }
+                        return
+                    }
+                    if (ehNaoEncontradoDaApi(erro)) {
+                        // A viagem foi apagada em outro aparelho: os dias do lote (com os
+                        // gastos) saem do aparelho, sem outra requisição.
+                        envios.forEach { descartarDia(it.id, "syncDias-404") }
+                        return
+                    }
+                    // Erro do pedido inteiro: o lote todo entra no backoff.
+                    val texto = mensagem(erro)
+                    envios.forEach { envio -> gravarDia(envio.id, "syncDias-catch") { it.com(falha(it.estadoSync, texto)) } }
+                }
+            }
+        }
+
+        // endregion
+
+        // region Gastos
+
+        suspend fun syncGastos() {
+            if (deveParar) return
+            val gastos = gastoDao.listarParaEnviar(userId)
+                .filter { deveTentar(it.gasto.proximaTentativaEm) && it.gasto.id !in esperandoComprovante }
+            registrar("syncGastos: ${gastos.size} gasto(s) pendente(s)")
+
+            for (item in gastos) {
+                if (deveParar) break
+                // Gasto cujo dia ainda não tem `backendId` espera a passada seguinte.
+                val diaBackendId = item.diaBackendId ?: continue
+                val gasto = item.gasto
+                val foto = FotoGasto(gasto)
+                if (!mesmoUsuario()) break
+                val resultado = chamar {
+                    val backendId = gasto.backendId
+                    if (backendId != null) {
+                        api.putGasto(
+                            backendId,
+                            GastoUpdateRequest(
+                                titulo = LimiteTexto.titulo(gasto.titulo),
+                                valor = gasto.valor,
+                                categoria = gasto.categoria.valorServidor,
+                                diaId = diaBackendId,
+                            ),
+                        )
+                    } else {
+                        api.postGasto(
+                            GastoCreateRequest(
+                                clientId = gasto.clientId,
+                                titulo = LimiteTexto.titulo(gasto.titulo),
+                                valor = gasto.valor,
+                                categoria = gasto.categoria.valorServidor,
+                                diaId = diaBackendId,
+                            ),
+                        ).also { if (it.id == null) throw RespostaSemId("Resposta do servidor sem id do gasto") }
+                    }
+                }
+                when (resultado) {
+                    is Resultado.Ok -> {
+                        if (!mesmoUsuario()) break
+                        val resposta = resultado.valor
+                        gravarGasto(gasto.id, "syncGastos") { atual ->
+                            // Grava sempre o `backendId`, mesmo se mudou: senão o POST se repetiria.
+                            val comResposta = atual
+                                .copy(backendId = resposta.id ?: atual.backendId, comprovanteUrl = resposta.comprovanteUrl)
+                                .copiarOpenFinance(resposta)
+                            concluirGasto(comResposta, mudou = FotoGasto(atual) != foto)
+                        }
+                    }
+                    is Resultado.Erro -> {
+                        val erro = resultado.erro
+                        if (!mesmoUsuario()) break
+                        if (deveEsperarSemFalhar(erro)) {
+                            gravarGasto(gasto.id, "syncGastos-limite") { it.com(EstadoSync.aguardandoLimite(it.estadoSync, agora)) }
+                            break
+                        }
+                        if (ehNaoEncontradoDaApi(erro)) {
+                            // O dia (POST) ou o gasto (PUT) foi apagado em outro aparelho.
+                            descartarGasto(gasto.id, "syncGastos-404")
+                        } else {
+                            gravarGasto(gasto.id, "syncGastos-catch") { it.com(falha(it.estadoSync, mensagem(erro))) }
+                        }
+                    }
+                }
+            }
+        }
+
+        // endregion
+
+        // region Comprovantes (o encaixe da fase 5, §4.8)
+
+        suspend fun syncComprovantes() {
+            if (deveParar) return
+            val gastos = gastoDao.listarComprovantesParaEnviar(userId).filter { deveTentar(it.gasto.proximaTentativaEm) }
+            for (item in gastos) {
+                if (deveParar) break
+                val gasto = item.gasto
+                val backendId = gasto.backendId ?: continue
+                val resultado = chamar { envioDeComprovante.sincronizar(gasto, backendId, FotoGasto(gasto), this) }
+                if (resultado is Resultado.Erro) {
+                    val erro = resultado.erro
+                    if (!mesmoUsuario()) break
+                    if (deveEsperarSemFalhar(erro)) {
+                        gravarGasto(gasto.id, "syncComprovantes-limite") { it.com(EstadoSync.aguardandoLimite(it.estadoSync, agora)) }
+                        break
+                    }
+                    gravarGasto(gasto.id, "syncComprovantes-catch") { it.com(falha(it.estadoSync, mensagem(erro))) }
+                }
+            }
+        }
+
+        // endregion
+
+        // region Exclusões
+
+        /**
+         * `DELETE` dos itens apagados no aparelho: gastos, depois dias, depois
+         * viagens (filhos antes dos pais). Filho de pai apagado não manda
+         * `DELETE` próprio: o servidor apaga em cascata, e ele conclui junto no
+         * encerramento (no fim).
+         */
+        suspend fun syncDeletions() {
+            if (deveParar) return
+            val gastosApagados = gastoDao.listarApagadosNaoConcluidos(userId)
+
+            val gastos = gastoDao.listarApagadosParaEnviar(userId).filter { deveTentar(it.gasto.proximaTentativaEm) }
+            registrar("syncDeletions: ${gastos.size} gasto(s) para apagar")
+            for (item in gastos) {
+                if (deveParar) break
+                val id = item.gasto.id
+                val marcar: MarcarEstado = { etapa, alterar ->
+                    gravarGasto(id, etapa) { atual -> alterar(atual.estadoSync)?.let { atual.com(it) } }
+                }
+                val backendId = item.gasto.backendId
+                    ?: resolverSemBackendId(recuperarBackendId(item), "gasto", marcar)?.also { novoId ->
+                        gravarGasto(id, "syncDeletions-gasto-id") { it.copy(backendId = novoId) }
+                    }
+                    ?: continue
+                if (!apagarNoServidor({ api.deleteGasto(backendId) }, marcar)) break
+            }
+
+            val diasApagados = diaDao.listarApagadosNaoConcluidos(userId)
+            val dias = diaDao.listarApagadosParaEnviar(userId).filter { deveTentar(it.dia.proximaTentativaEm) }
+            registrar("syncDeletions: ${dias.size} dia(s) para apagar")
+            for (item in dias) {
+                if (deveParar) break
+                val id = item.dia.id
+                val marcar: MarcarEstado = { etapa, alterar ->
+                    gravarDia(id, etapa) { atual -> alterar(atual.estadoSync)?.let { atual.com(it) } }
+                }
+                val backendId = item.dia.backendId
+                    ?: resolverSemBackendId(recuperarBackendId(item), "dia", marcar)?.also { novoId ->
+                        gravarDia(id, "syncDeletions-dia-id") { it.copy(backendId = novoId) }
+                    }
+                    ?: continue
+                if (!apagarNoServidor({ api.deleteDia(backendId) }, marcar)) break
+            }
+
+            val ciclos = cicloDao.listarApagadasParaEnviar(userId).filter { deveTentar(it.proximaTentativaEm) }
+            registrar("syncDeletions: ${ciclos.size} viagem(ns) para apagar")
+            for (ciclo in ciclos) {
+                if (deveParar) break
+                val id = ciclo.id
+                val marcar: MarcarEstado = { etapa, alterar ->
+                    gravarCiclo(id, etapa) { atual -> alterar(atual.estadoSync)?.let { atual.com(it) } }
+                }
+                val backendId = ciclo.backendId
+                    ?: resolverSemBackendId(recuperarBackendId(ciclo), "viagem", marcar)?.also { novoId ->
+                        gravarCiclo(id, "syncDeletions-viagem-id") { it.copy(backendId = novoId) }
+                    }
+                    ?: continue
+                if (!apagarNoServidor({ api.deleteCiclo(backendId) }, marcar)) break
+            }
+
+            // DIVERGÊNCIA PROPOSITAL do iOS (que encerra mesmo depois da troca):
+            // com outra conta logada (ou a troca já vista), sai sem escrever nada.
+            // A cascata é refeita no próximo sync da conta certa.
+            if (!mesmoUsuario()) return
+            encerrarCascata(diasApagados, gastosApagados)
+        }
+
+        /**
+         * Manda o `DELETE` e marca o resultado com [marcar]. 404 da API conta
+         * como sucesso (o item já não está lá). Devolve `false` se o usuário
+         * trocou (o laço para sem marcar nada).
+         */
+        private suspend fun apagarNoServidor(chamada: suspend () -> Unit, marcar: MarcarEstado): Boolean {
+            if (!mesmoUsuario()) return false
+            val resultado = chamar { chamada() }
+            if (resultado is Resultado.Erro) {
+                val erro = resultado.erro
+                if (!mesmoUsuario()) return false
+                if (deveEsperarSemFalhar(erro)) {
+                    marcar("syncDeletions-limite") { EstadoSync.aguardandoLimite(it, agora) }
+                    return true
+                }
+                if (!ehNaoEncontradoDaApi(erro)) {
+                    val texto = mensagem(erro)
+                    marcar("syncDeletions-catch") { falha(it, texto) }
+                    return true
+                }
+            }
+            // O 404 engolido também passa por aqui: com outra conta logada ele não prova nada.
+            if (!mesmoUsuario()) return false
+            marcar("syncDeletions") { EstadoSync.sucesso() }
+            return true
+        }
+
+        /**
+         * O que fazer com a [recuperacao] de um item apagado sem `backendId`.
+         * Devolve o id encontrado (segue para o `DELETE`) ou `null` (o item já
+         * foi resolvido aqui, ou o usuário trocou).
+         */
+        private suspend fun resolverSemBackendId(recuperacao: Recuperacao, tipo: String, marcar: MarcarEstado): Long? {
+            when (recuperacao) {
+                is Recuperacao.Encontrado -> return recuperacao.id
+                // Nunca chegou ao servidor (ou o pai não existe lá): conclui só no aparelho.
+                Recuperacao.NaoExiste -> marcar("syncDeletions-$tipo-local") { EstadoSync.sucesso() }
+                Recuperacao.AguardandoLimite -> marcar("syncDeletions-$tipo-limite") { EstadoSync.aguardandoLimite(it, agora) }
+                is Recuperacao.Falhou -> marcar("syncDeletions-$tipo-recuperacao") { falha(it, recuperacao.erro) }
+                // O freio está ligado: o laço sai na volta seguinte, sem marcar nada.
+                Recuperacao.UsuarioTrocou -> Unit
+            }
+            return null
+        }
+
+        /**
+         * Encerramento da cascata: o pai apagado e `synced` já saiu do servidor
+         * (DELETE com sucesso ou 404 da API, ou nunca existiu lá) e levou os
+         * filhos — eles concluem sem `DELETE` próprio. Se o `DELETE` do pai
+         * falhou, os filhos ficam e saem junto na próxima vez. Dias antes dos
+         * gastos: um dia recém-concluído pela viagem já leva os gastos dele.
+         */
+        private suspend fun encerrarCascata(diasApagados: List<UUID>, gastosApagados: List<UUID>) {
+            for (id in diasApagados) {
+                gravarDia(id, "syncDeletions-cascata-dia") { dia ->
+                    val ciclo = cicloDao.buscar(dia.cicloId, userId)
+                    val viagemConcluida = ciclo != null && ciclo.deletadoEm != null && ciclo.syncStatus == SyncStatus.SYNCED
+                    if (dia.syncStatus != SyncStatus.SYNCED && viagemConcluida) dia.com(EstadoSync.sucesso()) else null
+                }
+            }
+            for (id in gastosApagados) {
+                gravarGasto(id, "syncDeletions-cascata-gasto") { gasto ->
+                    val dia = diaDao.buscar(gasto.diaId, userId)
+                    val ciclo = dia?.let { cicloDao.buscar(it.cicloId, userId) }
+                    val diaConcluido = dia != null && dia.deletadoEm != null && dia.syncStatus == SyncStatus.SYNCED
+                    val viagemConcluida = ciclo != null && ciclo.deletadoEm != null && ciclo.syncStatus == SyncStatus.SYNCED
+                    if (gasto.syncStatus != SyncStatus.SYNCED && (diaConcluido || viagemConcluida)) {
+                        gasto.com(EstadoSync.sucesso())
+                    } else {
+                        null
+                    }
+                }
+            }
+        }
+
+        // endregion
+
+        // region Recuperar o backendId de item apagado (T7, §4.6)
+
+        /** Repete o POST do gasto com o mesmo `client_id` só para descobrir o `backendId`. */
+        private suspend fun recuperarBackendId(item: GastoParaEnviar): Recuperacao {
+            val gasto = item.gasto
+            // Sem dia no servidor o gasto nunca pôde subir (o syncGastos espera o dia).
+            val diaBackendId = item.diaBackendId
+            if (!gasto.podeTerSidoCriadoNoServidor || diaBackendId == null) return Recuperacao.NaoExiste
+            val pedido = GastoCreateRequest(
+                clientId = gasto.clientId,
+                titulo = LimiteTexto.titulo(gasto.titulo),
+                valor = gasto.valor,
+                categoria = gasto.categoria.valorServidor,
+                diaId = diaBackendId,
+            )
+            return recuperar("Resposta do servidor sem id do gasto") { api.postGasto(pedido).id }
+        }
+
+        /** POST do lote com 1 dia (deduplica por `client_id`); o PUT em lote nunca é usado. */
+        private suspend fun recuperarBackendId(item: DiaParaEnviar): Recuperacao {
+            val dia = item.dia
+            val cicloBackendId = item.cicloBackendId
+            if (!dia.podeTerSidoCriadoNoServidor || cicloBackendId == null) return Recuperacao.NaoExiste
+            val pedido = listOf(DiaLoteRequest.de(dia.clientId, dia.data))
+            return recuperar("Resposta do servidor sem id do dia") { api.postDiasLote(cicloBackendId, pedido).firstOrNull()?.id }
+        }
+
+        private suspend fun recuperarBackendId(ciclo: CicloSoftex): Recuperacao {
+            if (!ciclo.podeTerSidoCriadoNoServidor) return Recuperacao.NaoExiste
+            val pedido = CicloCreateRequest(
+                clientId = ciclo.clientId,
+                titulo = LimiteTexto.titulo(ciclo.titulo),
+                valorTotal = ciclo.valorTotal,
+                diaria = ciclo.diaria,
+                periodo = ciclo.periodo,
+            )
+            return recuperar("Resposta do servidor sem id da viagem") { api.postCiclo(pedido).id }
+        }
+
+        private suspend fun recuperar(semId: String, post: suspend () -> Long?): Recuperacao {
+            if (!mesmoUsuario()) return Recuperacao.UsuarioTrocou
+            val resultado = chamar { post() }
+            if (!mesmoUsuario()) return Recuperacao.UsuarioTrocou
+            return when (resultado) {
+                is Resultado.Ok -> resultado.valor?.let { Recuperacao.Encontrado(it) } ?: Recuperacao.Falhou(semId)
+                is Resultado.Erro -> classificar(resultado.erro)
+            }
+        }
+
+        /** 404 da API (o pai não existe lá) e 403 de assinatura (o `client_id` não existe lá): não existe. */
+        private fun classificar(erro: Exception): Recuperacao = when {
+            ehNaoEncontradoDaApi(erro) || ehAssinaturaNecessaria(erro) -> Recuperacao.NaoExiste
+            deveEsperarSemFalhar(erro) -> Recuperacao.AguardandoLimite
+            else -> Recuperacao.Falhou(mensagem(erro))
+        }
+
+        // endregion
+    }
+
+    /** Resultado de procurar no servidor um item apagado no aparelho sem `backendId`. */
+    private sealed interface Recuperacao {
+        /** O servidor tem o item: este é o id do `DELETE`. */
+        class Encontrado(val id: Long) : Recuperacao
+
+        /** O item não pode estar no servidor: basta concluir no aparelho. */
+        data object NaoExiste : Recuperacao
+
+        /** 429 por minuto: espera 60 s, sem falha. */
+        data object AguardandoLimite : Recuperacao
+
+        /** Não deu para saber agora: backoff. */
+        class Falhou(val erro: String) : Recuperacao
+
+        /** Outra conta entrou: nada é marcado. */
+        data object UsuarioTrocou : Recuperacao
+    }
+
+    private sealed interface Resultado<out T> {
+        class Ok<T>(val valor: T) : Resultado<T>
+        class Erro(val erro: Exception) : Resultado<Nothing>
+    }
+
+    /** A resposta do POST veio sem `id`: falha comum (o `URLError(.cannotParseResponse)` do iOS). */
+    private class RespostaSemId(mensagem: String) : Exception(mensagem)
+
+    /** Faz a chamada e devolve o resultado ou o erro; cancelamento sobe. */
+    private suspend fun <T> chamar(chamada: suspend () -> T): Resultado<T> = try {
+        Resultado.Ok(chamada())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Resultado.Erro(e)
+    }
+
+    companion object {
+        private const val TAG = "SyncEngine"
+
+        /** Passadas por `sync` (§4.1). */
+        const val MAX_PASSADAS = 5
+
+        /** Teto do `POST .../dias/lote` por pedido; acima disso, em partes. */
+        const val MAX_DIAS_POR_LOTE = 60
+
+        /** Texto antigo do 404 final (versões anteriores); hoje só serve para achar e descartar. A tela usa. */
+        const val ERRO_APAGADO_EM_OUTRO_APARELHO = "O dia ou a viagem foi apagado em outro aparelho"
+
+        /** `syncError` da viagem nova recusada com 403 `subscription_required`: não é falha. */
+        const val ERRO_ASSINATURA_NECESSARIA = "Assinatura necessária para enviar esta viagem"
+
+        /** `syncError` da nota que a chave atual não abre (fase 5). A tela usa. */
+        const val ERRO_NOTA_NAO_ABRE = "Nota não abre com a chave atual"
+
+        /** `syncError` do dia que não voltou na resposta do lote. */
+        const val ERRO_DIA_AUSENTE = "Falha ao sincronizar dia"
+
+        /** 404 **da API** (corpo com `request_id`): o item ou o pai foi apagado em outro aparelho.
+         *  404 sem `request_id` (`"-"`, rota inexistente) é falha comum. */
+        fun ehNaoEncontradoDaApi(erro: Throwable): Boolean =
+            erro is APIError.ServerError && erro.statusCode == 404 && erro.requestId != "-"
+
+        /** 429 do limite por minuto; o `daily_ai_limit` fica de fora (segue como falha). */
+        fun ehLimitePorMinuto(erro: Throwable): Boolean =
+            erro is APIError.ServerError && erro.statusCode == 429 && !erro.limiteDiarioIA
+
+        /** 403 `subscription_required` no erro tipado (só o POST da viagem trata como espera). */
+        private fun ehAssinaturaNecessaria(erro: Throwable): Boolean = erro is APIError && erro.assinaturaNecessaria
+
+        /** Nota a enviar ou a apagar segura o gasto até o `syncComprovantes` (olha só o campo, sem decifrar). */
+        private fun temComprovantePendente(gasto: GastosDia): Boolean =
+            gasto.comprovanteParaRemover || gasto.comprovanteDataCriptografado != null
+
+        /** O texto do erro que vai no `syncError` (o `localizedDescription` do iOS). */
+        private fun mensagem(erro: Throwable): String = erro.message ?: erro.javaClass.simpleName
+    }
+}

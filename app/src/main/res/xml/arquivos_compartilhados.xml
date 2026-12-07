@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- O que o FileProvider pode entregar a outro app: só os relatórios do
+     Fechar viagem, em cacheDir/relatorios/ (docs/telas-android.md §7.4).
+     Nada de files/, do banco ou de outra pasta do cache. -->
+<paths>
+    <cache-path name="relatorios" path="relatorios/" />
+</paths>
