@@ -6,6 +6,12 @@
     <!-- A consulta de conectividade (MonitorDeRede → ConnectivityManager) que
          guarda o gatilho "a rede voltou" do sync. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- A câmera do comprovante (fase 5b, docs/comprovante-android.md §7.1),
+         pedida só ao abrir a câmera. Opcional: celular sem câmera e
+         Chromebook ainda instalam ("Galeria" e "Sem foto" continuam). -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
 
     <application
         android:name=".app.SoftSpendApp"

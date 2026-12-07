@@ -1,5 +1,7 @@
 package br.com.softspend.app.viewmodels
 
+import android.graphics.Bitmap
+import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -7,24 +9,60 @@ import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.Dia
 import br.com.softspend.app.models.FaixaDiaria
 import br.com.softspend.app.models.RascunhoGasto
+import br.com.softspend.app.models.ResultadoComprovante
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.diaDeHoje
 import br.com.softspend.app.models.diasValidos
 import br.com.softspend.app.models.faixaDaDiaria
+import br.com.softspend.app.services.AplicarLeitura
+import br.com.softspend.app.services.ComprovanteParaGravar
+import br.com.softspend.app.services.Consentimento
+import br.com.softspend.app.services.ConsentimentoEmMemoria
+import br.com.softspend.app.services.ErroDeComprovante
 import br.com.softspend.app.services.ErroSemEspaco
+import br.com.softspend.app.services.FalhaComprovante
+import br.com.softspend.app.services.LeituraComprovante
+import br.com.softspend.app.services.NotaFiscal
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.Repositorio
+import br.com.softspend.app.services.editarGastoComComprovante
 import java.time.LocalDate
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.max
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-/** O que a tela Lançar gasto / Editar gasto desenha (§7.5). */
+/** As etapas do `LancarGastoView` do iOS (docs/comprovante-android.md §8.2). */
+enum class EtapaLancar { CONSENTIMENTO, CAMERA, CONFIRMAR }
+
+/**
+ * A nota anexada no formulário, **só em memória** (fora do [SavedStateHandle]):
+ * matar o processo devolve o formulário sem ela (§8.2). Nunca vai para log.
+ */
+sealed interface NotaDoRascunho {
+    /** Foto (câmera, galeria ou arquivo de imagem), de pé; vira JPEG (≤ 9 MB) só ao salvar. */
+    class Foto(val imagem: Bitmap, val miniatura: Bitmap) : NotaDoRascunho {
+        override fun toString() = "Foto(***)"
+    }
+
+    /** PDF escolhido em "Arquivos" (até 9 MB, já conferido pelo `NotaFiscal.abrir`). PDF não passa pela leitura. */
+    class Pdf(val bytes: ByteArray) : NotaDoRascunho {
+        override fun toString() = "Pdf(***)"
+    }
+}
+
+/** O que a tela Lançar gasto / Editar gasto desenha (§7.5 do telas-android.md e §8.2/§8.3 do comprovante-android.md). */
 data class EstadoLancarGasto(
     val hoje: LocalDate,
     val rascunho: RascunhoGasto,
@@ -41,36 +79,94 @@ data class EstadoLancarGasto(
     val gastoNaoEncontrado: Boolean = false,
     /** Salvou: a tela fecha. */
     val concluido: Boolean = false,
+    /** A etapa aberta: consentimento → câmera → confirmar (o "+" abre direto no confirmar). */
+    val etapa: EtapaLancar = EtapaLancar.CONFIRMAR,
+    /** Começou por "Fotografar comprovante": o voltar do confirmar é "Refazer foto". */
+    val comFoto: Boolean = false,
+    /** A nota nova anexada agora (só em memória). */
+    val nota: NotaDoRascunho? = null,
+    /** Editar: o gasto já tinha nota (enviada ou pendente de envio, sem remoção pendente). */
+    val notaSalva: Boolean = false,
+    val notaSalvaPdf: Boolean = false,
+    /** Editar: a miniatura da nota guardada no aparelho (a do servidor é da tarefa 5c). */
+    val miniaturaSalva: Bitmap? = null,
+    /** Editar: "Remover comprovante" da nota salva (vale ao salvar). */
+    val removerNotaSalva: Boolean = false,
+    /** A leitura do comprovante está em andamento ("Lendo o comprovante com o Google Gemini"). */
+    val lendo: Boolean = false,
+    /** O arquivo escolhido ainda está sendo lido: o Salvar espera. */
+    val preparandoNota: Boolean = false,
+    /** A foto anexada pelo Confirmar espera a resposta do consentimento (folha). */
+    val perguntandoConsentimento: Boolean = false,
 ) {
     val editando: Boolean get() = rascunho.editando
+
+    /** `temComprovante` do iOS: nota nova, ou a salva que não foi removida. */
+    val temComprovante: Boolean get() = nota != null || (notaSalva && !removerNotaSalva)
+
+    /** `comprovanteEhPdf` do iOS. */
+    val comprovanteEhPdf: Boolean
+        get() = nota is NotaDoRascunho.Pdf || (nota == null && temComprovante && notaSalvaPdf)
+
+    /** A imagem da miniatura: a foto nova, ou a nota salva que abriu no aparelho. */
+    val miniatura: Bitmap?
+        get() = (nota as? NotaDoRascunho.Foto)?.miniatura ?: if (nota == null && temComprovante) miniaturaSalva else null
+
+    /** O Salvar: o do rascunho, e não enquanto o arquivo escolhido ainda está sendo lido. */
+    val podeSalvar: Boolean get() = rascunho.podeSalvar && !preparandoNota
 }
 
 /**
- * O ViewModel de Lançar gasto / Editar gasto, só o caminho **sem foto** (a
- * etapa "confirmar" do `LancarGastoView` do iOS com `comFoto: false`). O que
- * foi digitado vive no [SavedStateHandle] (§2.1); o comprovante, que é da fase
- * 5, nunca vai para lá.
+ * O ViewModel de Lançar gasto / Editar gasto (o `LancarGastoView` e o
+ * `RascunhoGasto` do iOS). O que foi digitado vive no [SavedStateHandle]
+ * (§2.1 do telas-android.md); a nota, a foto e o texto lido ficam **só em
+ * memória** (§8.2 do comprovante-android.md).
  *
- * Rotas: `lancar/{cicloId}` (novo) e `lancar/{cicloId}/{gastoId}` (editar);
- * a navegação já põe os dois argumentos no [SavedStateHandle].
+ * Rotas: `lancar/{cicloId}?comFoto={comFoto}` (novo) e
+ * `lancar/{cicloId}/{gastoId}` (editar); a navegação já põe os argumentos no
+ * [SavedStateHandle].
  */
 class LancarGastoViewModel(
     private val repositorio: Repositorio,
     relogio: RelogioDoDia,
     private val salvo: SavedStateHandle,
+    /** A resposta da pessoa à leitura automática (§5.4). */
+    private val consentimento: Consentimento = ConsentimentoEmMemoria(),
+    /** A leitura do comprovante (o `LeituraComprovante.ler`); `null` = sem leitura. */
+    private val lerComprovante: (suspend (Bitmap, AplicarLeitura) -> String?)? = null,
+    /** Abre o arquivo escolhido (o `NotaFiscal.abrir` pelo `ContentResolver`, fora da thread principal). */
+    private val abrirArquivo: suspend (Uri) -> NotaFiscal.Arquivo = { NotaFiscal.Arquivo.Erro(NotaFiscal.ERRO_LER) },
+    /** Editar: abre a nota guardada no aparelho e devolve a miniatura; `null` = sem miniatura. */
+    private val abrirNotaSalva: (suspend (UUID) -> Bitmap?)? = null,
+    /** Codifica a foto em JPEG (≤ 9 MB), na hora de salvar. */
+    private val codificar: (Bitmap) -> ByteArray? = { NotaFiscal.codificar(it) },
+    /** Onde roda o que é pesado ao salvar com nota (codificar, cifrar e gravar o arquivo). */
+    private val trabalho: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
 
     private val cicloId: UUID? = uuid(salvo.get<String>(ARG_CICLO_ID))
     private val gastoId: UUID? = uuid(salvo.get<String>(ARG_GASTO_ID))
+    private val comFoto: Boolean = gastoId == null && salvo.get<Boolean>(ARG_COM_FOTO) == true
 
     /** O rascunho já recebeu o dia padrão (novo) ou o gasto do banco (editar). */
     private var iniciado = false
+
+    /** A leitura do comprovante em andamento: cancelada ao salvar, ao "Refazer foto" e ao sair. */
+    private var leitura: Job? = null
+
+    /** O arquivo escolhido sendo lido. */
+    private var abertura: Job? = null
+
+    /** A foto anexada pelo Confirmar esperando a resposta do consentimento. */
+    private var aguardandoConsentimento: ResultadoComprovante? = null
 
     private val _estado = MutableStateFlow(
         EstadoLancarGasto(
             hoje = relogio.hoje.value,
             rascunho = restaurar() ?: RascunhoGasto(gastoId = gastoId),
             carregando = gastoId != null,
+            etapa = etapaInicial(),
+            comFoto = comFoto,
         ),
     )
     val estado: StateFlow<EstadoLancarGasto> = _estado.asStateFlow()
@@ -94,33 +190,135 @@ class LancarGastoViewModel(
     fun escolherCategoria(categoria: Categoria) = editar { it.comCategoria(categoria) }
     fun escolherDia(diaId: UUID) = editar { it.copy(diaId = diaId) }
 
+    // MARK: Etapas (o `LancarGastoView` do iOS)
+
+    /** "Permitir leitura" / "Agora não, preencho eu" (tela cheia ou a folha do Confirmar). */
+    fun responderConsentimento(permitiu: Boolean) {
+        consentimento.leituraAutomatica = permitiu
+        if (_estado.value.etapa == EtapaLancar.CONSENTIMENTO) mudarEtapa(EtapaLancar.CAMERA)
+        liberarFotoAguardando()
+    }
+
+    /** A folha do consentimento fechou sem resposta: anexa a foto sem ler (nada é gravado). */
+    fun consentimentoSemResposta() {
+        liberarFotoAguardando()
+    }
+
+    /** O que a câmera devolveu: anexa (lendo, se houver consentimento) e vai para o confirmar. */
+    fun receberDaCamera(resultado: ResultadoComprovante) {
+        when (resultado) {
+            is ResultadoComprovante.Foto -> receberImagem(resultado.imagem, ler = true)
+            is ResultadoComprovante.Arquivo -> receberArquivo(resultado.uri, ler = true)
+            ResultadoComprovante.SemFoto -> removerComprovante()
+        }
+        mudarEtapa(EtapaLancar.CONFIRMAR)
+    }
+
+    /**
+     * O ✕ da câmera: volta ao confirmar se já há foto, título ou valor.
+     * `true` = não há nada: o Lançar fecha.
+     */
+    fun fecharCamera(): Boolean {
+        val e = _estado.value
+        if (e.temComprovante || e.rascunho.titulo.isNotEmpty() || e.rascunho.valorTexto.isNotEmpty()) {
+            mudarEtapa(EtapaLancar.CONFIRMAR)
+            return false
+        }
+        return true
+    }
+
+    /**
+     * O voltar do confirmar: com foto é "Refazer foto" (cancela a leitura e
+     * volta à câmera); sem foto é "Cancelar". `true` = o Lançar fecha.
+     */
+    fun voltarDoConfirmar(): Boolean {
+        if (!comFoto) return true
+        cancelarLeitura()
+        mudarEtapa(EtapaLancar.CAMERA)
+        return false
+    }
+
+    // MARK: Comprovante
+
+    /**
+     * "Adicionar comprovante" / "Trocar comprovante" do Confirmar. Gasto novo
+     * lê a foto (com o consentimento perguntado antes, em folha, se nunca
+     * houve resposta); a edição não lê (trocaria o que já foi salvo). "Sem
+     * foto" aqui não faz nada.
+     */
+    fun anexarPeloConfirmar(resultado: ResultadoComprovante) {
+        if (resultado == ResultadoComprovante.SemFoto) return
+        if (_estado.value.rascunho.salvando) return
+        if (!_estado.value.editando && consentimento.leituraAutomatica == null) {
+            aguardandoConsentimento = resultado
+            _estado.update { it.copy(perguntandoConsentimento = true) }
+        } else {
+            anexar(resultado)
+        }
+    }
+
+    /** "Remover comprovante" (e o "Sem foto" da câmera). */
+    fun removerComprovante() {
+        if (_estado.value.rascunho.salvando) return
+        abertura?.cancel()
+        _estado.update {
+            it.copy(nota = null, preparandoNota = false, removerNotaSalva = it.notaSalva || it.removerNotaSalva)
+        }
+    }
+
+    /** Para a leitura em andamento; o que ela já preencheu fica. */
+    fun cancelarLeitura() {
+        leitura?.cancel()
+        leitura = null
+        _estado.update { it.copy(lendo = false) }
+    }
+
     // MARK: Salvar
 
     /**
      * "Salvar gasto" / "Salvar alterações". `iniciarSalvamento()` é síncrono,
      * antes da corrotina: o segundo toque já encontra `salvando` e não cria
-     * dois gastos.
+     * dois gastos. A leitura em andamento é cancelada.
      */
     fun salvar() {
-        val pronto = _estado.value.rascunho.iniciarSalvamento() ?: return
+        val atual = _estado.value
+        if (atual.preparandoNota) return
+        val pronto = atual.rascunho.iniciarSalvamento() ?: return
+        cancelarLeitura()
         mudarRascunho(pronto)
         val diaId = pronto.diaId ?: return
         val titulo = pronto.titulo.trim()
         val valor = pronto.valor
+        val nota = atual.nota
+        val removerSalva = atual.removerNotaSalva
         viewModelScope.launch {
             try {
                 val id = pronto.gastoId
-                if (id != null) {
-                    repositorio.editarGasto(id, diaId, titulo, valor, pronto.categoria)
+                if (nota == null && !removerSalva) {
+                    // Sem mudança de nota: o caminho da fase 4, sem trocar de thread.
+                    if (id != null) {
+                        repositorio.editarGasto(id, diaId, titulo, valor, pronto.categoria)
+                    } else {
+                        repositorio.criarGasto(diaId, titulo, valor, pronto.categoria)
+                    }
                 } else {
-                    repositorio.criarGasto(diaId, titulo, valor, pronto.categoria)
+                    // Codificar, cifrar e gravar a nota é pesado: fora da thread principal.
+                    withContext(trabalho) {
+                        val anexo = nota?.let { paraGravar(it) }
+                        if (id != null) {
+                            repositorio.editarGastoComComprovante(
+                                id, diaId, titulo, valor, pronto.categoria, anexar = anexo, remover = removerSalva,
+                            )
+                        } else {
+                            repositorio.criarGasto(diaId, titulo, valor, pronto.categoria, anexo)
+                        }
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // O formulário fica aberto com o que foi digitado; o aviso aparece nele.
-                val frase = if (e is ErroSemEspaco) e.message.orEmpty() else FALHA_AO_SALVAR
-                mudarRascunho(_estado.value.rascunho.copy(salvando = false, aviso = frase))
+                // O formulário fica aberto com o que foi digitado (e a nota); o aviso aparece nele.
+                mudarRascunho(_estado.value.rascunho.copy(salvando = false, aviso = fraseDaFalha(e)))
                 return@launch
             }
             limparSalvo()
@@ -129,6 +327,101 @@ class LancarGastoViewModel(
     }
 
     // MARK: Privado
+
+    private fun etapaInicial(): EtapaLancar {
+        if (!comFoto) return EtapaLancar.CONFIRMAR
+        salvo.get<String>(K_ETAPA)?.let { nome -> EtapaLancar.entries.firstOrNull { it.name == nome } }?.let { return it }
+        return if (consentimento.leituraAutomatica == null) EtapaLancar.CONSENTIMENTO else EtapaLancar.CAMERA
+    }
+
+    private fun mudarEtapa(etapa: EtapaLancar) {
+        salvo[K_ETAPA] = etapa.name
+        _estado.update { it.copy(etapa = etapa) }
+    }
+
+    private fun anexar(resultado: ResultadoComprovante) {
+        val ler = !_estado.value.editando
+        when (resultado) {
+            is ResultadoComprovante.Foto -> receberImagem(resultado.imagem, ler)
+            is ResultadoComprovante.Arquivo -> receberArquivo(resultado.uri, ler)
+            ResultadoComprovante.SemFoto -> Unit
+        }
+    }
+
+    /** Anexa a foto que esperava a resposta do consentimento (lê só se a resposta foi "sim"). */
+    private fun liberarFotoAguardando() {
+        val foto = aguardandoConsentimento
+        aguardandoConsentimento = null
+        _estado.update { it.copy(perguntandoConsentimento = false) }
+        if (foto != null) anexar(foto)
+    }
+
+    /** Anexa a foto (resolução original) e, se [ler] e houver consentimento, preenche os campos com a leitura. */
+    private fun receberImagem(imagem: Bitmap, ler: Boolean) {
+        abertura?.cancel()
+        _estado.update {
+            it.copy(
+                nota = NotaDoRascunho.Foto(imagem, miniaturaDe(imagem)),
+                preparandoNota = false,
+                removerNotaSalva = false,
+            )
+        }
+        if (ler && consentimento.leituraAutomatica == true) iniciarLeitura(imagem)
+    }
+
+    /** Imagem ou PDF escolhido em "Fotos" ou "Arquivos" (PDF não passa pela leitura). */
+    private fun receberArquivo(uri: Uri, ler: Boolean) {
+        abertura?.cancel()
+        _estado.update { it.copy(preparandoNota = true) }
+        abertura = viewModelScope.launch {
+            val arquivo = try {
+                abrirArquivo(uri)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                NotaFiscal.Arquivo.Erro(NotaFiscal.ERRO_LER)
+            }
+            _estado.update { it.copy(preparandoNota = false) }
+            when (arquivo) {
+                is NotaFiscal.Arquivo.Pdf ->
+                    _estado.update { it.copy(nota = NotaDoRascunho.Pdf(arquivo.bytes), removerNotaSalva = false) }
+                is NotaFiscal.Arquivo.Imagem -> receberImagem(arquivo.bitmap, ler)
+                is NotaFiscal.Arquivo.Erro -> mudarRascunho(_estado.value.rascunho.copy(aviso = arquivo.frase))
+            }
+        }
+    }
+
+    private fun iniciarLeitura(imagem: Bitmap) {
+        val ler = lerComprovante ?: return
+        leitura?.cancel()
+        mudarRascunho(_estado.value.rascunho.copy(aviso = null))
+        _estado.update { it.copy(lendo = true) }
+        leitura = viewModelScope.launch {
+            val aviso = try {
+                ler(imagem) { titulo, valor, categoria ->
+                    // A leitura nunca escreve por cima do que a pessoa digitou (`camposEditados`).
+                    val r = _estado.value.rascunho
+                    if (!r.salvando) mudarRascunho(r.aplicarLeitura(titulo, valor, categoria))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LeituraComprovante.AVISO_SEM_LEITURA
+            }
+            if (!isActive) return@launch
+            mudarRascunho(_estado.value.rascunho.copy(aviso = aviso))
+            _estado.update { it.copy(lendo = false) }
+        }
+    }
+
+    private fun paraGravar(nota: NotaDoRascunho): ComprovanteParaGravar = when (nota) {
+        is NotaDoRascunho.Pdf -> ComprovanteParaGravar(nota.bytes, NotaFiscal.MIME_PDF)
+        is NotaDoRascunho.Foto -> {
+            val bytes = codificar(nota.imagem)
+                ?: throw ErroDeComprovante.FalhaAoProteger(IllegalStateException("foto não codificou"))
+            ComprovanteParaGravar(bytes, NotaFiscal.MIME_JPEG)
+        }
+    }
 
     private fun aoMudarViagem(viagem: Viagem?, hoje: LocalDate) {
         var rascunho = _estado.value.rascunho
@@ -149,6 +442,8 @@ class LancarGastoViewModel(
                 } else {
                     doBanco
                 }
+                _estado.update { it.copy(notaSalva = gasto.comprovanteAnexado, notaSalvaPdf = gasto.comprovantePdf) }
+                if (gasto.comprovanteAnexado && !gasto.comprovantePdf) carregarMiniaturaSalva(gasto.id)
                 iniciado = true
             }
         } else if (!iniciado && viagem != null) {
@@ -167,6 +462,21 @@ class LancarGastoViewModel(
                     gastoNaoEncontrado = naoEncontrado,
                 ),
             )
+        }
+    }
+
+    /** Editar: a miniatura da nota guardada no aparelho (falha = fica o ícone). */
+    private fun carregarMiniaturaSalva(id: UUID) {
+        val abrir = abrirNotaSalva ?: return
+        viewModelScope.launch {
+            val miniatura = try {
+                abrir(id)?.let { miniaturaDe(it) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            } ?: return@launch
+            _estado.update { it.copy(miniaturaSalva = miniatura) }
         }
     }
 
@@ -196,7 +506,7 @@ class LancarGastoViewModel(
     }
 
     private fun limparSalvo() {
-        for (k in listOf(K_TITULO, K_VALOR, K_CATEGORIA, K_DIA, K_EDITADOS)) salvo.remove<Any>(k)
+        for (k in listOf(K_TITULO, K_VALOR, K_CATEGORIA, K_DIA, K_EDITADOS, K_ETAPA)) salvo.remove<Any>(k)
     }
 
     /** O rascunho que o processo morto deixou; `null` se não há. */
@@ -216,18 +526,46 @@ class LancarGastoViewModel(
     }
 
     companion object {
-        /** Argumentos das rotas `lancar/{cicloId}` e `lancar/{cicloId}/{gastoId}`. */
+        /** Argumentos das rotas `lancar/{cicloId}?comFoto={comFoto}` e `lancar/{cicloId}/{gastoId}`. */
         const val ARG_CICLO_ID = "cicloId"
         const val ARG_GASTO_ID = "gastoId"
+        const val ARG_COM_FOTO = "comFoto"
 
         const val FALHA_AO_SALVAR = "Não foi possível salvar o gasto. Tente novamente."
+
+        /** O maior lado da miniatura do Confirmar (52 × 68 dp; folga para telas densas). */
+        const val LADO_MINIATURA = 320
 
         private const val K_TITULO = "rascunho_titulo"
         private const val K_VALOR = "rascunho_valor"
         private const val K_CATEGORIA = "rascunho_categoria"
         private const val K_DIA = "rascunho_dia"
         private const val K_EDITADOS = "rascunho_editados"
+        private const val K_ETAPA = "lancar_etapa"
 
         private fun uuid(texto: String?): UUID? = texto?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+
+        /** A frase do aviso no formulário para cada falha ao salvar (§3 e §5.5). */
+        internal fun fraseDaFalha(e: Exception): String = when (e) {
+            is ErroSemEspaco -> e.message.orEmpty()
+            is FalhaComprovante -> FalhaComprovante.MENSAGEM
+            is ErroDeComprovante -> ErroDeComprovante.MENSAGEM_FALHA_AO_PROTEGER
+            else -> FALHA_AO_SALVAR
+        }
+
+        /** Uma cópia pequena para a miniatura (a imagem inteira não vai para a tela). */
+        internal fun miniaturaDe(imagem: Bitmap): Bitmap {
+            val maiorLado = max(imagem.width, imagem.height)
+            if (maiorLado <= LADO_MINIATURA) return imagem
+            val escala = LADO_MINIATURA.toDouble() / maiorLado
+            return runCatching {
+                Bitmap.createScaledBitmap(
+                    imagem,
+                    max(1, (imagem.width * escala).roundToInt()),
+                    max(1, (imagem.height * escala).roundToInt()),
+                    true,
+                )
+            }.getOrDefault(imagem)
+        }
     }
 }

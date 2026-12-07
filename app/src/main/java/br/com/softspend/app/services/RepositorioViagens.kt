@@ -242,6 +242,8 @@ class RepositorioViagens(
         id = id, backendId = backendId, diaId = diaId, titulo = titulo, valor = valor,
         categoria = categoria, criadoEm = criadoEm, syncStatus = syncStatus, syncError = syncError,
         comprovanteAnexado = temComprovanteValido, syncErrorDaViagem = erroDaViagem,
+        comprovantePdf = comprovanteMime == NotaFiscal.MIME_PDF ||
+            (comprovanteDataCriptografado == null && comprovanteUrl?.contains(".pdf") == true),
     )
 
     // MARK: Atualizar (leitura do resumo)

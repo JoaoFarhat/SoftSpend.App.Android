@@ -275,8 +275,9 @@ está nas correções do motor de envio: esta tarefa só depende dela. Com o pas
 
 Estados (`EstadoDaCamera`): `Preparando`, `Pronta`, `Indisponivel`, `SemPermissao`.
 - **Permissão:** pede `CAMERA` ao entrar (depois do consentimento), com o contrato `RequestPermission`. Negou: `SemPermissao`.
-  Quando o sistema não vai mais perguntar (`shouldShowRequestPermissionRationale == false` depois de negar), o aviso traz
-  o botão "Abrir Configurações" (`Settings.ACTION_APPLICATION_DETAILS_SETTINGS` do pacote).
+  O aviso traz **sempre** o botão "Abrir Configurações" (`Settings.ACTION_APPLICATION_DETAILS_SETTINGS` do pacote),
+  como o "Abrir Ajustes" do iOS (decidido na 5b, §8.6). Voltar das Configurações com a câmera liberada liga a câmera
+  sem sair da tela.
 - **Sessão:** `ProcessCameraProvider` ligado ao ciclo de vida da tela (`bindToLifecycle`), caso de uso `Preview` + `ImageCapture`,
   câmera traseira (`DEFAULT_BACK_CAMERA`). Sem câmera traseira (`hasCamera == false`) = `Indisponivel`. `ImageCapture` com
   `CAPTURE_MODE_MAXIMIZE_QUALITY` e `ResolutionSelector` limitado a cerca de 12 MP (4000×3000, `FALLBACK_RULE_CLOSEST_LOWER`);
@@ -293,7 +294,8 @@ Estados (`EstadoDaCamera`): `Preparando`, `Pronta`, `Indisponivel`, `SemPermissa
 - Avisos (texto do iOS, trocando "iPhone"/"Ajustes"): `Indisponivel` = "Câmera indisponível neste aparelho. Escolha uma foto
   na galeria ou lance sem foto."; `SemPermissao` = "O SoftSpend não tem acesso à câmera. Libere em Configurações ou escolha
   uma foto na galeria."; `Preparando` = indicador de progresso.
-- Sair da tela solta a câmera (`unbindAll`) e fecha o que estiver em voo. Não usar `FLAG_SECURE` (o iOS também não
+- Sair da tela solta a câmera (`unbindAll`) e fecha o que estiver em voo: o executor dos callbacks nunca recusa tarefa
+  (encerrado, roda o callback na hora, e o `ImageProxy` fecha), e um `takePicture` que lança vira "foto falhou". Não usar `FLAG_SECURE` (o iOS também não
   esconde a prévia na lista de apps recentes: paridade).
 
 ### 7.3 Galeria
@@ -387,6 +389,23 @@ Volta o bloco da foto, **no topo**, antes do nome (o `telas-android.md` §7.6 j�
 - **Perfil:** volta a linha **"Leitura automática (comprovante e fatura)"** (interruptor; ligado = `true`; desligar grava
   `false`) na seção Preferências, ao lado de "Avisos de diária" (que é da fase 6).
 - **Todos os gastos / Fechar viagem:** nada muda; o filtro "Sem foto" e a contagem já contam a remoção pendente (fase 4).
+
+### 8.6 Decidido na 5b
+
+- **"Abrir Configurações" aparece sempre no `SemPermissao`** (como o "Abrir Ajustes" do iOS), e não só quando o sistema
+  não pergunta mais: no Android 11+ a primeira recusa ainda deixa o sistema perguntar, e o item 1 do roteiro ficaria sem o
+  atalho. Ao voltar das Configurações com a câmera liberada, a câmera liga sem sair da tela.
+- **"Tirar foto" do "Adicionar comprovante" pede a permissão `CAMERA` antes** de abrir a câmera do sistema: com `CAMERA`
+  no manifesto, o Android recusa o `ACTION_IMAGE_CAPTURE` sem ela. Negou (ou não há app de câmera): abre as Fotos.
+- **A foto vira JPEG só ao salvar** (`NotaFiscal.codificar`, fora da thread principal, junto com a cifra e o arquivo);
+  até lá o ViewModel guarda o bitmap e uma miniatura de até 320 px. Nada disso vai para o `SavedStateHandle`; a etapa
+  (consentimento, câmera, confirmar) vai, para o processo morto voltar à mesma etapa sem a nota.
+- **Miniatura na edição:** mostra a nota guardada no aparelho (aberta e decodificada fora da thread principal); a nota que
+  só existe no servidor mostra o ícone de foto até a 5c (a foto do servidor é do §8.4).
+- **Voltar do sistema:** na câmera é o ✕; no confirmar com foto é "Refazer foto"; no consentimento fecha o Lançar sem
+  gravar resposta; no confirmar sem foto continua fechando, como na fase 4.
+- **Início:** os dois botões passam para coluna também em tela com menos de 340 dp de largura ("Fotografar comprovante"
+  não cabe ao lado do "+" num celular de 320 dp).
 
 ## 9. Importar fatura (`importar_fatura/{cicloId}`)
 
