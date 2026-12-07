@@ -1,0 +1,48 @@
+# Gradle e Android Studio
+.gradle/
+build/
+/local.properties
+/captures
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.hprof
+*.iml
+.kotlin/
+
+# Segredos e credenciais
+.env
+*.env
+.env.*
+*.pem
+*.p8
+*.p12
+*.jks
+*.keystore
+keystore.properties
+secrets/
+google-services.json
+
+# Editores
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+
+# Agentes
+.agents/
+.claude/
+skills-lock.json
+graphify-out/
+.superpowers/
+
+# Arquivos de trabalho das ferramentas de IA (superpowers, graphify): ficam só na máquina
+.graphify/
+docs/superpowers/
+
+# Cache local de ferramentas de IA no Windows (nome literal, não expandido)
+%USERPROFILE%/
