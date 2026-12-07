@@ -10,6 +10,7 @@ import br.com.softspend.app.models.UserModel
 import br.com.softspend.app.network.APIError
 import br.com.softspend.app.network.CofreDeTokens
 import br.com.softspend.app.network.CofreDeTokensNoCofre
+import br.com.softspend.app.network.CofreKeystore
 import br.com.softspend.app.network.NetworkManager
 import br.com.softspend.app.network.RedefinicaoSenhaAPI
 import br.com.softspend.app.network.ResultadoGravacaoToken
@@ -56,6 +57,11 @@ data class EstadoAutenticacao(
  *   revogação do logout).
  * - [entrarNoServidor]/[registrarNoServidor]: `POST /auth/login` e
  *   `POST /auth/register`.
+ * - [deletarContaNoServidor]: o `DELETE /auth/conta` (pelo cliente de upload,
+ *   porque a cascata do servidor demora).
+ * - [apagarDadosLocais]: a limpeza local depois do DELETE dar certo — o ponto
+ *   único [ApagarDadosLocais] (exigência das lojas; hoje preferências e
+ *   cofre, a fase 3 acrescenta o banco).
  * - [gravarParDeTokens]: a gravação do par na entrada (§1.2): refresh primeiro,
  *   access depois — recusou o refresh, o access nem tenta.
  * - [apagarTokensDoCofre]: `deleteAllTokens` — fail-closed da §1.2 e logout.
@@ -75,6 +81,8 @@ class AuthService(
     val apiDeSessao: RedefinicaoSenhaAPI,
     private val entrarNoServidor: suspend (LoginRequest) -> AuthResponse,
     private val registrarNoServidor: suspend (RegisterRequest) -> AuthResponse,
+    private val deletarContaNoServidor: suspend () -> Unit,
+    private val apagarDadosLocais: (String) -> Unit,
     private val lerRefreshTokenParaRevogar: () -> String?,
     private val descartarTokensEmMemoria: () -> Unit,
     private val revogarSessaoNoServidor: (String) -> Unit,
@@ -179,6 +187,50 @@ class AuthService(
         }
     }
 
+    /**
+     * Exclui a conta (`deleteAccount` do iOS): `DELETE /auth/conta` e, só
+     * depois de dar certo, apaga os dados locais pelo ponto único
+     * [ApagarDadosLocais] e sai SEM revogar — a conta (e os refresh tokens,
+     * via cascade) já saiu do backend. Falhou: a frase fica no
+     * `mensagemDeErro` para a tela mostrar e a sessão continua.
+     */
+    suspend fun deleteAccount() {
+        _estado.update { it.copy(carregando = true) }
+        limparErro()
+
+        try {
+            deletarContaNoServidor()
+
+            // Só depois do DELETE dar certo: apaga os dados locais da conta —
+            // exigência das lojas (a §2 de docs/publicacao.md do iOS). Falha
+            // na limpeza só sai no log: a conta já não existe no servidor,
+            // não há o que desfazer, e a saída acontece do mesmo jeito. O
+            // `user_data` é o fallback para quando o `usuarioAtual` ainda não
+            // foi repovoado (o app acordado por uma ação externa).
+            val userId = _estado.value.usuarioAtual?.id
+                ?: usuario.ler()?.id?.takeIf { it.isNotEmpty() }
+            if (userId != null) {
+                try {
+                    apagarDadosLocais(userId)
+                } catch (erro: Throwable) {
+                    registrar("Falha ao apagar dados locais da conta: ${erro::class.simpleName}")
+                }
+            }
+
+            logout(revogandoNoServidor = false)
+        } catch (e: CancellationException) {
+            // Idem ao `login`: cancelamento não é erro de formulário.
+            throw e
+        } catch (erro: Throwable) {
+            // O `errorManager?.show` do iOS: a tela lê o `mensagemDeErro` e
+            // mostra o alerta "Erro ao excluir conta". Sem rede ou outra
+            // falha fora da API, a frase genérica.
+            definirErro(mensagemDeErroDeExclusao(erro))
+        } finally {
+            _estado.update { it.copy(carregando = false) }
+        }
+    }
+
     /// Logout local por login ilegível (§2.2 de docs/keychain-login.md): a
     /// mesma limpeza do `logout(revogandoNoServidor = false)` — quem falhou
     /// foi a leitura local, não o servidor — mais a mensagem que a tela de
@@ -246,6 +298,9 @@ class AuthService(
             "Sua conta foi criada, mas não foi possível guardar o login neste celular. " +
                 "Reinicie o celular e entre com seu e-mail e senha."
 
+        /// A frase genérica da exclusão (a do `catch` do `deleteAccount` do iOS).
+        const val MENSAGEM_SE_NAO_APAGAR_CONTA = "Não foi possível excluir a conta. Tente novamente."
+
         /**
          * Mensagem de erro dos formulários de entrada (login e cadastro):
          * `APIError` devolve a frase que o servidor mandou; falta de rede
@@ -260,6 +315,14 @@ class AuthService(
         }
 
         /**
+         * Erro da exclusão de conta (o `catch` do `deleteAccount` do iOS):
+         * `APIError` devolve a frase do servidor; qualquer outro erro —
+         * inclusive sem rede — recebe a frase genérica.
+         */
+        fun mensagemDeErroDeExclusao(erro: Throwable): String =
+            (erro as? APIError)?.message ?: MENSAGEM_SE_NAO_APAGAR_CONTA
+
+        /**
          * O serviço do app: `NetworkManager` sobre o cofre do aparelho
          * (`CofreDeTokensNoCofre` + `CofreKeystore`), com os deslogares
          * apontando para cá — como manda `docs/rede-e-sessao.md`. Os
@@ -267,7 +330,8 @@ class AuthService(
          */
         fun doAparelho(contexto: Context): AuthService {
             val escopo = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-            val tokens = CofreDeTokensNoCofre.doAparelho(contexto)
+            val cofre = CofreKeystore(contexto)
+            val tokens = CofreDeTokensNoCofre(cofre)
             lateinit var auth: AuthService
             val rede = NetworkManager(
                 tokens = tokens,
@@ -280,6 +344,8 @@ class AuthService(
                 apiDeSessao = rede,
                 entrarNoServidor = { dados -> rede.login(dados) },
                 registrarNoServidor = { dados -> rede.register(dados) },
+                deletarContaNoServidor = { rede.deleteAccount() },
+                apagarDadosLocais = { userId -> ApagarDadosLocais.apagar(userId, contexto, cofre) },
                 lerRefreshTokenParaRevogar = { rede.buscarRefreshToken().token },
                 descartarTokensEmMemoria = { rede.descartarParDeTokensPendente() },
                 revogarSessaoNoServidor = { refreshToken ->

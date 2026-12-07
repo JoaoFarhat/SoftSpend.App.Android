@@ -14,6 +14,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import br.com.softspend.app.scenes.InicioView
 import br.com.softspend.app.scenes.LoginView
+import br.com.softspend.app.scenes.PerfilView
 import br.com.softspend.app.scenes.RedefinirSenhaView
 import br.com.softspend.app.scenes.RegisterView
 import br.com.softspend.app.services.AuthService
@@ -25,6 +26,7 @@ object Rotas {
     const val CADASTRO = "cadastro"
     const val REDEFINIR = "redefinir"
     const val INICIO = "inicio"
+    const val PERFIL = "perfil"
 
     /** Chave do e-mail que o cadastro devolve para o login
      *  ("Entrar com este e-mail" / "Esqueci minha senha"). */
@@ -110,6 +112,11 @@ fun NavegacaoApp(
             }
             RedefinirSenhaView(vm = vm, aoVoltar = { navController.popBackStack() })
         }
-        composable(Rotas.INICIO) { InicioView() }
+        composable(Rotas.INICIO) {
+            InicioView(aoPerfil = { navController.navigate(Rotas.PERFIL) })
+        }
+        composable(Rotas.PERFIL) {
+            PerfilView(authService = authService, aoVoltar = { navController.popBackStack() })
+        }
     }
 }

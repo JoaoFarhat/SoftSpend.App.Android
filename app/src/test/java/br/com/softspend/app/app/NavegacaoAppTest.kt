@@ -47,6 +47,8 @@ class NavegacaoAppTest {
         apiDeSessao = FakeRedefinicaoSenhaAPI(),
         entrarNoServidor = { respostaAuth },
         registrarNoServidor = { respostaAuth },
+        deletarContaNoServidor = {},
+        apagarDadosLocais = {},
         lerRefreshTokenParaRevogar = { null },
         descartarTokensEmMemoria = {},
         revogarSessaoNoServidor = {},
@@ -86,5 +88,21 @@ class NavegacaoAppTest {
         regra.setContent { SoftSpendTema { NavegacaoApp(authService = authDeTeste(cofre, usuario)) } }
 
         regra.onNodeWithText("Versão 1.0").assertIsDisplayed()
+    }
+
+    @Test fun daTelaInicialAbreOPerfil() {
+        val cofre = CofreDeTokensFalso(access = "access-velho", refresh = "refresh-velho")
+        val usuario = GuardaUsuarioEmMemoria().apply {
+            salvo = UserDTO("u1", "Teste", "u1", "u1@x.com")
+        }
+
+        regra.setContent { SoftSpendTema { NavegacaoApp(authService = authDeTeste(cofre, usuario)) } }
+
+        regra.onNode(hasContentDescription("Perfil e ajustes")).performClick()
+        regra.waitForIdle()
+
+        // A janela de teste é baixa (320x470): os botões ficam abaixo da dobra.
+        regra.onNodeWithText("Sair da conta").performScrollTo().assertIsDisplayed()
+        regra.onNodeWithText("Excluir conta").performScrollTo().assertIsDisplayed()
     }
 }

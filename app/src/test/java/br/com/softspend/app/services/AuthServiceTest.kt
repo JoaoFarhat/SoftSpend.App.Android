@@ -42,11 +42,15 @@ class AuthServiceTest {
         val cofre = CofreDeTokensFalso(access = null, refresh = null)
         val api = FakeRedefinicaoSenhaAPI()
         val revogadas = mutableListOf<String>()
+        val dadosApagados = mutableListOf<String>()
         var apagadas = 0
         var descartadas = 0
         var refreshParaRevogar: String? = null
         var entrar: suspend (LoginRequest) -> AuthResponse = { respostaAuth }
         var registrar: suspend (RegisterRequest) -> AuthResponse = { respostaAuth }
+        var deletarConta: suspend () -> Unit = {}
+        var falharLimpeza = false
+        var naRevogacao: () -> Unit = {}
 
         fun servico() = AuthService(
             usuario = usuario,
@@ -54,9 +58,11 @@ class AuthServiceTest {
             apiDeSessao = api,
             entrarNoServidor = { entrar(it) },
             registrarNoServidor = { registrar(it) },
+            deletarContaNoServidor = { deletarConta() },
+            apagarDadosLocais = { if (falharLimpeza) throw IllegalStateException("disco") else dadosApagados.add(it) },
             lerRefreshTokenParaRevogar = { refreshParaRevogar },
             descartarTokensEmMemoria = { descartadas++ },
-            revogarSessaoNoServidor = { revogadas.add(it) },
+            revogarSessaoNoServidor = { revogadas.add(it); naRevogacao() },
             apagarTokensDoCofre = { apagadas++; cofre.apagarTokens() },
             registrar = {},
         )
@@ -230,6 +236,126 @@ class AuthServiceTest {
 
         assertTrue(b.revogadas.isEmpty())
         assertFalse(auth.autenticado)
+    }
+
+    @Test fun sairLimpaCofreEUsuarioAntesDeChamarOServidor() = runBlocking {
+        val b = bancada()
+        val auth = b.servico()
+        auth.login("u1@x.com", "senha")
+        b.refreshParaRevogar = "refresh-teste"
+
+        // A limpeza local é síncrona (sair não depende de rede): quando a
+        // revogação em segundo plano é chamada, cofre e usuário já saíram.
+        b.naRevogacao = {
+            assertNull(b.cofre.accessToken)
+            assertNull(b.cofre.refreshToken)
+            assertNull(b.usuario.salvo)
+            assertFalse(auth.autenticado)
+        }
+        auth.logout()
+
+        assertEquals(listOf("refresh-teste"), b.revogadas)
+    }
+
+    @Test fun sairSemRefreshLegivelNaoChamaOServidor() {
+        val b = bancada()
+        // Sem refresh legível (cofre vazio ou ilegível): a limpeza sai e o
+        // servidor nem é chamado — nada a revogar.
+        val auth = b.servico()
+
+        auth.logout()
+
+        assertTrue(b.revogadas.isEmpty())
+        assertFalse(auth.autenticado)
+        assertEquals(1, b.apagadas)
+    }
+
+    // MARK: Apagar conta
+
+    @Test fun apagarContaCom500NaoApagaNadaLocalEMostraAMensagem() = runBlocking {
+        val b = bancada()
+        val auth = b.servico()
+        auth.login("u1@x.com", "senha")
+        b.deletarConta = {
+            throw APIError.ServerError("Não foi possível excluir a conta agora.", "req-1", 500)
+        }
+
+        auth.deleteAccount()
+
+        // Falhou no servidor: nada local sai e a sessão continua.
+        assertTrue(auth.autenticado)
+        assertEquals("u1", auth.usuarioAtual?.id)
+        assertTrue(b.dadosApagados.isEmpty())
+        assertEquals("refresh-teste", b.cofre.refreshToken)
+        assertEquals("access-teste", b.cofre.accessToken)
+        assertEquals(UserDTO("u1", "Teste", "u1", "u1@x.com"), b.usuario.salvo)
+        assertTrue(b.revogadas.isEmpty())
+        assertEquals("Não foi possível excluir a conta agora.", auth.mensagemDeErro)
+        assertFalse(auth.carregando)
+    }
+
+    @Test fun apagarContaCom204ApagaTudoESaiSemRevogar() = runBlocking {
+        val b = bancada()
+        val auth = b.servico()
+        auth.login("u1@x.com", "senha")
+        b.refreshParaRevogar = "refresh-teste"
+
+        auth.deleteAccount()
+
+        // DELETE certo: o ponto único apaga os dados locais da conta e a
+        // sessão sai SEM revogar (a conta e os refresh tokens já saíram do
+        // backend — nada de /auth/logout).
+        assertEquals(listOf("u1"), b.dadosApagados)
+        assertFalse(auth.autenticado)
+        assertNull(auth.usuarioAtual)
+        assertNull(b.usuario.salvo)
+        assertNull(b.cofre.accessToken)
+        assertNull(b.cofre.refreshToken)
+        assertEquals(1, b.apagadas)
+        assertEquals(1, b.descartadas)
+        assertTrue(b.revogadas.isEmpty())
+        assertNull(auth.mensagemDeErro)
+        assertFalse(auth.carregando)
+    }
+
+    @Test fun apagarContaSemRedeMostraFraseGenerica() = runBlocking {
+        val b = bancada()
+        val auth = b.servico()
+        auth.login("u1@x.com", "senha")
+        b.deletarConta = { throw UnknownHostException("sem dns") }
+
+        auth.deleteAccount()
+
+        assertTrue(auth.autenticado)
+        assertTrue(b.dadosApagados.isEmpty())
+        assertEquals(AuthService.MENSAGEM_SE_NAO_APAGAR_CONTA, auth.mensagemDeErro)
+    }
+
+    @Test fun apagarContaComLimpezaFalhandoSaiDoMesmoJeito() = runBlocking {
+        val b = bancada()
+        val auth = b.servico()
+        auth.login("u1@x.com", "senha")
+        // A limpeza falha (só sai no log): a conta já não existe no servidor
+        // e a saída acontece do mesmo jeito.
+        b.falharLimpeza = true
+
+        auth.deleteAccount()
+
+        assertFalse(auth.autenticado)
+        assertTrue(b.revogadas.isEmpty())
+        assertNull(auth.mensagemDeErro)
+    }
+
+    @Test fun apagarContaSemUsuarioAtualUsaOUserData() = runBlocking {
+        val b = bancada()
+        // `user_data` salvo sem sessão aberta (o app acordou por ação
+        // externa): o userId da limpeza vem dele.
+        b.usuario.salvo = UserDTO("u1", "Teste", "u1", "u1@x.com")
+        val auth = b.servico()
+
+        auth.deleteAccount()
+
+        assertEquals(listOf("u1"), b.dadosApagados)
     }
 
     @Test fun logoutPorLoginIlegivelDeixaAMensagemNaTelaDeEntrada() {

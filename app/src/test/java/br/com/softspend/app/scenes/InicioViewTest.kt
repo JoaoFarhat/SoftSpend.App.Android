@@ -1,8 +1,10 @@
 package br.com.softspend.app.scenes
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import br.com.softspend.app.tema.SoftSpendTema
 import org.junit.Rule
 import org.junit.Test
@@ -21,5 +23,14 @@ class InicioViewTest {
 
         regra.onNodeWithText("SoftSpend").assertIsDisplayed()
         regra.onNodeWithText("Versão 1.0").assertIsDisplayed()
+    }
+
+    @Test fun engrenagemAbreOPerfil() {
+        var abriu = false
+        regra.setContent { SoftSpendTema { InicioView(aoPerfil = { abriu = true }) } }
+
+        regra.onNode(hasContentDescription("Perfil e ajustes")).performClick()
+
+        assert(abriu)
     }
 }
