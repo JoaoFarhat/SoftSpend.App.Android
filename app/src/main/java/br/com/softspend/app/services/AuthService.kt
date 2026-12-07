@@ -15,6 +15,7 @@ import br.com.softspend.app.network.CofreKeystore
 import br.com.softspend.app.network.NetworkManager
 import br.com.softspend.app.network.RedefinicaoSenhaAPI
 import br.com.softspend.app.network.SyncApi
+import br.com.softspend.app.network.ListasAPI
 import br.com.softspend.app.network.ResultadoGravacaoToken
 import java.net.SocketException
 import java.net.SocketTimeoutException
@@ -86,6 +87,9 @@ class AuthService(
      *  fase 3c as usa). Em produção é o mesmo `NetworkManager`; `null` nos
      *  testes que não chegam até o sync. */
     val apiDeSync: SyncApi? = null,
+    /** Rotas de leitura das listas (o `RepositorioViagens` das fases 4a/4b).
+     *  Em produção é o mesmo `NetworkManager`; `null` nos testes. */
+    val apiDeListas: ListasAPI? = null,
     private val entrarNoServidor: suspend (LoginRequest) -> AuthResponse,
     private val registrarNoServidor: suspend (RegisterRequest) -> AuthResponse,
     private val deletarContaNoServidor: suspend () -> Unit,
@@ -350,6 +354,7 @@ class AuthService(
                 tokens = tokens,
                 apiDeSessao = rede,
                 apiDeSync = rede,
+                apiDeListas = rede,
                 entrarNoServidor = { dados -> rede.login(dados) },
                 registrarNoServidor = { dados -> rede.register(dados) },
                 deletarContaNoServidor = { rede.deleteAccount() },

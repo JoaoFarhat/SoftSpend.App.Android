@@ -5,9 +5,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -38,6 +40,32 @@ fun BotaoPrincipal(titulo: String, onClick: () -> Unit, modifier: Modifier = Mod
             disabledContainerColor = coresTema.marcaBotao,
             disabledContentColor = coresTema.sobreCor,
         ),
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .alpha(if (enabled) 1f else 0.5f),
+    ) {
+        Text(
+            text = titulo,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * Botão secundário: pílula vazada com o texto em `marcaTexto` (o segundo
+ * botão de um rodapé, como o "Editar viagem" do Início).
+ */
+@Composable
+fun BotaoSecundario(titulo: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        border = BorderStroke(1.5.dp, coresTema.marcaTexto),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = coresTema.marcaTexto),
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)

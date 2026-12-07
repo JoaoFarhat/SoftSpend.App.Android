@@ -86,6 +86,13 @@ data class CoresTema(
     val ok: Color,
     val okFundo: Color,
     val sobreCor: Color,
+    /** Colorsets `cat-*` de `Assets.xcassets/Tema` (a `Categoria.cor` do iOS);
+     *  os colorsets não definem variante escura — o mesmo valor nos dois. */
+    val catAlimentacao: Color,
+    val catTransporte: Color,
+    val catLazer: Color,
+    val catCompras: Color,
+    val catOutros: Color,
 )
 
 object CoresDoTema {
@@ -108,6 +115,11 @@ object CoresDoTema {
         ok = Color(0xFF15803D),
         okFundo = Color(0xFFE7F6EC),
         sobreCor = Color(0xFFFFFFFF),
+        catAlimentacao = Color(0xFFC2410C),
+        catTransporte = Color(0xFF1D4ED8),
+        catLazer = Color(0xFF0F766E),
+        catCompras = Color(0xFF6D28D9),
+        catOutros = Color(0xFF64748B),
     )
     val escuro = CoresTema(
         fundo = Color(0xFF000000),
@@ -128,6 +140,11 @@ object CoresDoTema {
         ok = Color(0xFF4ADE80),
         okFundo = Color(0xFF12261A),
         sobreCor = Color(0xFFFFFFFF),
+        catAlimentacao = Color(0xFFC2410C),
+        catTransporte = Color(0xFF1D4ED8),
+        catLazer = Color(0xFF0F766E),
+        catCompras = Color(0xFF6D28D9),
+        catOutros = Color(0xFF64748B),
     )
 }
 
@@ -171,6 +188,22 @@ fun formatarBRL(valor: BigDecimal, centavos: Boolean = true): String {
     return formato.format(valor)
         .replace('\u00A0', ' ')
         .replace('\u202F', ' ')
+}
+
+/** "R$ 450" quando o valor é inteiro, "R$ 147,70" quando tem centavos
+ *  (`formatarBRLCurto` do `ValorMonetario.swift` do iOS). */
+fun formatarBRLCurto(valor: BigDecimal): String {
+    val inteiro = valor.setScale(0, java.math.RoundingMode.HALF_UP)
+    return formatarBRL(valor, centavos = inteiro.compareTo(valor) != 0)
+}
+
+/** O valor sem o "R$ " ("104,60"), como nas listas de gastos. */
+fun formatarValorSemSimbolo(valor: BigDecimal): String = formatarBRL(valor).replace("R$ ", "")
+
+/** "13:42": hora do gasto (`criadoEm`) em 24h, independente do idioma do aparelho. */
+fun horaCurta(data: java.time.Instant, fuso: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
+    val z = data.atZone(fuso)
+    return String.format(Locale.ROOT, "%02d:%02d", z.hour, z.minute)
 }
 
 /** Tema escolhido em Perfil e ajustes (`PreferenciaTema` do iOS);

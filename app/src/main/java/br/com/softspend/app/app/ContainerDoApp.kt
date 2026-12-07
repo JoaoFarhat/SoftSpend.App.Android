@@ -1,0 +1,91 @@
+package br.com.softspend.app.app
+
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.CreationExtras
+import br.com.softspend.app.models.BancoLocal
+import br.com.softspend.app.models.SoftSpendDatabase
+import br.com.softspend.app.network.ListasAPI
+import br.com.softspend.app.services.AuthService
+import br.com.softspend.app.services.RelogioDoDia
+import br.com.softspend.app.services.RepositorioViagens
+import br.com.softspend.app.services.SyncManager
+import br.com.softspend.app.viewmodels.AbasViewModel
+import br.com.softspend.app.viewmodels.InicioViewModel
+import br.com.softspend.app.viewmodels.ViagensViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+
+/**
+ * O grafo de serviços das telas (docs/telas-android.md §4): sem Hilt/Koin,
+ * uma fábrica manual que entrega `repositorio`, `syncManager`, `relogio` e
+ * `authService` aos ViewModels. Criado pelo [SoftSpendApp]; o banco abre
+ * preguiçoso e fora da thread principal ([banco]).
+ */
+class ContainerDoApp(
+    val authService: AuthService,
+    val syncManager: SyncManager,
+    val relogio: RelogioDoDia,
+    /** Conectividade consultada antes de chamar a rede (produção: o `MonitorDeRede`). */
+    private val estaConectado: () -> Boolean,
+    private val contexto: Context,
+) {
+    private var bancoCache: SoftSpendDatabase? = null
+    var semEspacoNoDisco: Boolean = false
+        private set
+
+    private val _repositorio = MutableStateFlow<RepositorioViagens?>(null)
+
+    /** O `RepositorioViagens` pronto (banco aberto + `apiDeListas`); `null` até [prepararRepositorio]. */
+    val repositorio: StateFlow<RepositorioViagens?> = _repositorio.asStateFlow()
+
+    /** Abre (uma vez só) o banco do aparelho; chamado do `prepararSync`. */
+    suspend fun banco(): SoftSpendDatabase = bancoCache ?: withContext(Dispatchers.IO) {
+        val abertura = BancoLocal.abertura(contexto)
+        semEspacoNoDisco = abertura.semEspacoNoDisco
+        abertura.banco.also { bancoCache = it }
+    }
+
+    /** Monta o `RepositorioViagens` com o banco aberto e a `apiDeListas` do `AuthService`. */
+    fun prepararRepositorio(banco: SoftSpendDatabase) {
+        val api = authService.apiDeListas ?: return
+        _repositorio.value = repositorio(api, banco)
+    }
+
+    /** Liga um banco já aberto (os testes injetam o banco em memória). */
+    fun usarBanco(banco: SoftSpendDatabase) {
+        bancoCache = banco
+    }
+
+    /**
+     * O `CiclosViewModel` do iOS, repartido por tela. `api` é o
+     * `ListasAPI` — em produção o `NetworkManager` do `AuthService`.
+     */
+    fun repositorio(api: ListasAPI, banco: SoftSpendDatabase): RepositorioViagens = RepositorioViagens(
+        banco = banco,
+        api = api,
+        usuarioAtual = { authService.usuarioAtual?.id },
+        estaConectado = estaConectado,
+        semEspaco = { semEspacoNoDisco },
+        pedirEnvio = { syncManager.pedirSync() },
+    )
+
+    /** Fábrica dos ViewModels de tela, com o [repositorio] já montado. */
+    fun fabrica(repositorio: RepositorioViagens): ViewModelProvider.Factory =
+        object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T = when {
+                modelClass.isAssignableFrom(AbasViewModel::class.java) ->
+                    AbasViewModel(relogio, syncManager, authService) as T
+                modelClass.isAssignableFrom(InicioViewModel::class.java) ->
+                    InicioViewModel(repositorio, relogio) { syncManager.sync(forcar = true) } as T
+                modelClass.isAssignableFrom(ViagensViewModel::class.java) ->
+                    ViagensViewModel(repositorio, relogio) as T
+                else -> throw IllegalArgumentException("ViewModel desconhecido: $modelClass")
+            }
+        }
+}

@@ -236,7 +236,7 @@ class NetworkManager(
     private val dormir: suspend (Duration) -> Unit = { delay(it) },
     private val registrar: (String) -> Unit = { Log.i(TAG, it) },
     private val despachante: CoroutineDispatcher = Dispatchers.IO,
-) : RedefinicaoSenhaAPI, SyncApi {
+) : RedefinicaoSenhaAPI, SyncApi, ListasAPI {
     private val baseUrl = baseUrl.trimEnd('/')
     private val refresher = TokenRefresher()
 
@@ -524,6 +524,25 @@ class NetworkManager(
     //
     // Só os caminhos e os ids no log: título, valor e categoria nunca.
     // Sem `PUT /ciclos/{id}/dias/lote` de propósito (R3/T3).
+
+    // region Rotas de leitura (`ListasAPI`, fase 3d)
+
+    override suspend fun getCiclosResumo(antesDe: Long?, skip: Int, limit: Int): List<CicloResponse> {
+        var caminho = "/usuario/ciclos/resumo?skip=$skip&limit=$limit"
+        if (antesDe != null) caminho += "&antes_de=$antesDe"
+        return decodificar(
+            kotlinx.serialization.builtins.ListSerializer(CicloResponse.serializer()),
+            executar(montarPedido(caminho)),
+        )
+    }
+
+    override suspend fun getDias(cicloId: Long, skip: Int, limit: Int): List<DiaSoftexResponse> =
+        decodificar(
+            kotlinx.serialization.builtins.ListSerializer(DiaSoftexResponse.serializer()),
+            executar(montarPedido("/ciclos/$cicloId/dias?skip=$skip&limit=$limit")),
+        )
+
+    // endregion
 
     override suspend fun postCiclo(pedido: CicloCreateRequest): CicloResponse {
         val corpo = jsonDaAPI.encodeToString(CicloCreateRequest.serializer(), pedido)

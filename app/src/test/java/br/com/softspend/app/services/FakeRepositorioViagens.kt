@@ -1,0 +1,96 @@
+package br.com.softspend.app.services
+
+import br.com.softspend.app.models.Categoria
+import br.com.softspend.app.models.EstadoDaLeitura
+import br.com.softspend.app.models.GastoComViagem
+import br.com.softspend.app.models.SyncStatus
+import br.com.softspend.app.models.Viagem
+import java.math.BigDecimal
+import java.time.Instant
+import java.time.LocalDate
+import java.util.UUID
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+
+// O `FakeRepositorioViagens` em memória dos testes de ViewModel
+// (docs/telas-android.md §9): emite a lista de viagens da mão do teste e
+// conta as chamadas de leitura; `erro` faz a próxima escrita falhar.
+internal class FakeRepositorioViagens : Repositorio {
+    val viagens = MutableStateFlow<List<Viagem>>(emptyList())
+    private val leitura = MutableStateFlow(EstadoDaLeitura(carregando = false, temMaisPaginas = true))
+    override val estadoDaLeitura get() = leitura
+
+    var chamadasAtualizar = 0
+    var chamadasCarregarMais = 0
+    val viagensAbertas = mutableListOf<UUID>()
+    var erroNaProximaEscrita: Exception? = null
+
+    override fun observarViagens(): Flow<List<Viagem>> = viagens
+    override fun observarViagem(cicloId: UUID): Flow<Viagem?> =
+        viagens.map { lista -> lista.firstOrNull { it.id == cicloId } }
+    override fun observarGasto(gastoId: UUID): Flow<GastoComViagem?> = flowOf(null)
+
+    override suspend fun atualizar() { chamadasAtualizar++ }
+    override suspend fun carregarMaisViagens() { chamadasCarregarMais++ }
+    override suspend fun abrirViagem(cicloId: UUID) { viagensAbertas += cicloId }
+
+    override suspend fun criarViagem(destino: String, ida: LocalDate, volta: LocalDate, total: BigDecimal) =
+        falharSePreciso()
+    override suspend fun editarViagem(cicloId: UUID, destino: String, ida: LocalDate, volta: LocalDate, total: BigDecimal) =
+        falharSePreciso()
+    override suspend fun apagarViagem(cicloId: UUID) {
+        falharSePreciso()
+        viagens.value = viagens.value.filter { it.id != cicloId }
+    }
+    override suspend fun criarGasto(diaId: UUID, titulo: String, valor: BigDecimal, categoria: Categoria) =
+        falharSePreciso()
+    override suspend fun editarGasto(gastoId: UUID, diaId: UUID, titulo: String, valor: BigDecimal, categoria: Categoria) =
+        falharSePreciso()
+    override suspend fun apagarGasto(gastoId: UUID) {
+        falharSePreciso()
+        viagens.value = viagens.value.map { v ->
+            v.copy(dias = v.dias.map { d -> d.copy(gastos = d.gastos.filter { it.id != gastoId }) })
+        }
+    }
+    override suspend fun contarAlteracoesDaViagem(cicloId: UUID): Int = 0
+
+    private fun falharSePreciso() {
+        erroNaProximaEscrita?.let { erroNaProximaEscrita = null; throw it }
+    }
+}
+
+// Fábricas de domínio dos testes (datas de calendário, BigDecimal).
+
+internal fun viagemDeTeste(
+    titulo: String = "Cuiabá, MT",
+    ida: LocalDate,
+    volta: LocalDate,
+    total: BigDecimal = BigDecimal("2700"),
+    diaria: BigDecimal = BigDecimal("450"),
+    criadoEm: Instant = Instant.parse("2026-01-01T12:00:00Z"),
+): Viagem {
+    val dias = generateSequence(ida) { it.plusDays(1) }
+        .takeWhile { !it.isAfter(volta) }
+        .map { data -> br.com.softspend.app.models.Dia(id = UUID.randomUUID(), backendId = null, data = data, saldo = diaria, gastos = emptyList()) }
+        .toList()
+    return Viagem(
+        id = UUID.randomUUID(), backendId = null, titulo = titulo, valorTotal = total,
+        gastoTotal = BigDecimal.ZERO, diaria = diaria, periodo = "", criadoEm = criadoEm,
+        syncStatus = SyncStatus.SYNCED, syncError = null, podeTerSidoCriadoNoServidor = false, dias = dias,
+    )
+}
+
+internal fun gastoDeTeste(
+    titulo: String = "Padaria",
+    valor: BigDecimal = BigDecimal("30"),
+    diaId: UUID,
+    criadoEm: Instant = Instant.parse("2026-07-21T16:42:00Z"),
+    comComprovante: Boolean = true,
+    syncStatus: SyncStatus = SyncStatus.SYNCED,
+) = br.com.softspend.app.models.Gasto(
+    id = UUID.randomUUID(), backendId = null, diaId = diaId, titulo = titulo, valor = valor,
+    categoria = Categoria.ALIMENTACAO, criadoEm = criadoEm, syncStatus = syncStatus, syncError = null,
+    comprovanteAnexado = comComprovante, syncErrorDaViagem = null,
+)

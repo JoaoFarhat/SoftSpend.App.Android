@@ -2,9 +2,9 @@ package br.com.softspend.app.app
 
 import android.app.Application
 import android.util.Log
-import br.com.softspend.app.models.BancoLocal
 import br.com.softspend.app.network.MonitorDeRede
 import br.com.softspend.app.services.AuthService
+import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.SyncManager
 import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
@@ -33,6 +33,20 @@ class SoftSpendApp : Application() {
         )
     }
 
+    /** O "hoje" do app (docs/telas-android.md §2.2): único, lido por todos os ViewModels. */
+    val relogio: RelogioDoDia by lazy { RelogioDoDia() }
+
+    /** A fábrica manual das dependências das telas (docs/telas-android.md §4). */
+    val container: ContainerDoApp by lazy {
+        ContainerDoApp(
+            authService = authService,
+            syncManager = syncManager,
+            relogio = relogio,
+            estaConectado = { monitorDeRede.isConnected },
+            contexto = this,
+        )
+    }
+
     /**
      * O `MainView.onAppear` do iOS (docs/sync-android.md §5): abre o banco
      * (fora da thread principal), liga o `SyncEngine` — o `configure` dispara
@@ -40,14 +54,15 @@ class SoftSpendApp : Application() {
      * registros mortos.
      */
     suspend fun prepararSync() {
-        val abertura = withContext(Dispatchers.IO) { BancoLocal.abertura(this@SoftSpendApp) }
+        val banco = container.banco()
         val api = authService.apiDeSync
         if (api == null) {
             Log.w(TAG, "prepararSync: o NetworkManager não expõe SyncApi; sync não configurado")
         } else {
-            syncManager.configure(abertura.banco, api)
+            syncManager.configure(banco, api)
         }
-        syncManager.limparDadosMortos(abertura.banco, Instant.now())
+        container.prepararRepositorio(banco)
+        syncManager.limparDadosMortos(banco, Instant.now())
     }
 
     private companion object {

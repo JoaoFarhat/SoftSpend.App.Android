@@ -4,10 +4,12 @@ import androidx.room.Dao
 import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.Query
+import androidx.room.Relation
 import androidx.room.Transaction
 import androidx.room.Update
 import java.time.Instant
 import java.util.UUID
+import kotlinx.coroutines.flow.Flow
 
 // Os DAOs do banco no aparelho (docs/sync-android.md §2.6). Tudo `suspend`
 // (o Room roda fora da thread principal) e tudo filtrado por `userId`: nenhuma
@@ -30,6 +32,20 @@ data class DiaParaEnviar(
 data class GastoParaEnviar(
     @Embedded val gasto: GastosDia,
     val diaBackendId: Long?,
+)
+
+/** Um dia com os gastos dele (inclusive os marcados; as telas filtram `deletadoEm`). */
+data class DiaComGastos(
+    @Embedded val dia: DiaSoftex,
+    @Relation(parentColumn = "id", entityColumn = "diaId")
+    val gastos: List<GastosDia>,
+)
+
+/** A viagem com dias e gastos carregados junto (o `observarViagens` da fase 4). */
+data class CicloComDias(
+    @Embedded val ciclo: CicloSoftex,
+    @Relation(entity = DiaSoftex::class, parentColumn = "id", entityColumn = "cicloId")
+    val dias: List<DiaComGastos>,
 )
 
 @Dao
@@ -127,6 +143,28 @@ abstract class CicloDao {
     // endregion
 
     // region Limpeza de mortos (fase 3c, docs/sync-android.md §5). 'synced' é o SyncStatus.SYNCED.valor.
+
+    // region Leituras das telas e casamento do refresh (fase 3d/4, docs/telas-android.md §3).
+
+    /** Viagens vivas com dias e gastos, `criadoEm` decrescente (o `allCiclos` do iOS). */
+    @Transaction
+    @Query("SELECT * FROM ciclo WHERE userId = :userId AND deletadoEm IS NULL ORDER BY criadoEm DESC, id")
+    abstract fun observarViagens(userId: String): Flow<List<CicloComDias>>
+
+    /** Uma viagem com dias e gastos; `null` quando a linha some (apagada de vez). */
+    @Transaction
+    @Query("SELECT * FROM ciclo WHERE id = :id AND userId = :userId")
+    abstract fun observarViagem(id: UUID, userId: String): Flow<CicloComDias?>
+
+    /** Casa um ciclo do servidor pelo `backendId` (inclusive os com exclusão pendente). */
+    @Query("SELECT * FROM ciclo WHERE backendId = :backendId AND userId = :userId")
+    abstract suspend fun buscarPorBackendId(backendId: Long, userId: String): CicloSoftex?
+
+    /** Casa pelo `clientId` (idempotência: o POST ainda em voo quando a leitura chega). */
+    @Query("SELECT * FROM ciclo WHERE clientId = :clientId AND userId = :userId")
+    abstract suspend fun buscarPorClientId(clientId: String, userId: String): CicloSoftex?
+
+    // endregion
 
     /**
      * Apaga de vez as viagens mortas: `deletadoEm` mais velho que [limite] e já
@@ -232,6 +270,27 @@ abstract class DiaDao {
         """,
     )
     abstract suspend fun listarComErro(userId: String, erro: String): List<DiaSoftex>
+
+    // endregion
+
+    // region Leituras das telas e casamento do refresh (fase 3d/4).
+
+    /** Um dia observado pela tela; `null` quando a linha some. */
+    @Query(
+        """
+        SELECT dia.* FROM dia JOIN ciclo ON ciclo.id = dia.cicloId
+        WHERE dia.id = :id AND ciclo.userId = :userId
+        """,
+    )
+    abstract fun observar(id: UUID, userId: String): Flow<DiaSoftex?>
+
+    /** Casa um dia do servidor pelo `backendId` (sem filtro de usuário: o id do servidor é único). */
+    @Query("SELECT * FROM dia WHERE backendId = :backendId")
+    abstract suspend fun buscarPorBackendId(backendId: Long): DiaSoftex?
+
+    /** Mesmo `clientId` (duplicatas que ficaram): vivos primeiro, senão o que tem exclusão pendente. */
+    @Query("SELECT * FROM dia WHERE clientId = :clientId ORDER BY (deletadoEm IS NULL) DESC, criadoEm, id")
+    abstract suspend fun listarPorClientId(clientId: String): List<DiaSoftex>
 
     // endregion
 
@@ -377,6 +436,29 @@ abstract class GastoDao {
         """,
     )
     abstract suspend fun listarComErro(userId: String, erro: String): List<GastosDia>
+
+    // endregion
+
+    // region Leituras das telas e casamento do refresh (fase 3d/4).
+
+    /** Um gasto observado pelo detalhe; `null` quando a linha some. */
+    @Query(
+        """
+        SELECT gasto.* FROM gasto
+        JOIN dia ON dia.id = gasto.diaId
+        JOIN ciclo ON ciclo.id = dia.cicloId
+        WHERE gasto.id = :id AND ciclo.userId = :userId
+        """,
+    )
+    abstract fun observar(id: UUID, userId: String): Flow<GastosDia?>
+
+    /** Todos os gastos com este `backendId` (duplicatas que ficaram — a dedup de gasto, T6). */
+    @Query("SELECT * FROM gasto WHERE backendId = :backendId")
+    abstract suspend fun listarPorBackendId(backendId: Long): List<GastosDia>
+
+    /** Mesmo `clientId` no mesmo dia; vivos primeiro (o `gastoLocal(clientId:no:)` do iOS). */
+    @Query("SELECT * FROM gasto WHERE clientId = :clientId AND diaId = :diaId ORDER BY (deletadoEm IS NULL) DESC, criadoEm, id")
+    abstract suspend fun listarPorClientId(clientId: String, diaId: UUID): List<GastosDia>
 
     // endregion
 
