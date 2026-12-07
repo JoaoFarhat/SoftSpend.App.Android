@@ -1,0 +1,510 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 1,
+    "identityHash": "9e4aa549098bffc98333b54aefe1d9ce",
+    "entities": [
+      {
+        "tableName": "ciclo",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `clientId` TEXT NOT NULL, `backendId` INTEGER, `userId` TEXT NOT NULL, `valorTotal` TEXT NOT NULL, `gastoTotal` TEXT NOT NULL, `diaria` TEXT NOT NULL, `periodo` TEXT NOT NULL, `titulo` TEXT NOT NULL, `moeda` TEXT NOT NULL DEFAULT 'BRL', `syncStatusRaw` TEXT NOT NULL DEFAULT 'pending', `syncError` TEXT, `tentativas` INTEGER NOT NULL DEFAULT 0, `proximaTentativaEm` INTEGER, `criadoEm` INTEGER NOT NULL, `atualizadoEm` INTEGER NOT NULL, `deletadoEm` INTEGER, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "clientId",
+            "columnName": "clientId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "backendId",
+            "columnName": "backendId",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "userId",
+            "columnName": "userId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "valorTotal",
+            "columnName": "valorTotal",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "gastoTotal",
+            "columnName": "gastoTotal",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "diaria",
+            "columnName": "diaria",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "periodo",
+            "columnName": "periodo",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "titulo",
+            "columnName": "titulo",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "moeda",
+            "columnName": "moeda",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'BRL'"
+          },
+          {
+            "fieldPath": "syncStatusRaw",
+            "columnName": "syncStatusRaw",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'pending'"
+          },
+          {
+            "fieldPath": "syncError",
+            "columnName": "syncError",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "tentativas",
+            "columnName": "tentativas",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "proximaTentativaEm",
+            "columnName": "proximaTentativaEm",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "criadoEm",
+            "columnName": "criadoEm",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "atualizadoEm",
+            "columnName": "atualizadoEm",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "deletadoEm",
+            "columnName": "deletadoEm",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_ciclo_userId_syncStatusRaw",
+            "unique": false,
+            "columnNames": [
+              "userId",
+              "syncStatusRaw"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_ciclo_userId_syncStatusRaw` ON `${TABLE_NAME}` (`userId`, `syncStatusRaw`)"
+          },
+          {
+            "name": "index_ciclo_clientId",
+            "unique": false,
+            "columnNames": [
+              "clientId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_ciclo_clientId` ON `${TABLE_NAME}` (`clientId`)"
+          },
+          {
+            "name": "index_ciclo_backendId",
+            "unique": false,
+            "columnNames": [
+              "backendId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_ciclo_backendId` ON `${TABLE_NAME}` (`backendId`)"
+          }
+        ]
+      },
+      {
+        "tableName": "dia",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `cicloId` TEXT NOT NULL, `clientId` TEXT NOT NULL, `backendId` INTEGER, `data` INTEGER NOT NULL, `saldo` TEXT NOT NULL, `syncStatusRaw` TEXT NOT NULL DEFAULT 'pending', `syncError` TEXT, `tentativas` INTEGER NOT NULL DEFAULT 0, `proximaTentativaEm` INTEGER, `criadoEm` INTEGER NOT NULL, `atualizadoEm` INTEGER NOT NULL, `deletadoEm` INTEGER, PRIMARY KEY(`id`), FOREIGN KEY(`cicloId`) REFERENCES `ciclo`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "cicloId",
+            "columnName": "cicloId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "clientId",
+            "columnName": "clientId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "backendId",
+            "columnName": "backendId",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "data",
+            "columnName": "data",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "saldo",
+            "columnName": "saldo",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "syncStatusRaw",
+            "columnName": "syncStatusRaw",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'pending'"
+          },
+          {
+            "fieldPath": "syncError",
+            "columnName": "syncError",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "tentativas",
+            "columnName": "tentativas",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "proximaTentativaEm",
+            "columnName": "proximaTentativaEm",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "criadoEm",
+            "columnName": "criadoEm",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "atualizadoEm",
+            "columnName": "atualizadoEm",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "deletadoEm",
+            "columnName": "deletadoEm",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_dia_cicloId",
+            "unique": false,
+            "columnNames": [
+              "cicloId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_dia_cicloId` ON `${TABLE_NAME}` (`cicloId`)"
+          },
+          {
+            "name": "index_dia_clientId",
+            "unique": false,
+            "columnNames": [
+              "clientId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_dia_clientId` ON `${TABLE_NAME}` (`clientId`)"
+          },
+          {
+            "name": "index_dia_backendId",
+            "unique": false,
+            "columnNames": [
+              "backendId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_dia_backendId` ON `${TABLE_NAME}` (`backendId`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "ciclo",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "cicloId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "gasto",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `diaId` TEXT NOT NULL, `clientId` TEXT NOT NULL, `backendId` INTEGER, `valor` TEXT NOT NULL, `titulo` TEXT NOT NULL, `categoria` TEXT NOT NULL, `comprovanteUrl` TEXT, `comprovanteDataCriptografado` BLOB, `comprovanteParaRemover` INTEGER NOT NULL DEFAULT 0, `comprovanteMime` TEXT NOT NULL DEFAULT 'image/jpeg', `syncStatusRaw` TEXT NOT NULL DEFAULT 'pending', `syncError` TEXT, `tentativas` INTEGER NOT NULL DEFAULT 0, `proximaTentativaEm` INTEGER, `criadoEm` INTEGER NOT NULL, `atualizadoEm` INTEGER NOT NULL, `deletadoEm` INTEGER, `openFinanceStatusRaw` TEXT NOT NULL DEFAULT 'PENDENTE', `openFinanceMatchBackendId` INTEGER, `openFinanceTransactionBackendId` INTEGER, `openFinanceProviderTransactionId` TEXT, `openFinanceTransactionDescription` TEXT, `openFinanceTransactionAmount` TEXT, `openFinanceTransactionDate` INTEGER, `openFinanceMatchScore` INTEGER, `openFinanceMatchConfirmed` INTEGER NOT NULL DEFAULT 0, `moedaOriginal` TEXT, `valorOriginal` TEXT, `cotacao` TEXT, PRIMARY KEY(`id`), FOREIGN KEY(`diaId`) REFERENCES `dia`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "diaId",
+            "columnName": "diaId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "clientId",
+            "columnName": "clientId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "backendId",
+            "columnName": "backendId",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "valor",
+            "columnName": "valor",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "titulo",
+            "columnName": "titulo",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "categoriaRaw",
+            "columnName": "categoria",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "comprovanteUrl",
+            "columnName": "comprovanteUrl",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "comprovanteDataCriptografado",
+            "columnName": "comprovanteDataCriptografado",
+            "affinity": "BLOB"
+          },
+          {
+            "fieldPath": "comprovanteParaRemover",
+            "columnName": "comprovanteParaRemover",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "comprovanteMime",
+            "columnName": "comprovanteMime",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'image/jpeg'"
+          },
+          {
+            "fieldPath": "syncStatusRaw",
+            "columnName": "syncStatusRaw",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'pending'"
+          },
+          {
+            "fieldPath": "syncError",
+            "columnName": "syncError",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "tentativas",
+            "columnName": "tentativas",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "proximaTentativaEm",
+            "columnName": "proximaTentativaEm",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "criadoEm",
+            "columnName": "criadoEm",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "atualizadoEm",
+            "columnName": "atualizadoEm",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "deletadoEm",
+            "columnName": "deletadoEm",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "openFinanceStatusRaw",
+            "columnName": "openFinanceStatusRaw",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'PENDENTE'"
+          },
+          {
+            "fieldPath": "openFinanceMatchBackendId",
+            "columnName": "openFinanceMatchBackendId",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "openFinanceTransactionBackendId",
+            "columnName": "openFinanceTransactionBackendId",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "openFinanceProviderTransactionId",
+            "columnName": "openFinanceProviderTransactionId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "openFinanceTransactionDescription",
+            "columnName": "openFinanceTransactionDescription",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "openFinanceTransactionAmount",
+            "columnName": "openFinanceTransactionAmount",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "openFinanceTransactionDate",
+            "columnName": "openFinanceTransactionDate",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "openFinanceMatchScore",
+            "columnName": "openFinanceMatchScore",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "openFinanceMatchConfirmed",
+            "columnName": "openFinanceMatchConfirmed",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "moedaOriginal",
+            "columnName": "moedaOriginal",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "valorOriginal",
+            "columnName": "valorOriginal",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "cotacao",
+            "columnName": "cotacao",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_gasto_diaId",
+            "unique": false,
+            "columnNames": [
+              "diaId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_gasto_diaId` ON `${TABLE_NAME}` (`diaId`)"
+          },
+          {
+            "name": "index_gasto_clientId",
+            "unique": false,
+            "columnNames": [
+              "clientId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_gasto_clientId` ON `${TABLE_NAME}` (`clientId`)"
+          },
+          {
+            "name": "index_gasto_backendId",
+            "unique": false,
+            "columnNames": [
+              "backendId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_gasto_backendId` ON `${TABLE_NAME}` (`backendId`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "dia",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "diaId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '9e4aa549098bffc98333b54aefe1d9ce')"
+    ]
+  }
+}
