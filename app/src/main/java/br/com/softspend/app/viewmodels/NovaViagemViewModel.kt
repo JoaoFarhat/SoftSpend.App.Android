@@ -1,0 +1,303 @@
+package br.com.softspend.app.viewmodels
+
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import br.com.softspend.app.models.FormularioViagem
+import br.com.softspend.app.models.Viagem
+import br.com.softspend.app.models.intervaloViagem
+import br.com.softspend.app.services.EncurtarViagem
+import br.com.softspend.app.services.ErroSemEspaco
+import br.com.softspend.app.services.LimiteTexto
+import br.com.softspend.app.services.RelogioDoDia
+import br.com.softspend.app.services.Repositorio
+import java.math.BigDecimal
+import java.time.LocalDate
+import java.util.UUID
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** O que a tela Nova viagem / Editar viagem desenha (§7.3). */
+data class EstadoNovaViagem(
+    val editando: Boolean,
+    /** `null` só ao editar, enquanto a viagem ainda não chegou do banco. */
+    val formulario: FormularioViagem? = null,
+    /** Aviso perto do botão (validação, trava ou falha ao salvar), em `estouro`. */
+    val erroSalvar: String? = null,
+    /** Campo que recebe o foco quando [erroSalvar] é de validação; `null` nos outros erros. */
+    val campoErro: FormularioViagem.CampoErro? = null,
+    val salvando: Boolean = false,
+    /** > 0: o diálogo "Encurtar a viagem?" está aberto com esta contagem. */
+    val gastosEmRisco: Int = 0,
+    /** Salvou: a tela fecha. */
+    val concluido: Boolean = false,
+)
+
+/**
+ * O ViewModel de Nova viagem / Editar viagem (`NewCicloView.swift` do iOS):
+ * o [FormularioViagem] puro + as travas de editar, o aviso de encurtar e o
+ * salvamento. O que foi digitado vive no [SavedStateHandle] (girar a tela ou
+ * o Android matar o processo não apaga nada, §2.1).
+ *
+ * Editar: `cicloId` vem do argumento da rota (`editar_viagem/{cicloId}`),
+ * que a navegação já põe no [SavedStateHandle].
+ */
+class NovaViagemViewModel(
+    private val repositorio: Repositorio,
+    relogio: RelogioDoDia,
+    private val salvo: SavedStateHandle,
+) : ViewModel() {
+
+    private val cicloId: UUID? = salvo.get<String>(ARG_CICLO_ID)?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+    private val hoje: LocalDate = relogio.hoje.value
+
+    private val _estado = MutableStateFlow(
+        EstadoNovaViagem(editando = cicloId != null, formulario = restaurar() ?: formularioNovo()),
+    )
+    val estado: StateFlow<EstadoNovaViagem> = _estado.asStateFlow()
+
+    /** A viagem em edição como está no banco agora (dias e gastos vivos). */
+    private var viagem: Viagem? = null
+    private var pediuDias = false
+
+    init {
+        val id = cicloId
+        if (id != null) {
+            viewModelScope.launch {
+                repositorio.observarViagem(id).collect { atual ->
+                    viagem = atual
+                    if (atual == null) return@collect
+                    if (_estado.value.formulario == null) {
+                        mudarFormulario(formularioDaViagem(atual), limparErro = false)
+                    }
+                    // Viagem sincronizada sem dias locais: pede os dias ao servidor,
+                    // que salvar exige para editar sem corromper a viagem.
+                    if (!pediuDias && atual.backendId != null && atual.dias.isEmpty()) {
+                        pediuDias = true
+                        pedirDias(id)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Campos
+
+    fun mudarDestino(texto: String) = editar { it.copy(destino = LimiteTexto.cortarTitulo(texto)) }
+    fun mudarIda(data: LocalDate) = editar { it.mudarIda(data) }
+    fun mudarVolta(data: LocalDate) = editar { it.mudarVolta(data) }
+    fun editarTotal(texto: String) = editar { it.editarTotal(texto) }
+    fun editarDiaria(texto: String) = editar { it.editarDiaria(texto) }
+
+    /** Ao sair de um campo de valor: reformata ("2.700,00"). Não limpa o aviso. */
+    fun formatarCampos() {
+        val form = _estado.value.formulario ?: return
+        mudarFormulario(form.formatarCampos(), limparErro = false)
+    }
+
+    // MARK: Salvar
+
+    /**
+     * "Criar viagem" / "Salvar alterações". Síncrono até decidir (o segundo
+     * toque com `salvando` não faz nada); valida, confere o encurtar e grava.
+     */
+    fun salvar() {
+        val atual = _estado.value
+        if (atual.salvando || atual.gastosEmRisco > 0) return
+        val form = (atual.formulario ?: return).formatarCampos()
+        mudarFormulario(form, limparErro = false)
+        form.erroDeValidacao?.let { erro ->
+            _estado.update { it.copy(erroSalvar = erro.mensagem, campoErro = erro.campo) }
+            return
+        }
+        _estado.update { it.copy(erroSalvar = null, campoErro = null) }
+
+        // Encurtar a viagem apaga os dias fora das novas datas e os gastos deles:
+        // com gastos em risco, confirma antes (mesma ordem do iOS).
+        if (cicloId != null) {
+            val v = viagem
+            // Formulário restaurado (processo morto) antes de a viagem voltar do
+            // banco: sem ela não dá para contar os gastos em risco — não grava.
+            if (v == null) {
+                _estado.update { it.copy(erroSalvar = DIAS_CARREGANDO, campoErro = null) }
+                return
+            }
+            // Antes do aviso de encurtar: sem o id do servidor o gravar trava em
+            // "ainda está sincronizando" — abrir o diálogo faria a pessoa
+            // confirmar "Salvar e excluir" para só então descobrir que não salva.
+            if (v.backendId == null) {
+                _estado.update { it.copy(erroSalvar = SINCRONIZANDO, campoErro = null) }
+                return
+            }
+            val emRisco = EncurtarViagem.gastosForaDoPeriodo(v.dias, form.ida, form.volta)
+            if (emRisco > 0) {
+                _estado.update { it.copy(gastosEmRisco = emRisco) }
+                return
+            }
+        }
+        gravar(form)
+    }
+
+    /** "Salvar e excluir" do aviso de encurtar: o formulário não mudou com o diálogo aberto. */
+    fun confirmarEncurtar() {
+        val form = _estado.value.formulario ?: return
+        if (_estado.value.salvando) return
+        _estado.update { it.copy(gastosEmRisco = 0) }
+        gravar(form)
+    }
+
+    /** "Cancelar" do aviso de encurtar: volta ao formulário sem gravar. */
+    fun cancelarEncurtar() {
+        _estado.update { it.copy(gastosEmRisco = 0) }
+    }
+
+    private fun gravar(form: FormularioViagem) {
+        val total: BigDecimal = form.total ?: return
+        val titulo = form.destino.trim()
+        val id = cicloId
+        if (id != null) {
+            val v = viagem
+            if (v == null) {
+                _estado.update { it.copy(erroSalvar = DIAS_CARREGANDO, campoErro = null) }
+                return
+            }
+            if (v.backendId == null) {
+                // O envio da viagem nova ainda não voltou com o id do servidor.
+                _estado.update { it.copy(erroSalvar = SINCRONIZANDO, campoErro = null) }
+                return
+            }
+            if (v.dias.isEmpty()) {
+                // Sem os dias locais, editar recriaria todos os dias: a viagem
+                // ficaria com dias duplicados ou em datas erradas.
+                _estado.update { it.copy(erroSalvar = DIAS_CARREGANDO, campoErro = null) }
+                return
+            }
+        }
+        // `salvando` liga antes da corrotina: o segundo toque já encontra o botão travado.
+        _estado.update { it.copy(salvando = true, erroSalvar = null, campoErro = null) }
+        viewModelScope.launch {
+            try {
+                if (id != null) {
+                    repositorio.editarViagem(id, titulo, form.ida, form.volta, total)
+                } else {
+                    repositorio.criarViagem(titulo, form.ida, form.volta, total)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val frase = if (e is ErroSemEspaco) {
+                    e.message ?: ""
+                } else if (id != null) {
+                    "Não foi possível salvar a viagem. Tente novamente."
+                } else {
+                    "Não foi possível criar a viagem. Tente novamente."
+                }
+                _estado.update { it.copy(salvando = false, erroSalvar = frase, campoErro = null) }
+                return@launch
+            }
+            // Estado zerado antes de fechar.
+            limparSalvo()
+            _estado.update {
+                it.copy(salvando = false, erroSalvar = null, campoErro = null, gastosEmRisco = 0, concluido = true)
+            }
+        }
+    }
+
+    // MARK: Privado
+
+    private fun pedirDias(id: UUID) {
+        viewModelScope.launch {
+            try {
+                repositorio.abrirViagem(id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Sem diálogo sobre o formulário (§6.3): a trava de "dias
+                // carregando" avisa ao salvar.
+            }
+        }
+    }
+
+    private fun editar(mudar: (FormularioViagem) -> FormularioViagem) {
+        val form = _estado.value.formulario ?: return
+        if (_estado.value.salvando) return
+        mudarFormulario(mudar(form), limparErro = true)
+    }
+
+    private fun mudarFormulario(form: FormularioViagem, limparErro: Boolean) {
+        guardar(form)
+        _estado.update {
+            if (limparErro) it.copy(formulario = form, erroSalvar = null, campoErro = null) else it.copy(formulario = form)
+        }
+    }
+
+    /** Nova viagem: hoje até hoje + 7. Editar: espera a viagem chegar do banco. */
+    private fun formularioNovo(): FormularioViagem? =
+        if (cicloId != null) null else FormularioViagem.novo(ida = hoje, volta = hoje.plusDays(7), hoje = hoje)
+
+    /** Editar começa pelo total e pelas datas dos dias (sem dias, pelo `periodo`; nunca por "hoje + 7"). */
+    private fun formularioDaViagem(v: Viagem): FormularioViagem {
+        val intervalo = intervaloViagem(v)
+        val ida = intervalo?.first ?: hoje
+        val volta = intervalo?.second ?: ida
+        return FormularioViagem.novo(
+            ida = ida, volta = volta, hoje = hoje, total = v.valorTotal, destino = v.titulo,
+            datasOriginais = ida to volta,
+        )
+    }
+
+    private fun guardar(f: FormularioViagem) {
+        salvo[K_DESTINO] = f.destino
+        salvo[K_IDA] = f.ida.toEpochDay()
+        salvo[K_VOLTA] = f.volta.toEpochDay()
+        salvo[K_TOTAL] = f.totalTexto
+        salvo[K_DIARIA] = f.diariaTexto
+        salvo[K_ULTIMO] = f.ultimoEditado?.name
+        salvo[K_IDA_ORIGINAL] = f.idaOriginal?.toEpochDay()
+        salvo[K_VOLTA_ORIGINAL] = f.voltaOriginal?.toEpochDay()
+    }
+
+    private fun limparSalvo() {
+        for (k in listOf(K_DESTINO, K_IDA, K_VOLTA, K_TOTAL, K_DIARIA, K_ULTIMO, K_IDA_ORIGINAL, K_VOLTA_ORIGINAL)) {
+            salvo.remove<Any>(k)
+        }
+    }
+
+    /** O formulário que o processo morto deixou no [SavedStateHandle]; `null` se não há. */
+    private fun restaurar(): FormularioViagem? {
+        val ida = salvo.get<Long>(K_IDA) ?: return null
+        val volta = salvo.get<Long>(K_VOLTA) ?: return null
+        return FormularioViagem(
+            destino = salvo.get<String>(K_DESTINO).orEmpty(),
+            ida = LocalDate.ofEpochDay(ida),
+            volta = LocalDate.ofEpochDay(volta),
+            totalTexto = salvo.get<String>(K_TOTAL).orEmpty(),
+            diariaTexto = salvo.get<String>(K_DIARIA).orEmpty(),
+            ultimoEditado = salvo.get<String>(K_ULTIMO)?.let { n -> FormularioViagem.Campo.entries.firstOrNull { it.name == n } },
+            hoje = hoje,
+            idaOriginal = salvo.get<Long>(K_IDA_ORIGINAL)?.let { LocalDate.ofEpochDay(it) },
+            voltaOriginal = salvo.get<Long>(K_VOLTA_ORIGINAL)?.let { LocalDate.ofEpochDay(it) },
+        )
+    }
+
+    companion object {
+        /** Argumento da rota `editar_viagem/{cicloId}`. */
+        const val ARG_CICLO_ID = "cicloId"
+
+        private const val DIAS_CARREGANDO = "Os dias da viagem ainda estão carregando. Tente de novo em instantes."
+        private const val SINCRONIZANDO = "A viagem ainda está sincronizando. Tente editar daqui a pouco."
+
+        private const val K_DESTINO = "form_destino"
+        private const val K_IDA = "form_ida"
+        private const val K_VOLTA = "form_volta"
+        private const val K_TOTAL = "form_total"
+        private const val K_DIARIA = "form_diaria"
+        private const val K_ULTIMO = "form_ultimo"
+        private const val K_IDA_ORIGINAL = "form_ida_original"
+        private const val K_VOLTA_ORIGINAL = "form_volta_original"
+    }
+}

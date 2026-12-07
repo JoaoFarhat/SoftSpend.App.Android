@@ -1,0 +1,92 @@
+package br.com.softspend.app.viewmodels
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import br.com.softspend.app.models.MensagemDeErro
+import br.com.softspend.app.services.AuthService
+import br.com.softspend.app.services.EstadoAutenticacao
+import br.com.softspend.app.services.GuardaTema
+import br.com.softspend.app.tema.PreferenciaTema
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+
+/** O que o Perfil e ajustes desenha (docs/telas-android.md §7.8). */
+data class EstadoPerfil(
+    val nome: String = "",
+    val email: String = "",
+    val tema: PreferenciaTema = PreferenciaTema.automatico,
+    /** O diálogo "Excluir conta permanentemente?" está aberto. */
+    val confirmandoExclusao: Boolean = false,
+    /** Uma operação de conta em andamento (a exclusão): "Sair da conta" e "Excluir conta" ficam desligados. */
+    val carregando: Boolean = false,
+    /** A exclusão falhou: o alerta "Erro ao excluir conta". */
+    val erro: MensagemDeErro? = null,
+)
+
+/**
+ * O ViewModel do Perfil e ajustes (`PerfilView.swift` do iOS, sem as linhas
+ * das fases 5, 6 e 8). O [AuthService] continua dono da sessão: aqui só se
+ * repassa o `logout()` e a exclusão ([AuthService.excluirConta], que roda no
+ * escopo do serviço e sobrevive a este ViewModel) e se lê o `estado`.
+ */
+class PerfilViewModel(
+    private val authService: AuthService,
+    private val guardaTema: GuardaTema,
+) : ViewModel() {
+
+    private val confirmando = MutableStateFlow(false)
+
+    val estado: StateFlow<EstadoPerfil> =
+        combine(authService.estado, guardaTema.tema, confirmando) { sessao, tema, aberto -> montar(sessao, tema, aberto) }
+            .stateIn(
+                viewModelScope,
+                SharingStarted.Eagerly,
+                montar(authService.estado.value, guardaTema.tema.value, confirmando.value),
+            )
+
+    /** "Sair da conta": desligado enquanto a exclusão está em andamento. */
+    fun sair() {
+        if (authService.estado.value.carregando) return
+        authService.logout()
+    }
+
+    fun pedirExclusao() {
+        if (authService.estado.value.carregando) return
+        confirmando.value = true
+    }
+
+    fun cancelarExclusao() {
+        confirmando.value = false
+    }
+
+    /** "Excluir minha conta" do diálogo. */
+    fun confirmarExclusao() {
+        confirmando.value = false
+        authService.excluirConta()
+    }
+
+    /** "Tema": grava e vale na hora (a raiz observa o mesmo [GuardaTema]). */
+    fun escolherTema(tema: PreferenciaTema) {
+        guardaTema.gravar(tema)
+    }
+
+    fun erroLido() {
+        authService.limparErro()
+    }
+
+    private fun montar(sessao: EstadoAutenticacao, tema: PreferenciaTema, confirmandoExclusao: Boolean) = EstadoPerfil(
+        nome = sessao.usuarioAtual?.nome.orEmpty(),
+        email = sessao.usuarioAtual?.email.orEmpty(),
+        tema = tema,
+        confirmandoExclusao = confirmandoExclusao,
+        carregando = sessao.carregando,
+        erro = sessao.mensagemDeErro?.let { MensagemDeErro(titulo = TITULO_ERRO_EXCLUSAO, mensagem = it) },
+    )
+
+    companion object {
+        const val TITULO_ERRO_EXCLUSAO = "Erro ao excluir conta"
+    }
+}

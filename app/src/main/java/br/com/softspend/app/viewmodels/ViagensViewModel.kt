@@ -1,0 +1,93 @@
+package br.com.softspend.app.viewmodels
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import br.com.softspend.app.models.GruposViagens
+import br.com.softspend.app.models.MensagemDeErro
+import br.com.softspend.app.models.Viagem
+import br.com.softspend.app.models.cicloDoInicio
+import br.com.softspend.app.models.gruposViagens
+import br.com.softspend.app.models.paraErro
+import br.com.softspend.app.services.RelogioDoDia
+import br.com.softspend.app.services.Repositorio
+import java.time.LocalDate
+import java.util.UUID
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** O que a tela de Viagens desenha (§7.2). */
+data class EstadoViagens(
+    val hoje: LocalDate,
+    val agora: Viagem? = null,
+    val proximas: List<Viagem> = emptyList(),
+    val anteriores: List<Viagem> = emptyList(),
+    val carregando: Boolean = true,
+    val erro: MensagemDeErro? = null,
+)
+
+/**
+ * O ViewModel de Viagens. Separar agora/próximas/anteriores é o
+ * [gruposViagens] puro; abrir uma viagem lê os dias dela no servidor sem
+ * trocar a viagem do Início.
+ */
+class ViagensViewModel(
+    private val repositorio: Repositorio,
+    relogio: RelogioDoDia,
+) : ViewModel() {
+
+    private val _estado = MutableStateFlow(EstadoViagens(hoje = relogio.hoje.value))
+    val estado: StateFlow<EstadoViagens> = _estado.asStateFlow()
+
+    init {
+        viewModelScope.launch { repositorio.atualizar() }
+        viewModelScope.launch {
+            combine(repositorio.observarViagens(), relogio.hoje, repositorio.estadoDaLeitura) { v, h, l ->
+                Triple(v, h, l)
+            }.collect { (viagens, hoje, leitura) ->
+                val agora = cicloDoInicio(viagens, hoje)
+                val grupos: GruposViagens = gruposViagens(viagens, agora, hoje)
+                _estado.update {
+                    it.copy(
+                        hoje = hoje, agora = agora, proximas = grupos.proximas,
+                        anteriores = grupos.anteriores, carregando = leitura.carregando,
+                    )
+                }
+            }
+        }
+    }
+
+    /** Abrir uma viagem lê os dias dela no servidor; **não** troca a do início. */
+    fun abrirViagem(cicloId: UUID) {
+        viewModelScope.launch {
+            try {
+                repositorio.abrirViagem(cicloId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _estado.update { it.copy(erro = e.paraErro()) }
+            }
+        }
+    }
+
+    /** A última linha das "Anteriores" apareceu: carrega a próxima página (uma vez por página). */
+    fun carregarMaisViagens() {
+        viewModelScope.launch {
+            try {
+                repositorio.carregarMaisViagens()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _estado.update { it.copy(erro = e.paraErro()) }
+            }
+        }
+    }
+
+    fun erroLido() {
+        _estado.update { it.copy(erro = null) }
+    }
+}

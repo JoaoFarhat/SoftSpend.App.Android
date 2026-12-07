@@ -1,0 +1,303 @@
+package br.com.softspend.app.viewmodels
+
+import androidx.lifecycle.SavedStateHandle
+import br.com.softspend.app.models.Categoria
+import br.com.softspend.app.models.FaixaDiaria
+import br.com.softspend.app.models.Viagem
+import br.com.softspend.app.services.ErroSemEspaco
+import br.com.softspend.app.services.FakeRepositorioViagens
+import br.com.softspend.app.services.RelogioDoDia
+import br.com.softspend.app.services.gastoDeTeste
+import br.com.softspend.app.services.viagemDeTeste
+import java.math.BigDecimal
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+/**
+ * §9.5 de `docs/telas-android.md`: `podeSalvar`, duplo toque criando **um**
+ * gasto, a faixa "Hoje ainda sobra"/"Passa" (com e sem o desconto do
+ * `valorOriginal`), editar trocando de dia, `diasValidos` com duplicata, os
+ * avisos de falha e o `SavedStateHandle`.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class LancarGastoViewModelTest {
+
+    private val fuso: ZoneId = ZoneId.of("America/Sao_Paulo")
+    private val scheduler = TestCoroutineScheduler()
+    private val repo = FakeRepositorioViagens()
+
+    /** "Hoje" = 5 de julho de 2026. */
+    private val relogio by lazy {
+        RelogioDoDia(relogio = Clock.fixed(Instant.parse("2026-07-05T12:00:00Z"), ZoneId.of("UTC")), fuso = fuso)
+    }
+
+    @Before fun preparar() = Dispatchers.setMain(StandardTestDispatcher(scheduler))
+    @After fun limpar() = Dispatchers.resetMain()
+
+    private fun d(n: Int) = LocalDate.of(2026, 7, n)
+    private fun dec(s: String) = BigDecimal(s)
+
+    /** Viagem de 1 a 10/07 (diária 450), com R$ 100 já gastos no dia 5 ("Padaria"). */
+    private fun viagemComGastoHoje(): Viagem {
+        val base = viagemDeTeste(ida = d(1), volta = d(10))
+        return base.copy(
+            dias = base.dias.map { dia ->
+                if (dia.data == d(5)) dia.copy(gastos = listOf(gastoDeTeste(valor = dec("100"), diaId = dia.id))) else dia
+            },
+        )
+    }
+
+    private fun lancar(viagem: Viagem, salvo: SavedStateHandle = SavedStateHandle()): LancarGastoViewModel {
+        repo.viagens.value = listOf(viagem)
+        salvo[LancarGastoViewModel.ARG_CICLO_ID] = viagem.id.toString()
+        return LancarGastoViewModel(repo, relogio, salvo).also { scheduler.advanceUntilIdle() }
+    }
+
+    private fun editar(viagem: Viagem, gastoId: UUID, salvo: SavedStateHandle = SavedStateHandle()): LancarGastoViewModel {
+        salvo[LancarGastoViewModel.ARG_GASTO_ID] = gastoId.toString()
+        return lancar(viagem, salvo)
+    }
+
+    private fun preencher(vm: LancarGastoViewModel, titulo: String = "Almoço", valor: String = "43,10") {
+        vm.mudarTitulo(titulo)
+        vm.mudarValor(valor)
+    }
+
+    // region Novo gasto
+
+    @Test fun novoGastoComecaNoDiaDeHojeEmAlimentacao() {
+        val viagem = viagemComGastoHoje()
+        val e = lancar(viagem).estado.value
+        assertFalse(e.editando)
+        assertFalse(e.carregando)
+        assertEquals(d(5), e.diaEscolhido?.data)
+        assertEquals(Categoria.ALIMENTACAO, e.rascunho.categoria)
+        assertEquals(10, e.dias.size)
+    }
+
+    @Test fun viagemQueAindaNaoComecouComecaNoPrimeiroDia() {
+        val viagem = viagemDeTeste(ida = d(20), volta = d(25))
+        assertEquals(d(20), lancar(viagem).estado.value.diaEscolhido?.data)
+    }
+
+    @Test fun podeSalvarSoComDescricaoEValor() {
+        val vm = lancar(viagemComGastoHoje())
+        assertFalse(vm.estado.value.rascunho.podeSalvar)
+        vm.mudarTitulo("Almoço")
+        assertFalse("valor vazio", vm.estado.value.rascunho.podeSalvar)
+        vm.mudarValor("0")
+        assertFalse("valor 0", vm.estado.value.rascunho.podeSalvar)
+        vm.mudarValor("100.000.000,00")
+        assertFalse("acima do teto", vm.estado.value.rascunho.podeSalvar)
+        assertEquals("O valor máximo é R$ 99.999.999,99", vm.estado.value.rascunho.erroValor)
+        vm.mudarValor("43,10")
+        assertTrue(vm.estado.value.rascunho.podeSalvar)
+    }
+
+    @Test fun salvarCriaOGastoNoDiaEscolhidoEFecha() {
+        val viagem = viagemComGastoHoje()
+        val vm = lancar(viagem)
+        preencher(vm, titulo = "  Almoço  ")
+        vm.escolherCategoria(Categoria.LAZER)
+        vm.salvar()
+        scheduler.advanceUntilIdle()
+
+        val gravado = repo.gastosGravados.single()
+        assertNull(gravado.gastoId)
+        assertEquals(viagem.dias.first { it.data == d(5) }.id, gravado.diaId)
+        assertEquals("Almoço", gravado.titulo)
+        assertEquals(0, dec("43.10").compareTo(gravado.valor))
+        assertEquals(Categoria.LAZER, gravado.categoria)
+        assertTrue(vm.estado.value.concluido)
+    }
+
+    /** O segundo toque encontra `salvando` (síncrono, antes da corrotina) e não cria outro gasto. */
+    @Test fun duploToqueCriaUmGastoSo() {
+        val vm = lancar(viagemComGastoHoje())
+        preencher(vm)
+        repo.segurarEscrita = CompletableDeferred()
+        vm.salvar()
+        vm.salvar()
+        scheduler.advanceUntilIdle()
+        assertTrue(vm.estado.value.rascunho.salvando)
+        assertFalse("salvando desliga o botão", vm.estado.value.rascunho.podeSalvar)
+
+        repo.segurarEscrita!!.complete(Unit)
+        scheduler.advanceUntilIdle()
+        assertEquals(1, repo.gastosGravados.size)
+    }
+
+    @Test fun falhaAoSalvarMantemOFormularioComAviso() {
+        val vm = lancar(viagemComGastoHoje())
+        preencher(vm)
+        repo.erroNaProximaEscrita = IllegalStateException("qualquer")
+        vm.salvar()
+        scheduler.advanceUntilIdle()
+
+        val e = vm.estado.value
+        assertEquals("Não foi possível salvar o gasto. Tente novamente.", e.rascunho.aviso)
+        assertFalse(e.rascunho.salvando)
+        assertFalse(e.concluido)
+        assertEquals("Almoço", e.rascunho.titulo)
+        assertTrue("dá para tentar de novo", e.rascunho.podeSalvar)
+    }
+
+    @Test fun semEspacoMostraAFraseDoErro() {
+        val vm = lancar(viagemComGastoHoje())
+        preencher(vm)
+        repo.erroNaProximaEscrita = ErroSemEspaco()
+        vm.salvar()
+        scheduler.advanceUntilIdle()
+        assertEquals(
+            "Sem espaço no celular e sem internet: o gasto se perderia ao fechar o app. Libere espaço ou conecte à internet.",
+            vm.estado.value.rascunho.aviso,
+        )
+        assertFalse(vm.estado.value.concluido)
+    }
+
+    // endregion
+
+    // region Faixa da diária
+
+    @Test fun faixaHojeAindaSobra() {
+        val vm = lancar(viagemComGastoHoje())
+        vm.mudarValor("50")
+        val faixa = vm.estado.value.faixa as FaixaDiaria.Sobra
+        assertEquals(0, dec("300").compareTo(faixa.valor))
+    }
+
+    @Test fun faixaPassaDaDiaria() {
+        val vm = lancar(viagemComGastoHoje())
+        vm.mudarValor("400")
+        val faixa = vm.estado.value.faixa as FaixaDiaria.Passa
+        assertEquals(0, dec("50").compareTo(faixa.valor))
+    }
+
+    @Test fun faixaSomeEmOutroDia() {
+        val viagem = viagemComGastoHoje()
+        val vm = lancar(viagem)
+        vm.mudarValor("50")
+        vm.escolherDia(viagem.dias.first { it.data == d(6) }.id)
+        assertNull(vm.estado.value.faixa)
+    }
+
+    @Test fun faixaNaEdicaoDescontaOValorOriginal() {
+        val viagem = viagemComGastoHoje()
+        val gasto = viagem.dias.first { it.data == d(5) }.gastos.single()
+        val vm = editar(viagem, gasto.id)
+        // Sem mudar nada: 450 − 100 (o próprio gasto já contado) + 100 − 100 = 350.
+        assertEquals(0, dec("350").compareTo((vm.estado.value.faixa as FaixaDiaria.Sobra).valor))
+        vm.mudarValor("120")
+        assertEquals(0, dec("330").compareTo((vm.estado.value.faixa as FaixaDiaria.Sobra).valor))
+    }
+
+    // endregion
+
+    // region Editar
+
+    @Test fun editarCarregaOGastoSalvo() {
+        val viagem = viagemComGastoHoje()
+        val gasto = viagem.dias.first { it.data == d(5) }.gastos.single()
+        val e = editar(viagem, gasto.id).estado.value
+        assertTrue(e.editando)
+        assertFalse(e.carregando)
+        assertEquals("Padaria", e.rascunho.titulo)
+        assertEquals("100,00", e.rascunho.valorTexto)
+        assertEquals(d(5), e.diaEscolhido?.data)
+    }
+
+    @Test fun editarTrocandoDeDia() {
+        val viagem = viagemComGastoHoje()
+        val gasto = viagem.dias.first { it.data == d(5) }.gastos.single()
+        val vm = editar(viagem, gasto.id)
+        val dia7 = viagem.dias.first { it.data == d(7) }
+        vm.escolherDia(dia7.id)
+        vm.salvar()
+        scheduler.advanceUntilIdle()
+
+        val gravado = repo.gastosGravados.single()
+        assertEquals(gasto.id, gravado.gastoId)
+        assertEquals(dia7.id, gravado.diaId)
+        assertTrue(vm.estado.value.concluido)
+    }
+
+    /** O banco emite de novo depois de cada escrita: o que foi digitado não é sobrescrito. */
+    @Test fun novaEmissaoDoBancoNaoApagaOQueFoiDigitado() {
+        val viagem = viagemComGastoHoje()
+        val gasto = viagem.dias.first { it.data == d(5) }.gastos.single()
+        val vm = editar(viagem, gasto.id)
+        vm.mudarTitulo("Padaria do centro")
+        repo.viagens.value = listOf(viagem.copy(titulo = "Outra"))
+        scheduler.advanceUntilIdle()
+        assertEquals("Padaria do centro", vm.estado.value.rascunho.titulo)
+    }
+
+    @Test fun gastoApagadoDuranteAEdicao() {
+        val viagem = viagemComGastoHoje()
+        val gasto = viagem.dias.first { it.data == d(5) }.gastos.single()
+        val vm = editar(viagem, gasto.id)
+        repo.viagens.value = listOf(viagem.copy(dias = viagem.dias.map { it.copy(gastos = emptyList()) }))
+        scheduler.advanceUntilIdle()
+        assertTrue(vm.estado.value.gastoNaoEncontrado)
+    }
+
+    @Test fun menuDeDatasTemUmDiaPorData() {
+        val base = viagemDeTeste(ida = d(1), volta = d(3))
+        val duplicataAntiga = base.dias[1].copy(id = UUID.randomUUID())
+        val doServidor = base.dias[1].copy(backendId = 9L)
+        val viagem = base.copy(dias = listOf(base.dias[0], duplicataAntiga, doServidor, base.dias[2]))
+        val dias = lancar(viagem).estado.value.dias
+        assertEquals(listOf(d(1), d(2), d(3)), dias.map { it.data })
+        assertEquals(doServidor.id, dias[1].id)
+    }
+
+    // endregion
+
+    // region SavedStateHandle
+
+    @Test fun recriarComOSavedStateHandleRestauraODigitado() {
+        val viagem = viagemComGastoHoje()
+        val salvo = SavedStateHandle()
+        val vm = lancar(viagem, salvo)
+        preencher(vm, titulo = "Táxi", valor = "35,50")
+        vm.escolherCategoria(Categoria.TRANSPORTE)
+        val dia6 = viagem.dias.first { it.data == d(6) }
+        vm.escolherDia(dia6.id)
+
+        // O Android matou o processo: um ViewModel novo com o mesmo estado salvo.
+        val recriado = LancarGastoViewModel(repo, relogio, salvo).also { scheduler.advanceUntilIdle() }
+        val r = recriado.estado.value.rascunho
+        assertEquals("Táxi", r.titulo)
+        assertEquals("35,50", r.valorTexto)
+        assertEquals(Categoria.TRANSPORTE, r.categoria)
+        assertEquals(dia6.id, r.diaId)
+    }
+
+    @Test fun salvarLimpaOEstadoSalvo() {
+        val salvo = SavedStateHandle()
+        val vm = lancar(viagemComGastoHoje(), salvo)
+        preencher(vm)
+        vm.salvar()
+        scheduler.advanceUntilIdle()
+        assertFalse(salvo.contains("rascunho_titulo"))
+    }
+
+    // endregion
+}

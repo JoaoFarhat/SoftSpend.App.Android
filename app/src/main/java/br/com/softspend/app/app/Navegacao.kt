@@ -1,0 +1,412 @@
+package br.com.softspend.app.app
+
+import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Flight
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavGraphBuilder
+import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import androidx.navigation.navigation
+import br.com.softspend.app.componentes.DialogoDeErro
+import br.com.softspend.app.componentes.larguraLegivel
+import br.com.softspend.app.models.textoAlteracoesAguardando
+import br.com.softspend.app.scenes.DetalheGastoView
+import br.com.softspend.app.scenes.DetalheViagemView
+import br.com.softspend.app.scenes.FecharViagemView
+import br.com.softspend.app.scenes.InicioView
+import br.com.softspend.app.scenes.LancarGastoView
+import br.com.softspend.app.scenes.LoginView
+import br.com.softspend.app.scenes.NewCicloView
+import br.com.softspend.app.scenes.PerfilView
+import br.com.softspend.app.scenes.RedefinirSenhaView
+import br.com.softspend.app.scenes.RegisterView
+import br.com.softspend.app.scenes.TodosGastosView
+import br.com.softspend.app.scenes.ViagensView
+import br.com.softspend.app.services.AuthService
+import br.com.softspend.app.tema.coresTema
+import br.com.softspend.app.viewmodels.AbasViewModel
+import br.com.softspend.app.viewmodels.DetalheGastoViewModel
+import br.com.softspend.app.viewmodels.DetalheViagemViewModel
+import br.com.softspend.app.viewmodels.FecharViagemViewModel
+import br.com.softspend.app.viewmodels.InicioViewModel
+import br.com.softspend.app.viewmodels.LancarGastoViewModel
+import br.com.softspend.app.viewmodels.NovaViagemViewModel
+import br.com.softspend.app.viewmodels.PerfilViewModel
+import br.com.softspend.app.viewmodels.RedefinirSenhaViewModel
+import br.com.softspend.app.viewmodels.TodosGastosViewModel
+import br.com.softspend.app.viewmodels.ViagensViewModel
+
+/** Rotas do app (docs/telas-android.md §2.1 — `SubViews/Rota.swift` do iOS). */
+object Rotas {
+    const val ENTRAR = "entrar"
+    const val CADASTRO = "cadastro"
+    const val REDEFINIR = "redefinir"
+
+    /** A área logada inteira (as 3 abas); dentro dela ficam as rotas de tela. */
+    const val APLICATIVO = "aplicativo"
+
+    // Raízes das abas (mesmo nome do iOS).
+    const val INICIO = "inicio"
+    const val VIAGENS = "viagens"
+    const val GASTOS = "gastos"
+    const val PERFIL = "perfil"
+
+    // Telas empilhadas na pilha da aba atual.
+    const val NOVA_VIAGEM = "nova_viagem"
+    const val EDITAR_VIAGEM = "editar_viagem/{cicloId}"
+    const val VIAGEM = "viagem/{cicloId}"
+    const val TODOS_GASTOS = "todos_gastos?filtro={filtro}&cicloId={cicloId}"
+    const val GASTO = "gasto/{gastoId}"
+    const val LANCAR = "lancar/{cicloId}"
+    const val LANCAR_EDITAR = "lancar/{cicloId}/{gastoId}"
+    const val FECHAR_VIAGEM = "fechar_viagem/{cicloId}"
+
+    /** Grafos das abas (uma pilha por aba). */
+    const val ABA_INICIO = "aba_inicio"
+    const val ABA_VIAGENS = "aba_viagens"
+    const val ABA_GASTOS = "aba_gastos"
+
+    /** Chave do e-mail que o cadastro devolve para o login
+     *  ("Entrar com este e-mail" / "Esqueci minha senha"). */
+    const val ARG_EMAIL = "email"
+}
+
+/** As abas na ordem (rótulo, rota do grafo, destino raiz, ícone). */
+private enum class Aba(val titulo: String, val grafo: String, val raiz: String, val icone: ImageVector) {
+    Inicio("Início", Rotas.ABA_INICIO, Rotas.INICIO, Icons.Filled.Home),
+    Viagens("Viagens", Rotas.ABA_VIAGENS, Rotas.VIAGENS, Icons.Filled.Flight),
+    Gastos("Gastos", Rotas.ABA_GASTOS, Rotas.GASTOS, Icons.Filled.ReceiptLong),
+}
+
+/** Rotas "fullScreenCover" do iOS: escondem a barra de abas. */
+private fun escondeAbas(rota: String?): Boolean =
+    rota != null && (rota.startsWith("nova_viagem") || rota.startsWith("editar_viagem") || rota.startsWith("lancar"))
+
+/**
+ * A raiz do app: sem sessão abre "entrar"; com sessão, a área com abas. Se a
+ * rede derrubar a sessão (refresh recusado → `logout` sem revogar), o estado
+ * cai e a tela volta para "entrar" — com a mensagem que o `AuthService`
+ * deixou (o `loginIlegivel`, por exemplo).
+ */
+@Composable
+fun NavegacaoApp(
+    authService: AuthService,
+    container: ContainerDoApp,
+    navController: NavHostController = rememberNavController(),
+    /**
+     * Os gatilhos do sync quando a área logada aparece com sessão
+     * (docs/sync-android.md §5 — o `onAppear` do `MainView` do iOS): abre o
+     * banco, configura o `SyncEngine` e monta o `RepositorioViagens`.
+     */
+    aoAbrirComSessao: suspend () -> Unit = {},
+) {
+    val estado by authService.estado.collectAsState()
+    // O destino inicial já nasce certo: sessão salva entra direto nas abas.
+    val destinoInicial = remember { if (authService.autenticado) Rotas.APLICATIVO else Rotas.ENTRAR }
+
+    // A sessão manda na rota: entrou → aplicativo; caiu → entrar (limpa a
+    // pilha inteira e os ViewModels das telas morrem junto, §2.1).
+    LaunchedEffect(estado.autenticado) {
+        val destino = if (estado.autenticado) Rotas.APLICATIVO else Rotas.ENTRAR
+        if (navController.currentDestination?.route != destino) {
+            navController.navigate(destino) {
+                popUpTo(0) { inclusive = true }
+                launchSingleTop = true
+            }
+        }
+    }
+
+    NavHost(navController = navController, startDestination = destinoInicial) {
+        composable(Rotas.ENTRAR) { entrada ->
+            val emailVindoDoCadastro by entrada.savedStateHandle
+                .getStateFlow(Rotas.ARG_EMAIL, "")
+                .collectAsState()
+            LoginView(
+                authService = authService,
+                aoCriarConta = { navController.navigate(Rotas.CADASTRO) },
+                aoEsqueciSenha = { email ->
+                    navController.navigate("${Rotas.REDEFINIR}?${Rotas.ARG_EMAIL}=${Uri.encode(email)}")
+                },
+                emailExterno = emailVindoDoCadastro.ifEmpty { null },
+                onEmailExternoConsumido = { entrada.savedStateHandle.remove<String>(Rotas.ARG_EMAIL) },
+            )
+        }
+        composable(Rotas.CADASTRO) {
+            RegisterView(
+                authService = authService,
+                aoVoltar = { navController.popBackStack() },
+                aoEntrarComEmail = { email ->
+                    // Volta ao login com o e-mail preenchido e a senha limpa.
+                    navController.previousBackStackEntry
+                        ?.savedStateHandle
+                        ?.set(Rotas.ARG_EMAIL, email)
+                    navController.popBackStack()
+                },
+                aoEsqueciSenha = { email ->
+                    // O e-mail do cadastro também espera no login da volta.
+                    navController.getBackStackEntry(Rotas.ENTRAR).savedStateHandle[Rotas.ARG_EMAIL] = email
+                    navController.navigate("${Rotas.REDEFINIR}?${Rotas.ARG_EMAIL}=${Uri.encode(email)}") {
+                        popUpTo(Rotas.ENTRAR)
+                    }
+                },
+            )
+        }
+        composable(
+            route = "${Rotas.REDEFINIR}?${Rotas.ARG_EMAIL}={${Rotas.ARG_EMAIL}}",
+            arguments = listOf(navArgument(Rotas.ARG_EMAIL) { type = NavType.StringType; defaultValue = "" }),
+        ) { entrada ->
+            val email = entrada.arguments?.getString(Rotas.ARG_EMAIL).orEmpty()
+            val vm = remember(email) {
+                RedefinirSenhaViewModel(
+                    email = email,
+                    api = authService.apiDeSessao,
+                    entrar = { e, senha ->
+                        authService.login(e, senha)
+                        authService.autenticado
+                    },
+                )
+            }
+            RedefinirSenhaView(vm = vm, aoVoltar = { navController.popBackStack() })
+        }
+        composable(Rotas.APLICATIVO) {
+            val repositorio by container.repositorio.collectAsState()
+            LaunchedEffect(Unit) { aoAbrirComSessao() }
+            val repo = repositorio
+            if (repo == null) {
+                Box(Modifier.fillMaxSize().background(coresTema.fundo), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = coresTema.marca)
+                }
+            } else {
+                AbasApp(container = container, repositorio = repo)
+            }
+        }
+    }
+}
+
+/**
+ * A área logada (`MainView` do iOS): `Scaffold` com a faixa de pendentes
+ * sobre a `NavigationBar` e um `NavHost` próprio com **uma pilha por aba**
+ * (`navigation` + `saveState`/`restoreState`).
+ */
+@Composable
+fun AbasApp(
+    container: ContainerDoApp,
+    repositorio: br.com.softspend.app.services.RepositorioViagens,
+    navAbas: NavHostController = rememberNavController(),
+) {
+    val fabrica = remember(repositorio) { container.fabrica(repositorio) }
+    val abas: AbasViewModel = viewModel(factory = fabrica)
+    val pendentes by abas.pendentesRestantes.collectAsState()
+
+    val entradaAtual by navAbas.currentBackStackEntryAsState()
+    val rotaAtual = entradaAtual?.destination?.route
+    val abaAtual = Aba.entries.firstOrNull { entradaAtual?.destination?.parent?.route == it.grafo || rotaAtual == it.grafo }
+
+    Scaffold(
+        containerColor = coresTema.fundo,
+        bottomBar = {
+            Column {
+                if (pendentes > 0) {
+                    br.com.softspend.app.componentes.FaixaPendentes(pendentes)
+                }
+                if (!escondeAbas(rotaAtual)) {
+                    NavigationBar(containerColor = coresTema.superficie) {
+                        for (aba in Aba.entries) {
+                            val selecionada = abaAtual == aba
+                            NavigationBarItem(
+                                selected = selecionada,
+                                onClick = {
+                                    if (selecionada) {
+                                        // Tocar de novo na aba aberta volta à raiz dela.
+                                        navAbas.popBackStack(aba.raiz, inclusive = false)
+                                    } else {
+                                        navAbas.navigate(aba.grafo) {
+                                            popUpTo(navAbas.graph.findStartDestination().id) { saveState = true }
+                                            launchSingleTop = true
+                                            restoreState = true
+                                        }
+                                    }
+                                },
+                                icon = { Icon(aba.icone, contentDescription = null) },
+                                label = { Text(aba.titulo) },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        },
+    ) { padding ->
+        NavHost(
+            navController = navAbas,
+            startDestination = Rotas.ABA_INICIO,
+            modifier = Modifier.padding(padding),
+        ) {
+            navigation(route = Rotas.ABA_INICIO, startDestination = Rotas.INICIO) {
+                composable(Rotas.INICIO) {
+                    val vm: InicioViewModel = viewModel(factory = fabrica)
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                        Box(Modifier.larguraLegivel()) {
+                            InicioView(
+                                vm = vm,
+                                usuario = abas.usuario,
+                                sincronizando = abas.isSyncing.collectAsState().value,
+                                aoSair = { abas.sair() },
+                                irPara = { navAbas.navigate(it) },
+                            )
+                        }
+                    }
+                }
+                telasCompartilhadas(navAbas, fabrica)
+            }
+            navigation(route = Rotas.ABA_VIAGENS, startDestination = Rotas.VIAGENS) {
+                composable(Rotas.VIAGENS) {
+                    val vm: ViagensViewModel = viewModel(factory = fabrica)
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                        Box(Modifier.larguraLegivel()) {
+                            ViagensView(vm = vm, irPara = { navAbas.navigate(it) })
+                        }
+                    }
+                }
+                telasCompartilhadas(navAbas, fabrica)
+            }
+            navigation(route = Rotas.ABA_GASTOS, startDestination = Rotas.GASTOS) {
+                composable(Rotas.GASTOS) {
+                    // A raiz da aba: os gastos da viagem do Início, título grande.
+                    val vm: TodosGastosViewModel = viewModel(factory = fabrica)
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                        Box(Modifier.larguraLegivel()) {
+                            TodosGastosView(vm = vm, raiz = true, irPara = { navAbas.navigate(it) })
+                        }
+                    }
+                }
+                telasCompartilhadas(navAbas, fabrica)
+            }
+        }
+    }
+}
+
+/**
+ * As telas que podem ser empilhadas **na pilha da aba atual** (§2.1 — "a da
+ * aba atual"): registradas nos três grafos para a rota resolver dentro da
+ * pilha aberta.
+ */
+private fun NavGraphBuilder.telasCompartilhadas(
+    navAbas: NavHostController,
+    fabrica: androidx.lifecycle.ViewModelProvider.Factory,
+) {
+    // Nova/Editar viagem: o ViewModel vive na entrada da pilha (o `cicloId` da
+    // rota chega pelo `SavedStateHandle`); fechar = voltar, sem perguntar.
+    composable(Rotas.NOVA_VIAGEM) {
+        val vm: NovaViagemViewModel = viewModel(factory = fabrica)
+        NewCicloView(vm = vm, aoVoltar = { navAbas.popBackStack() })
+    }
+    composable(
+        route = Rotas.EDITAR_VIAGEM,
+        arguments = listOf(navArgument(NovaViagemViewModel.ARG_CICLO_ID) { type = NavType.StringType }),
+    ) {
+        val vm: NovaViagemViewModel = viewModel(factory = fabrica)
+        NewCicloView(vm = vm, aoVoltar = { navAbas.popBackStack() })
+    }
+    val irPara: (String) -> Unit = { navAbas.navigate(it) }
+    val voltar: () -> Unit = { navAbas.popBackStack() }
+
+    // Detalhe da viagem: a lista de Todos os gastos daquela viagem + o menu de ações.
+    composable(
+        route = Rotas.VIAGEM,
+        arguments = listOf(navArgument(DetalheViagemViewModel.ARG_CICLO_ID) { type = NavType.StringType }),
+    ) {
+        val vm: DetalheViagemViewModel = viewModel(factory = fabrica)
+        val lista: TodosGastosViewModel = viewModel(factory = fabrica)
+        LarguraDaTela { DetalheViagemView(vm = vm, lista = lista, aoVoltar = voltar, irPara = irPara) }
+    }
+    composable(
+        route = Rotas.TODOS_GASTOS,
+        arguments = listOf(
+            navArgument(TodosGastosViewModel.ARG_FILTRO) { type = NavType.StringType; defaultValue = "todos" },
+            navArgument(TodosGastosViewModel.ARG_CICLO_ID) { type = NavType.StringType; nullable = true; defaultValue = null },
+        ),
+    ) {
+        val vm: TodosGastosViewModel = viewModel(factory = fabrica)
+        LarguraDaTela { TodosGastosView(vm = vm, raiz = false, irPara = irPara, aoVoltar = voltar) }
+    }
+    composable(
+        route = Rotas.GASTO,
+        arguments = listOf(navArgument(DetalheGastoViewModel.ARG_GASTO_ID) { type = NavType.StringType }),
+    ) {
+        val vm: DetalheGastoViewModel = viewModel(factory = fabrica)
+        LarguraDaTela { DetalheGastoView(vm = vm, aoVoltar = voltar, irPara = irPara) }
+    }
+    // Lançar / editar gasto: tela cheia sem a barra (`escondeAbas`); fechar = voltar, sem perguntar.
+    composable(
+        route = Rotas.LANCAR,
+        arguments = listOf(navArgument(LancarGastoViewModel.ARG_CICLO_ID) { type = NavType.StringType }),
+    ) {
+        val vm: LancarGastoViewModel = viewModel(factory = fabrica)
+        LancarGastoView(vm = vm, aoVoltar = voltar)
+    }
+    composable(
+        route = Rotas.LANCAR_EDITAR,
+        arguments = listOf(
+            navArgument(LancarGastoViewModel.ARG_CICLO_ID) { type = NavType.StringType },
+            navArgument(LancarGastoViewModel.ARG_GASTO_ID) { type = NavType.StringType },
+        ),
+    ) {
+        val vm: LancarGastoViewModel = viewModel(factory = fabrica)
+        LancarGastoView(vm = vm, aoVoltar = voltar)
+    }
+    composable(
+        route = Rotas.FECHAR_VIAGEM,
+        arguments = listOf(navArgument(FecharViagemViewModel.ARG_CICLO_ID) { type = NavType.StringType }),
+    ) {
+        val vm: FecharViagemViewModel = viewModel(factory = fabrica)
+        LarguraDaTela { FecharViagemView(vm = vm, aoVoltar = voltar, irPara = irPara) }
+    }
+    composable(Rotas.PERFIL) {
+        val vm: PerfilViewModel = viewModel(factory = fabrica)
+        PerfilView(vm = vm, aoVoltar = voltar)
+    }
+}
+
+/** O conteúdo das telas empilhadas no tablet e com o celular deitado (`larguraLegivel`, §2.1). */
+@Composable
+private fun LarguraDaTela(conteudo: @Composable () -> Unit) {
+    Box(Modifier.fillMaxSize().background(coresTema.fundo), contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.larguraLegivel()) { conteudo() }
+    }
+}
