@@ -2,7 +2,7 @@ package br.com.softspend.app.services
 
 import android.content.Context
 import androidx.core.content.edit
-import br.com.softspend.app.models.SoftSpendDatabase
+import br.com.softspend.app.models.BancoLocal
 import br.com.softspend.app.network.Cofre
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
@@ -30,7 +30,11 @@ object ApagarDadosLocais {
      * - no banco, as viagens dele — a cascata leva os dias e os gastos (e os
      *   comprovantes cifrados, que moram na linha do gasto). Itens `pending` ou
      *   com `deletadoEm` saem também: a conta não existe mais no servidor e o
-     *   sync nunca mais vai rodar para ela;
+     *   sync nunca mais vai rodar para ela. Exceção: quando o banco abriu só
+     *   em memória por falta de espaço ([BancoLocal.Abertura.semEspacoNoDisco]),
+     *   a limpeza por `userId` não tocaria o `softspend.db` do disco — onde os
+     *   dados da conta excluída ficariam gravados — então o arquivo sai com o
+     *   `-wal` e o `-shm`;
      * - as SharedPreferences do app (`usuario`, com o `user_data`, e o tema);
      * - todos os segredos do [cofre] (hoje os dois tokens da sessão);
      * - os relatórios exportados no Fechar viagem (`cacheDir/relatorios/`,
@@ -47,10 +51,15 @@ object ApagarDadosLocais {
         userId: String,
         contexto: Context,
         cofre: Cofre,
-        banco: suspend () -> SoftSpendDatabase,
+        banco: suspend () -> BancoLocal.Abertura,
     ) {
         val falhaNoBanco = try {
-            banco().cicloDao().apagarDoUsuario(userId)
+            val abertura = banco()
+            if (abertura.semEspacoNoDisco) {
+                apagarArquivosDoBanco(contexto)
+            } else {
+                abertura.banco.cicloDao().apagarDoUsuario(userId)
+            }
             null
         } catch (e: CancellationException) {
             throw e
@@ -79,5 +88,20 @@ object ApagarDadosLocais {
      *  isto: segredos que entrarem depois saem junto, sem editar aqui). */
     private fun apagarCofre(cofre: Cofre) {
         cofre.nomes().forEach { nome -> runCatching { cofre.apagar(nome) } }
+    }
+
+    /** O `softspend.db` do disco com o `-wal` e o `-shm` — só eles: outros
+     *  arquivos da pasta de bancos não são do banco. Um arquivo que não sai
+     *  conta como falha do banco e sobe no fim do [apagar]. */
+    private fun apagarArquivosDoBanco(contexto: Context) {
+        val arquivo = contexto.getDatabasePath(BancoLocal.NOME_ARQUIVO)
+        val restantes = listOf("", "-wal", "-shm")
+            .map { File(arquivo.parentFile, arquivo.name + it) }
+            .filter { it.exists() && !it.delete() }
+        if (restantes.isNotEmpty()) {
+            throw IllegalStateException(
+                "Arquivos do banco que não saíram: ${restantes.joinToString { it.name }}",
+            )
+        }
     }
 }

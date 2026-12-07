@@ -53,7 +53,8 @@ interface CofreDeTokens {
  * Os dois tokens no [Cofre], cada um num arquivo cifrado por AES-GCM com a
  * chave do Android Keystore — nunca em texto puro nem em log. Toda falha de
  * leitura do cofre (Keystore recusou, arquivo estragado) é
- * [ResultadoLeituraToken.Ilegivel]; toda falha de gravação é
+ * [ResultadoLeituraToken.Ilegivel] — mas a passageira ([CofreIndisponivel],
+ * chave ocupada) tenta ler uma segunda vez antes; toda falha de gravação é
  * [ResultadoGravacaoToken.Recusou].
  *
  * O que foi lido ou gravado com sucesso fica em memória: o `NetworkManager`
@@ -79,12 +80,26 @@ class CofreDeTokensNoCofre(private val cofre: Cofre) : CofreDeTokens {
     private fun ler(nome: String): ResultadoLeituraToken = synchronized(trava) {
         emMemoria[nome]?.let { return ResultadoLeituraToken.Achou(it) }
         try {
-            val valor = cofre.ler(nome)?.decodeToString() ?: return ResultadoLeituraToken.NaoExiste
+            val valor = lerDoCofre(nome)?.decodeToString() ?: return ResultadoLeituraToken.NaoExiste
             emMemoria[nome] = valor
             ResultadoLeituraToken.Achou(valor)
         } catch (e: Exception) {
             ResultadoLeituraToken.Ilegivel(e::class.simpleName ?: "Exception")
         }
+    }
+
+    /**
+     * Tenta ler uma segunda vez quando a falha é passageira ([CofreIndisponivel]
+     * — Keystore ocupado, por exemplo): um soluço do Keystore não pode derrubar
+     * a sessão. Falha de vez ([CofreIlegivel] — chave apagada ou segredo
+     * corrompido) sobe direto, sem repetir.
+     */
+    private fun lerDoCofre(nome: String): ByteArray? = try {
+        cofre.ler(nome)
+    } catch (e: CofreIlegivel) {
+        throw e
+    } catch (e: Exception) {
+        cofre.ler(nome)
     }
 
     private fun gravar(nome: String, token: String): ResultadoGravacaoToken = synchronized(trava) {

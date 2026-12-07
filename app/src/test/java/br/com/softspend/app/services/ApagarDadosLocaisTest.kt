@@ -2,11 +2,13 @@ package br.com.softspend.app.services
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import br.com.softspend.app.models.BancoLocal
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.bancoEmMemoria
 import br.com.softspend.app.models.contar
 import br.com.softspend.app.models.semearViagem
 import br.com.softspend.app.network.CofreEmMemoria
+import java.io.File
 import java.time.Instant
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -36,12 +38,16 @@ class ApagarDadosLocaisTest {
 
     @After fun fechar() = banco.close()
 
+    /** O banco de teste como uma abertura normal (de verdade, com disco). */
+    private fun aberturaNoArquivo() =
+        BancoLocal.Abertura(banco, semEspacoNoDisco = false, pastaDeBackup = null)
+
     @Test fun apagaCiclosDiasGastosUsuarioEMantemOutro() = runTest {
         val minha = banco.semearViagem("u1")
         banco.semearViagem("u1")
         val outra = banco.semearViagem("u2")
 
-        ApagarDadosLocais.apagar("u1", contexto, CofreEmMemoria()) { banco }
+        ApagarDadosLocais.apagar("u1", contexto, CofreEmMemoria()) { aberturaNoArquivo() }
 
         // Tudo que sobrou no banco é do outro usuário, com o dia e o gasto dele.
         assertEquals(1, banco.contar("ciclo"))
@@ -67,7 +73,7 @@ class ApagarDadosLocaisTest {
         check(banco.gastoDao().atualizar(minha.gasto.copy(deletadoEm = agora, syncError = "erro"), "u1"))
         val outra = banco.semearViagem("u2")
 
-        ApagarDadosLocais.apagar("u1", contexto, CofreEmMemoria()) { banco }
+        ApagarDadosLocais.apagar("u1", contexto, CofreEmMemoria()) { aberturaNoArquivo() }
 
         assertEquals(1, banco.contar("ciclo"))
         assertEquals(1, banco.contar("dia"))
@@ -86,7 +92,7 @@ class ApagarDadosLocaisTest {
         contexto.getSharedPreferences("avisos", Context.MODE_PRIVATE)
             .edit().putBoolean("ativos", true).commit()
 
-        ApagarDadosLocais.apagar("u1", contexto, cofre) { banco }
+        ApagarDadosLocais.apagar("u1", contexto, cofre) { aberturaNoArquivo() }
 
         assertNull(
             contexto.getSharedPreferences("usuario", Context.MODE_PRIVATE)
@@ -104,7 +110,7 @@ class ApagarDadosLocaisTest {
         val relatorio = PastaDeRelatorios.gravar(contexto.cacheDir, "relatorio_Cuiaba.pdf", byteArrayOf(1, 2, 3))
         val outroCache = java.io.File(contexto.cacheDir, "outro.tmp").apply { writeText("fica") }
 
-        ApagarDadosLocais.apagar("u1", contexto, CofreEmMemoria()) { banco }
+        ApagarDadosLocais.apagar("u1", contexto, CofreEmMemoria()) { aberturaNoArquivo() }
 
         assertFalse(relatorio.exists())
         assertFalse(PastaDeRelatorios.pasta(contexto.cacheDir).exists())
@@ -130,5 +136,24 @@ class ApagarDadosLocaisTest {
                 .getString(GuardaUsuarioSalvo.CHAVE, null),
         )
         assertEquals(emptyList<String>(), cofre.nomes())
+    }
+
+    /**
+     * O banco abriu só em memória por falta de espaço: a limpeza por `userId`
+     * não alcançaria o `softspend.db` do disco, então a conta excluída apaga o
+     * arquivo com o `-wal` e o `-shm` — e não toca arquivos de outro nome.
+     */
+    @Test fun bancoSoEmMemoriaApagaOsArquivosDoBancoNoDisco() = runTest {
+        val arquivo = contexto.getDatabasePath(BancoLocal.NOME_ARQUIVO)
+        arquivo.parentFile!!.mkdirs()
+        val doBanco = listOf("", "-wal", "-shm")
+            .map { File(arquivo.parentFile, BancoLocal.NOME_ARQUIVO + it).apply { writeText("dados") } }
+        val outro = File(arquivo.parentFile, "outro.db").apply { writeText("fica") }
+        val abertura = BancoLocal.Abertura(banco, semEspacoNoDisco = true, pastaDeBackup = null)
+
+        ApagarDadosLocais.apagar("u1", contexto, CofreEmMemoria()) { abertura }
+
+        doBanco.forEach { assertFalse(it.exists()) }
+        assertTrue(outro.exists())
     }
 }

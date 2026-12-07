@@ -388,7 +388,8 @@ forma equivalente. **Cada caso abaixo é obrigatório**; o Devin pode acrescenta
 - quarentena: mesmo carimbo gera dois nomes (`mesmoCarimboGeraDoisNomesDiferentes`), poda fica nas 5 mais novas (`podaMantemSoOsCincoMaisNovos`, `podaSemExcessoNaoApagaNada`), carimbo em UTC (`carimboEhUtcIndependenteDoFusoDoAparelho`), carimbos crescentes ordenam pelo nome (`carimbosDeDatasCrescentesOrdenamPeloNome`).
 
 ### 8.2 Apagar dados locais (`ApagarDadosLocaisTests`)
-- `apagarDadosLocais(userId)` apaga viagens, dias e gastos **só** do usuário e não toca os de outro `userId`.
+- `apagarDadosLocais(userId)` apaga viagens, dias e gastos **só** do usuário e não toca os de outro `userId`;
+- com o banco aberto só em memória (`semEspacoNoDisco`), apaga `softspend.db`, `-wal` e `-shm` sem tocar outros arquivos (`bancoSoEmMemoriaApagaOsArquivosDoBancoNoDisco`).
 
 ### 8.3 Cascata e passadas (`SyncActorTests`)
 - viagem, dia e gasto sobem em cascata numa chamada (`cicloDiaEGastoSobemEmCascata`);

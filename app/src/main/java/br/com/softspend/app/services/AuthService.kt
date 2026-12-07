@@ -389,7 +389,7 @@ class AuthService(
                 apagarDadosLocais = { userId ->
                     ApagarDadosLocais.apagar(userId, contexto, cofre) {
                         // Abrir o banco lê e grava disco: fora da thread principal.
-                        withContext(Dispatchers.IO) { BancoLocal.abertura(contexto).banco }
+                        withContext(Dispatchers.IO) { BancoLocal.abertura(contexto) }
                     }
                 },
                 lerRefreshTokenParaRevogar = { rede.buscarRefreshToken().token },

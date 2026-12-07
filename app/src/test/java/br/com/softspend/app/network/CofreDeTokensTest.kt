@@ -19,12 +19,15 @@ class CofreDeTokensTest {
     private class CofreQueFalha : Cofre {
         val dentro = CofreEmMemoria()
         var erroNaLeitura: Exception? = null
+
+        /** Quantas leituras falham com [erroNaLeitura] antes de ler de verdade (o padrão é falhar sempre). */
+        var leiturasQueFalham = Int.MAX_VALUE
         var recusarGravacao = false
         var leituras = 0
 
         override fun ler(nome: String): ByteArray? {
             leituras++
-            erroNaLeitura?.let { throw it }
+            erroNaLeitura?.takeIf { leituras <= leiturasQueFalham }?.let { throw it }
             return dentro.ler(nome)
         }
 
@@ -56,6 +59,34 @@ class CofreDeTokensTest {
             assertTrue(lido is ResultadoLeituraToken.Ilegivel)
             assertEquals(null, lido.token)
         }
+    }
+
+    @Test fun falhaPassageiraRepeteALeituraUmaVez() {
+        // Soluço do Keystore — cofre indisponível ou chave ocupada: uma tentativa a mais antes de deslogar.
+        for (erro in listOf<Exception>(CofreIndisponivel(ProviderException("boot")), KeyStoreException("ocupado"))) {
+            val cofre = CofreQueFalha().apply {
+                dentro.gravar("access_token", "a1".toByteArray())
+                erroNaLeitura = erro
+                leiturasQueFalham = 1
+            }
+
+            assertEquals(ResultadoLeituraToken.Achou("a1"), CofreDeTokensNoCofre(cofre).buscarAccessToken())
+            assertEquals(2, cofre.leituras)
+        }
+    }
+
+    @Test fun falhaPassageiraInsistindoDeslogaUmaVezSo() {
+        val cofre = CofreQueFalha().apply { erroNaLeitura = CofreIndisponivel(ProviderException("boot")) }
+
+        assertTrue(CofreDeTokensNoCofre(cofre).buscarAccessToken() is ResultadoLeituraToken.Ilegivel)
+        assertEquals(2, cofre.leituras)
+    }
+
+    @Test fun chaveApagadaDeslogaSemRepetir() {
+        val cofre = CofreQueFalha().apply { erroNaLeitura = CofreIlegivel(CofreKeystore.SemChave()) }
+
+        assertTrue(CofreDeTokensNoCofre(cofre).buscarAccessToken() is ResultadoLeituraToken.Ilegivel)
+        assertEquals(1, cofre.leituras)
     }
 
     @Test fun gravacaoRecusadaNaoTrocaOQueEstaGuardado() {

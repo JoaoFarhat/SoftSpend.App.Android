@@ -15,7 +15,9 @@ Store exige apagar a conta pelo app, e sair não pode depender de internet.
 - `services/ApagarDadosLocais.kt`: o ponto único de limpeza local da conta
   (a `ApagarDadosLocais.swift` de lá). Hoje apaga as SharedPreferences do
   app e todos os segredos do `Cofre`; a fase 3 acrescenta o banco local —
-  quem chama não muda.
+  quem chama não muda. Exceção: com o banco aberto só em memória por falta de
+  espaço (`Abertura.semEspacoNoDisco`), apaga os arquivos `softspend.db`,
+  `-wal` e `-shm`, senão os dados da conta excluída ficariam no disco.
 - `services/AuthService.kt`: `deleteAccount` e as costuras
   `deletarContaNoServidor`/`apagarDadosLocais` (as `var` de teste do iOS).
   `NetworkManager.deleteAccount` (`DELETE /auth/conta` pelo `clienteUpload`)

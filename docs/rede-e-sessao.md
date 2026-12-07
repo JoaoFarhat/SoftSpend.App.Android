@@ -18,7 +18,8 @@ da renovação são as do iOS (`docs/refresh-token-janela-tolerancia.md` e
 ## Diferenças em relação ao iOS
 
 - Não há `.indisponivel` nem `APIError.chaveIndisponivel`: a chave do Keystore não depende da
-  tela destravada. Toda falha de leitura do cofre é `Ilegivel` → `APIError.LoginIlegivel`
+  tela destravada. Falha passageira de leitura (`CofreIndisponivel`, chave ocupada) tenta
+  ler uma segunda vez antes de virar `Ilegivel` → `APIError.LoginIlegivel`
   ("Não foi possível ler seu login neste celular. Entre de novo.", trocando "iPhone" por
   "celular" como na fase 2b), com logout local uma vez só.
 - `CofreKeystore` (diferença do Safeel): arquivo estragado ou chave apagada é apagado e lança

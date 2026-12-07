@@ -4,11 +4,13 @@ import br.com.softspend.app.models.EsqueciSenhaResponse
 import br.com.softspend.app.network.APIError
 import br.com.softspend.app.network.FakeRedefinicaoSenhaAPI
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 /** "Esqueci minha senha" — porte de `RedefinirSenhaTests.swift` do iOS. */
@@ -88,6 +90,23 @@ class RedefinirSenhaViewModelTest {
         assertEquals(RedefinirSenhaViewModel.Texto.muitasTentativas, vm.erro)
     }
 
+    /** Sair da tela no meio do pedido cancela a corrotina: não é erro, e o
+     *  cancelamento sobe para a corrotina morrer direito. */
+    @Test fun cancelarOPedidoNaoMostraErroFalso() = runBlocking {
+        api.erroAoPedir = CancellationException("saiu da tela")
+        val vm = viewModel()
+
+        try {
+            vm.enviarCodigo()
+            fail("devia repassar o cancelamento")
+        } catch (e: CancellationException) {
+        }
+
+        assertNull(vm.erro)
+        assertFalse(vm.carregando)
+        assertEquals(RedefinirSenhaViewModel.Etapa.EMAIL, vm.etapa)
+    }
+
     // MARK: Etapa do código
 
     @Test fun codigoAceitaSoSeisDigitos() {
@@ -148,6 +167,27 @@ class RedefinirSenhaViewModelTest {
         assertTrue(entradas.feitas.isEmpty())
         // A senha digitada fica para tentar de novo com outro código.
         assertEquals(senhaBoa, vm.novaSenha)
+    }
+
+    /** Idem ao pedido: cancelar a troca de senha não é erro nem recusa de código. */
+    @Test fun cancelarORedefinirNaoMostraErroFalso() = runBlocking {
+        api.erroAoRedefinir = CancellationException("saiu da tela")
+        val vm = viewModel()
+        vm.enviarCodigo()
+        vm.codigo = "042917"
+        vm.novaSenha = senhaBoa
+        vm.confirmarSenha = senhaBoa
+
+        try {
+            vm.redefinir()
+            fail("devia repassar o cancelamento")
+        } catch (e: CancellationException) {
+        }
+
+        assertNull(vm.erro)
+        assertFalse(vm.carregando)
+        assertFalse(vm.bloqueado)
+        assertFalse(vm.codigoRecusado)
     }
 
     @Test fun senhasDiferentesOuFracasNaoChamamOServidor() = runBlocking {

@@ -8,6 +8,7 @@ import br.com.softspend.app.network.APIError
 import br.com.softspend.app.network.RedefinicaoSenhaAPI
 import br.com.softspend.app.services.RegraSenha
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -161,6 +162,11 @@ class RedefinirSenhaViewModel(
         codigoRecusado = false
         try {
             api.redefinirSenha(emailAparado, codigo, novaSenha)
+        } catch (e: CancellationException) {
+            // Sair da tela no meio da chamada não é erro: repassa para a
+            // corrotina morrer direito (como o `AuthService` faz).
+            carregando = false
+            throw e
         } catch (e: Throwable) {
             carregando = false
             if (contarRecusaDeCodigo(e)) {
@@ -207,10 +213,13 @@ class RedefinirSenhaViewModel(
             minutosValidade = maxOf(1, resposta.expiresInSeconds / 60)
             iniciarContagem(resposta.resendAfterSeconds)
             etapa = Etapa.CODIGO
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Throwable) {
             mostrar(e)
+        } finally {
+            carregando = false
         }
-        carregando = false
     }
 
     private fun iniciarContagem(segundos: Int) {
