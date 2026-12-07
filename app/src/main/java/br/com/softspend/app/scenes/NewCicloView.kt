@@ -3,6 +3,7 @@ package br.com.softspend.app.scenes
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -67,9 +68,9 @@ import androidx.compose.ui.unit.sp
 import br.com.softspend.app.componentes.BotaoPrincipalCarregando
 import br.com.softspend.app.componentes.CampoFormulario
 import br.com.softspend.app.componentes.larguraLegivel
+import br.com.softspend.app.models.FormularioViagem
 import br.com.softspend.app.models.dataCurta
 import br.com.softspend.app.models.diaPorExtenso
-import br.com.softspend.app.services.LimiteValor
 import br.com.softspend.app.tema.Espaco
 import br.com.softspend.app.tema.coresTema
 import br.com.softspend.app.viewmodels.NovaViagemViewModel
@@ -102,6 +103,8 @@ fun NewCicloView(vm: NovaViagemViewModel, aoVoltar: () -> Unit) {
     // Calendário aberto: "ida", "volta" ou nenhum (um por vez).
     var dataAberta by rememberSaveable { mutableStateOf<String?>(null) }
     val focoDestino = remember { FocusRequester() }
+    val focoIda = remember { FocusRequester() }
+    val focoVolta = remember { FocusRequester() }
     val focoTotal = remember { FocusRequester() }
     var totalFocado by remember { mutableStateOf(false) }
     var diariaFocada by remember { mutableStateOf(false) }
@@ -109,13 +112,14 @@ fun NewCicloView(vm: NovaViagemViewModel, aoVoltar: () -> Unit) {
     // Salvou: o estado já foi zerado no ViewModel; a tela só fecha.
     LaunchedEffect(estado.concluido) { if (estado.concluido) aoVoltar() }
 
-    // O foco vai ao primeiro campo com erro (§8).
+    // O foco vai ao campo do erro de validação (§8): o enum decide, não a frase.
     LaunchedEffect(estado.erroSalvar) {
-        val alvo = when (estado.erroSalvar) {
-            "Informe o destino" -> focoDestino
-            "Informe o total ou a diária", LimiteValor.MENSAGEM,
-            "A diária ficaria abaixo de R$ 0,01. Aumente o total ou encurte a viagem" -> focoTotal
-            else -> null
+        val alvo = when (estado.campoErro) {
+            FormularioViagem.CampoErro.DESTINO -> focoDestino
+            FormularioViagem.CampoErro.IDA -> focoIda
+            FormularioViagem.CampoErro.VOLTA -> focoVolta
+            FormularioViagem.CampoErro.TOTAL -> focoTotal
+            null -> null
         }
         alvo?.let { runCatching { it.requestFocus() } }
     }
@@ -183,11 +187,11 @@ fun NewCicloView(vm: NovaViagemViewModel, aoVoltar: () -> Unit) {
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(Espaco.p), modifier = Modifier.fillMaxWidth()) {
-                    BotaoData("Ida", form.ida, Modifier.weight(1f)) {
+                    BotaoData("Ida", form.ida, focoIda, Modifier.weight(1f)) {
                         foco.clearFocus()
                         dataAberta = if (dataAberta == "ida") null else "ida"
                     }
-                    BotaoData("Volta", form.volta, Modifier.weight(1f)) {
+                    BotaoData("Volta", form.volta, focoVolta, Modifier.weight(1f)) {
                         foco.clearFocus()
                         dataAberta = if (dataAberta == "volta") null else "volta"
                     }
@@ -345,10 +349,18 @@ private fun BarraTopo(titulo: String, aoCancelar: () -> Unit) {
 
 /** Ida/Volta: "20/07" no campo; o TalkBack ouve "Ida, 20 de julho". Toque abre o calendário. */
 @Composable
-private fun BotaoData(rotulo: String, data: LocalDate, modifier: Modifier = Modifier, aoTocar: () -> Unit) {
+private fun BotaoData(
+    rotulo: String,
+    data: LocalDate,
+    focoData: FocusRequester,
+    modifier: Modifier = Modifier,
+    aoTocar: () -> Unit,
+) {
     CampoFormulario(
         rotulo = rotulo,
         modifier = modifier
+            .focusRequester(focoData)
+            .focusable()
             .clickable(onClickLabel = "escolher a data", role = Role.Button, onClick = aoTocar)
             .semantics(mergeDescendants = true) { contentDescription = "$rotulo, ${diaPorExtenso(data)}" },
     ) {
