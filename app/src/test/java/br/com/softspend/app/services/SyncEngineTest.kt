@@ -203,11 +203,86 @@ class SyncEngineTest {
         assertNull(depois.syncError)
         assertNull(depois.proximaTentativaEm)
 
-        // O sync seguinte tenta uma vez de novo (um PUT), e só.
+        // O sync seguinte não reenvia o gasto: nada mudou no aparelho, só a nota espera.
         api.limparChamadas()
         assertEquals(1, cenario.sync(forcar = true))
-        assertEquals(listOf(PUT_GASTO), api.chamadas)
+        assertEquals(emptyList<Any>(), api.chamadas)
         assertEquals(0, checkNotNull(cenario.gasto(gasto.id)).tentativas)
+
+        // Mudou no aparelho: o gasto é reenviado uma vez.
+        cenario.alterarGasto(gasto.id) { it.copy(titulo = "Outro título") }
+        assertEquals(1, cenario.sync(forcar = true))
+        assertEquals(listOf(PUT_GASTO), api.chamadas)
+    }
+
+    /** Envio de nota de mentira: falha as primeiras [falhas] vezes e depois conclui o gasto como sucesso. */
+    private inner class NotaQueFalha(var falhas: Int) : EnvioDeComprovante {
+        val instantes = mutableListOf<java.time.Instant>()
+
+        override suspend fun sincronizar(gasto: GastosDia, backendId: Long, foto: FotoGasto, envio: EnvioEmAndamento) {
+            instantes += cenario.agora
+            if (falhas > 0) {
+                falhas--
+                error("Nota não abre com a chave atual")
+            }
+            envio.gravarGasto(gasto.id, "teste-nota") { atual ->
+                envio.concluirGasto(
+                    atual.copy(comprovanteDataCriptografado = null),
+                    mudou = FotoGasto(atual) != foto,
+                )
+            }
+        }
+    }
+
+    private suspend fun gastoComNota(envio: EnvioDeComprovante): Pair<SyncEngine, GastosDia> {
+        val engine = SyncEngine(cenario.banco, api, cenario.relogio, { cenario.usuario.id }, envio, registrar = {})
+        cenario.criarViagemOffline()
+        val gasto = cenario.gastos().single()
+        cenario.alterarGasto(gasto.id) { it.copy(comprovanteDataCriptografado = ComprovanteCifrado(byteArrayOf(1, 2, 3))) }
+        return engine to gasto
+    }
+
+    /** Nota que nunca sobe: tentativas a cada 120, 240, 480... s e nenhum PUT extra do gasto. */
+    @Test fun notaQueSempreFalhaSegueOBackoffSemReenviarOGasto() = runTest {
+        val nota = NotaQueFalha(falhas = Int.MAX_VALUE)
+        val (engine, gasto) = gastoComNota(nota)
+
+        val inicio = cenario.agora
+        repeat(6) {
+            engine.sync(cenario.userId)
+            // Dentro da espera, um sync sem forçar não chama nada.
+            engine.sync(cenario.userId)
+            val atual = checkNotNull(cenario.gasto(gasto.id))
+            cenario.relogio.avancar(EstadoSync.backoff(atual.tentativas).seconds)
+        }
+
+        val esperas = nota.instantes.zipWithNext { a, b -> java.time.Duration.between(a, b).seconds }
+        assertEquals(listOf(120L, 240L, 480L, 960L, 1920L), esperas)
+        assertEquals(inicio, nota.instantes.first())
+        assertEquals(1, api.chamadas.count { it == POST_GASTO })
+        assertEquals(0, api.chamadas.count { it == PUT_GASTO })
+        val depois = checkNotNull(cenario.gasto(gasto.id))
+        assertEquals(SyncStatus.FAILED, depois.syncStatus)
+        assertEquals(6, depois.tentativas)
+        assertEquals("Nota não abre com a chave atual", depois.syncError)
+    }
+
+    /** Nota que falha uma vez e depois sobe: o gasto termina `synced`, sem PUT extra. */
+    @Test fun notaQueFalhaUmaVezEDepoisSobeTerminaSynced() = runTest {
+        val nota = NotaQueFalha(falhas = 1)
+        val (engine, gasto) = gastoComNota(nota)
+
+        engine.sync(cenario.userId)
+        assertEquals(SyncStatus.FAILED, checkNotNull(cenario.gasto(gasto.id)).syncStatus)
+
+        cenario.relogio.avancar(120)
+        assertEquals(0, engine.sync(cenario.userId))
+
+        val depois = checkNotNull(cenario.gasto(gasto.id))
+        assertEquals(SyncStatus.SYNCED, depois.syncStatus)
+        assertNull(depois.comprovanteDataCriptografado)
+        assertEquals(2, nota.instantes.size)
+        assertEquals(0, api.chamadas.count { it == PUT_GASTO })
     }
 
     /**
