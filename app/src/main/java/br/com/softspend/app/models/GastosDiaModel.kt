@@ -17,8 +17,11 @@ import java.util.UUID
  * - [categoriaRaw]: o texto cru da coluna `categoria`; [categoria] lê sem
  *   quebrar (desconhecida vira [Categoria.OUTROS]) e o texto original não se
  *   perde ao regravar a linha.
- * - Comprovante: [comprovanteDataCriptografado] só é gravado cifrado (fase 5);
- *   o [ComprovanteCifrado] compara pelo conteúdo, então o `equals` do
+ * - Comprovante: [comprovanteDataCriptografado] guarda só o **ponteiro** (16
+ *   bytes de um UUID por anexo) do arquivo cifrado em
+ *   `noBackupFilesDir/comprovantes/<userId>/` (docs/comprovante-android.md D1:
+ *   a nota no BLOB passaria da janela de 2 MB do `CursorWindow`). O
+ *   [ComprovanteCifrado] compara pelo conteúdo, então o `equals` do
  *   `data class` funciona (um `ByteArray` solto compararia a referência).
  * - Open Finance: vêm na resposta do servidor (`copiarOpenFinance`, fase 3b).
  * - Moeda ([moedaOriginal], [valorOriginal], [cotacao]): o V2 do iOS, só local

@@ -82,6 +82,9 @@ dependencies {
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)
     ksp(libs.room.compiler)
+    // Comprovante (fase 5a): leitura no aparelho sem internet (modelo embutido, D3) e o EXIF da foto.
+    implementation(libs.mlkit.text.recognition)
+    implementation(libs.androidx.exifinterface)
     debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.junit)

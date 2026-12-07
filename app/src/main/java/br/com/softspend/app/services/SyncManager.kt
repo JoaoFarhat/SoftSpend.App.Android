@@ -77,13 +77,20 @@ class SyncManager(
     /**
      * Liga o [SyncEngine] com o banco pronto e dispara o sync da abertura
      * (`forcar = true` com conexão, como o `configure` do iOS).
+     * [envioDeComprovante] é o passo da nota (no app, o
+     * [EnvioDeComprovanteDoAparelho] da fase 5a).
      */
-    fun configure(banco: SoftSpendDatabase, api: SyncApi) {
+    fun configure(
+        banco: SoftSpendDatabase,
+        api: SyncApi,
+        envioDeComprovante: EnvioDeComprovante = EnvioDeComprovante.NADA_A_ENVIAR,
+    ) {
         engine = SyncEngine(
             banco = banco,
             api = api,
             relogio = relogio,
             usuarioAtual = usuarioAtual,
+            envioDeComprovante = envioDeComprovante,
             registrar = registrar,
         )
         if (estaConectado()) pedirSync(forcar = true)

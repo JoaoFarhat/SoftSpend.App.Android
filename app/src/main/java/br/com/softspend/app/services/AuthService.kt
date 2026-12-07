@@ -13,6 +13,7 @@ import br.com.softspend.app.network.CofreDeTokens
 import br.com.softspend.app.network.CofreDeTokensNoCofre
 import br.com.softspend.app.network.CofreKeystore
 import br.com.softspend.app.network.ExportarAPI
+import br.com.softspend.app.network.ExtracaoAPI
 import br.com.softspend.app.network.NetworkManager
 import br.com.softspend.app.network.RedefinicaoSenhaAPI
 import br.com.softspend.app.network.SyncApi
@@ -116,6 +117,9 @@ class AuthService(
     private val escopo: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     /** Apaga os relatórios exportados (`cacheDir/relatorios/`) — toda saída de sessão chama. */
     private val apagarRelatorios: () -> Unit = {},
+    /** A leitura por IA do comprovante (`POST /gastos/extrair`, fase 5). Em
+     *  produção é o mesmo `NetworkManager`; `null` nos testes. */
+    val apiDeExtracao: ExtracaoAPI? = null,
 ) {
     private val _estado = MutableStateFlow(EstadoAutenticacao())
     val estado: StateFlow<EstadoAutenticacao> = _estado.asStateFlow()
@@ -400,6 +404,7 @@ class AuthService(
                 apiDeExportacao = rede,
                 escopo = escopo,
                 apagarRelatorios = { PastaDeRelatorios.apagarTodos(contexto.cacheDir) },
+                apiDeExtracao = rede,
             )
             return auth
         }

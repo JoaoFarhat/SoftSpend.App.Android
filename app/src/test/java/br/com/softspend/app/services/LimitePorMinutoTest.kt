@@ -27,7 +27,7 @@ import org.robolectric.annotation.Config
  * chamada sai depois dele no mesmo `sync` (mesmo com `forcar`). O 429
  * `daily_ai_limit` e os outros erros seguem como falha comum.
  *
- * O `comprovanteRecusadoFicaPendingSemErro` do iOS vai para a fase 5.
+ * O `comprovanteRecusadoFicaPendingSemErro` do iOS está no `EnvioDeComprovanteTest` (fase 5a).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])

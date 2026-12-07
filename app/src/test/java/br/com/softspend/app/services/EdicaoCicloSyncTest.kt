@@ -113,7 +113,11 @@ class EdicaoCicloSyncTest {
         val metodos = SyncApi::class.java.declaredMethods.map { it.name }
         assertFalse(metodos.any { it.startsWith("put", ignoreCase = true) && it.contains("dia", ignoreCase = true) })
         assertEquals(
-            setOf("postCiclo", "putCiclo", "deleteCiclo", "postDiasLote", "deleteDia", "postGasto", "putGasto", "deleteGasto"),
+            setOf(
+                "postCiclo", "putCiclo", "deleteCiclo", "postDiasLote", "deleteDia", "postGasto", "putGasto", "deleteGasto",
+                // Da fase 5a (comprovante e leitura da nota).
+                "uploadComprovante", "deleteComprovante", "extrairGastoDeImagem",
+            ),
             metodos.toSet(),
         )
     }

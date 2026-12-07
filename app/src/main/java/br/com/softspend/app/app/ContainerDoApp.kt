@@ -10,6 +10,7 @@ import br.com.softspend.app.models.SoftSpendDatabase
 import br.com.softspend.app.network.ListasAPI
 import br.com.softspend.app.services.AuthService
 import br.com.softspend.app.services.GuardaTema
+import br.com.softspend.app.services.NotasCifradas
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.RepositorioViagens
 import br.com.softspend.app.services.SyncManager
@@ -45,9 +46,19 @@ class ContainerDoApp(
     private val contexto: Context,
     /** O tema de Perfil e ajustes; a raiz (`MainActivity`) observa o mesmo. */
     val guardaTema: GuardaTema = TemaSalvo(contexto),
+    /** As notas cifradas (fase 5a); `null` nos testes de navegação. */
+    val notas: NotasCifradas? = null,
 ) {
     private var bancoCache: SoftSpendDatabase? = null
     var semEspacoNoDisco: Boolean = false
+        private set
+
+    /**
+     * Há banco antigo em quarentena (agora ou numa abertura anterior): as
+     * linhas antigas, com os ponteiros das notas, estão no backup — a
+     * varredura de órfãos não roda, porque apagaria notas que o backup aponta.
+     */
+    var bancoEmQuarentena: Boolean = false
         private set
 
     private val _repositorio = MutableStateFlow<RepositorioViagens?>(null)
@@ -59,6 +70,8 @@ class ContainerDoApp(
     suspend fun banco(): SoftSpendDatabase = bancoCache ?: withContext(Dispatchers.IO) {
         val abertura = BancoLocal.abertura(contexto)
         semEspacoNoDisco = abertura.semEspacoNoDisco
+        bancoEmQuarentena = abertura.pastaDeBackup != null ||
+            contexto.filesDir.listFiles()?.any { it.isDirectory && it.name.startsWith(BancoLocal.PREFIXO_BACKUP) } == true
         abertura.banco.also { bancoCache = it }
     }
 
@@ -84,6 +97,7 @@ class ContainerDoApp(
         estaConectado = estaConectado,
         semEspaco = { semEspacoNoDisco },
         pedirEnvio = { syncManager.pedirSync() },
+        notas = notas,
     )
 
     /** Fábrica dos ViewModels de tela, com o [repositorio] já montado. */

@@ -488,6 +488,21 @@ abstract class GastoDao {
 
     // endregion
 
+    /**
+     * Os ponteiros de nota que os gastos de [userId] guardam (inclusive os
+     * apagados ainda não enviados): a varredura de órfãos (fase 5a) nunca
+     * apaga um arquivo que uma linha ainda aponta. Só a coluna, sem a linha inteira.
+     */
+    @Query(
+        """
+        SELECT gasto.comprovanteDataCriptografado FROM gasto
+        JOIN dia ON dia.id = gasto.diaId
+        JOIN ciclo ON ciclo.id = dia.cicloId
+        WHERE ciclo.userId = :userId AND gasto.comprovanteDataCriptografado IS NOT NULL
+        """,
+    )
+    abstract suspend fun listarPonteirosDeComprovante(userId: String): List<ComprovanteCifrado>
+
     // region Limpeza de mortos (fase 3c, docs/sync-android.md §5).
 
     /**

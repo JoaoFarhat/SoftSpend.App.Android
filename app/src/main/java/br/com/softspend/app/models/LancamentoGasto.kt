@@ -55,6 +55,8 @@ data class RascunhoGasto(
     /** Aviso do salvamento, em `alertaTexto` acima da Descrição. */
     val aviso: String? = null,
     val salvando: Boolean = false,
+    /** Algum resultado da leitura do comprovante já preencheu os campos (fase 5). */
+    val leuComprovante: Boolean = false,
 ) {
     enum class Campo { TITULO, VALOR, CATEGORIA }
 
@@ -80,6 +82,26 @@ data class RascunhoGasto(
     fun comTitulo(texto: String): RascunhoGasto = copy(titulo = LimiteTexto.cortarTitulo(texto)).marcarEditado(Campo.TITULO)
     fun comValor(texto: String): RascunhoGasto = copy(valorTexto = texto).marcarEditado(Campo.VALOR)
     fun comCategoria(nova: Categoria): RascunhoGasto = copy(categoria = nova).marcarEditado(Campo.CATEGORIA)
+
+    /**
+     * O que a leitura do comprovante pode preencher (o `aplicar` do iOS,
+     * docs/comprovante-android.md §5.3): título não vazio (cortado no limite
+     * do servidor), valor > 0 e categoria — cada um só se a pessoa ainda não o
+     * editou. A leitura nunca marca campo como editado.
+     */
+    fun aplicarLeitura(titulo: String?, valor: BigDecimal?, categoria: Categoria?): RascunhoGasto {
+        var r = this
+        if (!titulo.isNullOrEmpty() && Campo.TITULO !in camposEditados) {
+            r = r.copy(titulo = LimiteTexto.titulo(titulo), leuComprovante = true)
+        }
+        if (valor != null && valor > BigDecimal.ZERO && Campo.VALOR !in camposEditados) {
+            r = r.copy(valorTexto = textoValorBRL(valor), leuComprovante = true)
+        }
+        if (categoria != null && Campo.CATEGORIA !in camposEditados) {
+            r = r.copy(categoria = categoria)
+        }
+        return r
+    }
 
     /**
      * Marca o salvamento como em andamento (`iniciarSalvamento` do iOS).

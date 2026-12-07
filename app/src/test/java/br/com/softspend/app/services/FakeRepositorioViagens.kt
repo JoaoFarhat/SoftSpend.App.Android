@@ -74,11 +74,37 @@ internal class FakeRepositorioViagens : Repositorio {
     /** Com valor, a próxima escrita de gasto espera ele completar (para testar o "salvando"/"apagando"). */
     var segurarEscrita: kotlinx.coroutines.CompletableDeferred<Unit>? = null
 
-    override suspend fun criarGasto(diaId: UUID, titulo: String, valor: BigDecimal, categoria: Categoria) {
+    override suspend fun criarGasto(
+        diaId: UUID,
+        titulo: String,
+        valor: BigDecimal,
+        categoria: Categoria,
+        comprovante: ComprovanteParaGravar?,
+    ) {
         segurarEscrita?.await()
         falharSePreciso()
         gastosGravados += GastoGravado(null, diaId, titulo, valor, categoria)
+        if (comprovante != null) comprovantesAnexados += gastosGravados.size.toString() to comprovante.mime
     }
+
+    /** Notas anexadas (id do gasto ou a posição do gasto criado, mime) e removidas. */
+    val comprovantesAnexados = mutableListOf<Pair<String, String>>()
+    val comprovantesRemovidos = mutableListOf<UUID>()
+
+    /** O que [lerComprovante] devolve (a fase 5c troca). */
+    var leituraDoComprovante: ResultadoLeitura? = null
+
+    override suspend fun anexarComprovante(gastoId: UUID, bytes: ByteArray, mime: String) {
+        falharSePreciso()
+        comprovantesAnexados += gastoId.toString() to mime
+    }
+
+    override suspend fun removerComprovante(gastoId: UUID) {
+        falharSePreciso()
+        comprovantesRemovidos += gastoId
+    }
+
+    override suspend fun lerComprovante(gastoId: UUID): ResultadoLeitura? = leituraDoComprovante
     override suspend fun editarGasto(gastoId: UUID, diaId: UUID, titulo: String, valor: BigDecimal, categoria: Categoria) {
         segurarEscrita?.await()
         falharSePreciso()

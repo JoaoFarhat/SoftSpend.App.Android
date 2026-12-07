@@ -11,6 +11,7 @@ import br.com.softspend.app.models.DiaLoteRequest
 import br.com.softspend.app.models.DiaSoftexResponse
 import br.com.softspend.app.models.EsqueciSenhaRequest
 import br.com.softspend.app.models.GastoCreateRequest
+import br.com.softspend.app.models.GastoExtraidoResponse
 import br.com.softspend.app.models.GastoUpdateRequest
 import br.com.softspend.app.models.GastosDiaResponse
 import br.com.softspend.app.models.EsqueciSenhaResponse
@@ -50,8 +51,10 @@ import kotlinx.serialization.json.jsonObject
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 
@@ -237,7 +240,7 @@ class NetworkManager(
     private val dormir: suspend (Duration) -> Unit = { delay(it) },
     private val registrar: (String) -> Unit = { Log.i(TAG, it) },
     private val despachante: CoroutineDispatcher = Dispatchers.IO,
-) : RedefinicaoSenhaAPI, SyncApi, ListasAPI, ExportarAPI {
+) : RedefinicaoSenhaAPI, SyncApi, ListasAPI, ExportarAPI, ExtracaoAPI {
     private val baseUrl = baseUrl.trimEnd('/')
     private val refresher = TokenRefresher()
 
@@ -330,11 +333,14 @@ class NetworkManager(
         corpo: String? = null,
         tipo: String = "application/json",
         incluirToken: Boolean = true,
+        /** Corpo já montado (o multipart do comprovante); vale no lugar de [corpo]. */
+        corpoPronto: RequestBody? = null,
     ): Request {
         // Par pendente aguardando gravação? O começo de cada pedido é uma das
         // horas de tentar de novo (custo zero sem pendente).
         tentarGravarParPendente()
-        val corpoDoPedido = corpo?.toRequestBody(tipo.toMediaType())
+        val corpoDoPedido = corpoPronto
+            ?: corpo?.toRequestBody(tipo.toMediaType())
             // O OkHttp exige corpo em POST/PUT/PATCH: sem corpo, vai vazio.
             ?: if (metodo in METODOS_COM_CORPO) ByteArray(0).toRequestBody() else null
         val construtor = Request.Builder().url(baseUrl + caminho).method(metodo, corpoDoPedido)
@@ -597,6 +603,23 @@ class NetworkManager(
         executar(montarPedido("/gastos/$gastoId", "DELETE"))
     }
 
+    // region Comprovante (fase 5a, docs/comprovante-android.md §6). Nunca bytes no log.
+
+    override suspend fun uploadComprovante(gastoId: Long, bytes: ByteArray, mime: String): GastosDiaResponse {
+        val pedido = montarPedido("/gastos/$gastoId/comprovante", "POST", corpoPronto = corpoDaImagem(bytes, mime))
+        return decodificar(GastosDiaResponse.serializer(), executar(pedido, cliente = clienteUpload))
+    }
+
+    override suspend fun deleteComprovante(gastoId: Long): GastosDiaResponse =
+        decodificar(GastosDiaResponse.serializer(), executar(montarPedido("/gastos/$gastoId/comprovante", "DELETE")))
+
+    override suspend fun extrairGastoDeImagem(imagem: ByteArray): GastoExtraidoResponse {
+        val pedido = montarPedido("/gastos/extrair", "POST", corpoPronto = corpoDaImagem(imagem, MIME_JPEG))
+        return decodificar(GastoExtraidoResponse.serializer(), executar(pedido, cliente = clienteUpload))
+    }
+
+    // endregion
+
     // endregion
 
     /**
@@ -675,6 +698,21 @@ class NetworkManager(
     companion object {
         private const val TAG = "NetworkManager"
         private val METODOS_COM_CORPO = setOf("POST", "PUT", "PATCH")
+        private const val MIME_JPEG = "image/jpeg"
+        private const val MIME_PDF = "application/pdf"
+
+        /**
+         * O multipart da nota (`makeImageUploadRequest` do iOS): campo `imagem`,
+         * parte `comprovante.pdf` ou `comprovante.jpg` com o `Content-Type` real
+         * (o servidor confere os bytes).
+         */
+        internal fun corpoDaImagem(bytes: ByteArray, mime: String): RequestBody {
+            val nome = if (mime == MIME_PDF) "comprovante.pdf" else "comprovante.jpg"
+            return MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart("imagem", nome, bytes.toRequestBody(mime.toMediaType()))
+                .build()
+        }
 
         /** Base compartilhada: os dois clientes usam o mesmo pool de conexões. */
         private val base by lazy { OkHttpClient() }

@@ -28,7 +28,7 @@ object ApagarDadosLocais {
      * Tira do aparelho tudo que é do [userId]:
      *
      * - no banco, as viagens dele — a cascata leva os dias e os gastos (e os
-     *   comprovantes cifrados, que moram na linha do gasto). Itens `pending` ou
+     *   ponteiros das notas, que moram na linha do gasto). Itens `pending` ou
      *   com `deletadoEm` saem também: a conta não existe mais no servidor e o
      *   sync nunca mais vai rodar para ela. Exceção: quando o banco abriu só
      *   em memória por falta de espaço ([BancoLocal.Abertura.semEspacoNoDisco]),
@@ -39,7 +39,9 @@ object ApagarDadosLocais {
      * - todos os segredos do [cofre] (hoje os dois tokens da sessão);
      * - os relatórios exportados no Fechar viagem (`cacheDir/relatorios/`,
      *   fase 4e): têm dado financeiro e só existem enquanto a folha de
-     *   compartilhar precisa deles.
+     *   compartilhar precisa deles;
+     * - as notas cifradas dele (`noBackupFilesDir/comprovantes/<userId>/`) e a
+     *   pasta `cacheDir/camera/` (fase 5a). A chave do Keystore fica.
      *
      * [banco] é preguiçoso: abrir o banco não é motivo para deixar as
      * preferências e o cofre para trás. Falha numa parte não impede as
@@ -69,7 +71,21 @@ object ApagarDadosLocais {
         apagarPreferencias(contexto)
         apagarCofre(cofre)
         PastaDeRelatorios.apagarTodos(contexto.cacheDir)
+        apagarNotas(contexto, userId)
         falhaNoBanco?.let { throw it }
+    }
+
+    /** Pasta das fotos da câmera do sistema (docs/comprovante-android.md §7.4): texto puro, só de passagem. */
+    const val PASTA_CAMERA = "camera"
+
+    /**
+     * As notas cifradas do [userId] (`noBackupFilesDir/comprovantes/<userId>/`,
+     * fase 5a) e a pasta `cacheDir/camera/`. A pasta de notas de outra conta do
+     * aparelho fica, e a chave do Keystore também (outra conta pode ter notas).
+     */
+    private fun apagarNotas(contexto: Context, userId: String) {
+        runCatching { NotasCifradas.apagarDoUsuario(contexto.noBackupFilesDir, userId) }
+        runCatching { File(contexto.cacheDir, PASTA_CAMERA).deleteRecursively() }
     }
 
     /** Todas as SharedPreferences do app, em commit síncrono: exclusão de

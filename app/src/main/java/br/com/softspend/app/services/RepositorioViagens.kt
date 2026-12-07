@@ -5,6 +5,7 @@ import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.CicloComDias
 import br.com.softspend.app.models.CicloResponse
 import br.com.softspend.app.models.CicloSoftex
+import br.com.softspend.app.models.ComprovanteCifrado
 import br.com.softspend.app.models.Dia
 import br.com.softspend.app.models.DiaSoftex
 import br.com.softspend.app.models.DiaSoftexResponse
@@ -63,10 +64,76 @@ interface Repositorio {
     suspend fun criarViagem(destino: String, ida: LocalDate, volta: LocalDate, total: BigDecimal)
     suspend fun editarViagem(cicloId: UUID, destino: String, ida: LocalDate, volta: LocalDate, total: BigDecimal)
     suspend fun apagarViagem(cicloId: UUID)
-    suspend fun criarGasto(diaId: UUID, titulo: String, valor: BigDecimal, categoria: Categoria)
+
+    /**
+     * Cria o gasto e, com [comprovante], a nota junto: se a nota não deu para
+     * proteger, **nenhum** gasto é salvo (lança [ErroDeComprovante.FalhaAoProteger]).
+     */
+    suspend fun criarGasto(
+        diaId: UUID,
+        titulo: String,
+        valor: BigDecimal,
+        categoria: Categoria,
+        comprovante: ComprovanteParaGravar? = null,
+    )
     suspend fun editarGasto(gastoId: UUID, diaId: UUID, titulo: String, valor: BigDecimal, categoria: Categoria)
     suspend fun apagarGasto(gastoId: UUID)
     suspend fun contarAlteracoesDaViagem(cicloId: UUID): Int
+
+    /** Anexa (ou troca) a nota do gasto: arquivo cifrado novo, `pending`, e pede o envio. */
+    suspend fun anexarComprovante(gastoId: UUID, bytes: ByteArray, mime: String)
+
+    /** "Remover comprovante" e "Descartar nota": sem nota, remoção pendente, `pending`, e pede o envio. */
+    suspend fun removerComprovante(gastoId: UUID)
+
+    /** Abre a nota guardada no aparelho; `null` se o gasto não tem nota local. */
+    suspend fun lerComprovante(gastoId: UUID): ResultadoLeitura?
+}
+
+/**
+ * A nota que a pessoa anexou, ainda em texto puro: só em memória, até virar
+ * arquivo cifrado. Nunca vai para log nem estado salvo.
+ */
+class ComprovanteParaGravar(val bytes: ByteArray, val mime: String = GastosDia.MIME_PADRAO) {
+    override fun toString(): String = "ComprovanteParaGravar(***)"
+}
+
+/**
+ * A edição do gasto foi salva, mas anexar ou remover a nota falhou (o
+ * `FalhaComprovante` do iOS). A frase é a da tela.
+ */
+class FalhaComprovante(causa: Throwable) : Exception(MENSAGEM, causa) {
+    companion object {
+        const val MENSAGEM = "O gasto foi salvo, mas o comprovante não. Tente anexar de novo."
+    }
+}
+
+/**
+ * Salva a edição do gasto e depois a nota (o `salvar` do `RascunhoGasto` do
+ * iOS na edição): o gasto fica salvo mesmo se a nota falhar, e aí sobe
+ * [FalhaComprovante]. [anexar] vale antes de [remover].
+ */
+suspend fun Repositorio.editarGastoComComprovante(
+    gastoId: UUID,
+    diaId: UUID,
+    titulo: String,
+    valor: BigDecimal,
+    categoria: Categoria,
+    anexar: ComprovanteParaGravar?,
+    remover: Boolean,
+) {
+    editarGasto(gastoId, diaId, titulo, valor, categoria)
+    try {
+        if (anexar != null) {
+            anexarComprovante(gastoId, anexar.bytes, anexar.mime)
+        } else if (remover) {
+            removerComprovante(gastoId)
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        throw FalhaComprovante(e)
+    }
 }
 
 /**
@@ -92,6 +159,8 @@ class RepositorioViagens(
     private val fuso: ZoneId = ZoneId.systemDefault(),
     /** Pedido de envio depois de cada alteração local (produção: `SyncManager.pedirSync()`). */
     private val pedirEnvio: () -> Unit = {},
+    /** As notas cifradas no aparelho (fase 5a); `null` nos testes que não mexem em nota. */
+    private val notas: NotasCifradas? = null,
 ) : Repositorio {
     private val cicloDao get() = banco.cicloDao()
     private val diaDao get() = banco.diaDao()
@@ -452,7 +521,12 @@ class RepositorioViagens(
     /**
      * Duplicatas de gasto do dia (mesmo `backendId`, T6): fica a cópia com
      * alteração local; entre elas, a de comprovante guardado, senão a mais
-     * antiga. O comprovante cifrado migra para a que fica antes do delete.
+     * antiga. A nota da que sai migra para a que fica antes do delete
+     * (docs/comprovante-android.md §5.5): **copiando o arquivo cifrado para um
+     * ponteiro novo**, sem decifrar, com o mime. Se a cópia falhar, o ponteiro
+     * passa para a que fica — a doadora sai nesta mesma transação, então ele
+     * nunca fica dividido entre duas linhas. Os arquivos das que saem ficam
+     * para a varredura de órfãos.
      */
     private suspend fun absorverDuplicatasDeGasto(dia: DiaSoftex, userId: String) {
         for (backendId in gastoDao.listarDoDia(dia.id, userId).mapNotNull { it.backendId }.toSet()) {
@@ -465,10 +539,9 @@ class RepositorioViagens(
             var ficaFinal = fica
             if (fica.comprovanteDataCriptografado == null && !fica.comprovanteParaRemover) {
                 iguais.firstOrNull { it.id != fica.id && it.comprovanteDataCriptografado != null }?.let { doadora ->
-                    ficaFinal = fica.copy(
-                        comprovanteDataCriptografado = doadora.comprovanteDataCriptografado,
-                        comprovanteMime = doadora.comprovanteMime,
-                    )
+                    val ponteiroDoador = checkNotNull(doadora.comprovanteDataCriptografado)
+                    val herdado = notas?.copiar(userId, ponteiroDoador) ?: ponteiroDoador
+                    ficaFinal = fica.copy(comprovanteDataCriptografado = herdado, comprovanteMime = doadora.comprovanteMime)
                     gastoDao.atualizar(ficaFinal, userId)
                 }
             }
@@ -598,21 +671,96 @@ class RepositorioViagens(
         pedirEnvio()
     }
 
-    override suspend fun criarGasto(diaId: UUID, titulo: String, valor: BigDecimal, categoria: Categoria) {
+    override suspend fun criarGasto(
+        diaId: UUID,
+        titulo: String,
+        valor: BigDecimal,
+        categoria: Categoria,
+        comprovante: ComprovanteParaGravar?,
+    ) {
         garantirGravavel()
         val userId = usuarioAtual() ?: throw APIError.ServerError("Usuario nao esta logado", "-", 401)
-        banco.withTransaction {
-            val dia = diaDao.buscar(diaId, userId)
-                ?: throw APIError.ServerError("Dia selecionado não encontrado no ciclo atual", "-", 404)
-            val ciclo = cicloDao.buscar(dia.cicloId, userId) ?: return@withTransaction
-            gastoDao.inserir(
-                GastosDia(diaId = diaId, valor = valor, titulo = LimiteTexto.titulo(titulo), categoria = categoria),
-                userId,
-            )
-            cicloDao.atualizar(ciclo.copy(gastoTotal = ciclo.gastoTotal.add(valor)), userId)
+        // A nota primeiro (arquivo cifrado): se não deu para proteger, nenhum
+        // gasto é salvo sem a nota que a pessoa anexou (como o iOS).
+        val ponteiro = comprovante?.let { exigirNotas().gravar(userId, it.bytes) }
+        var gravou = false
+        try {
+            banco.withTransaction {
+                val dia = diaDao.buscar(diaId, userId)
+                    ?: throw APIError.ServerError("Dia selecionado não encontrado no ciclo atual", "-", 404)
+                val ciclo = cicloDao.buscar(dia.cicloId, userId) ?: return@withTransaction
+                val gasto = GastosDia(diaId = diaId, valor = valor, titulo = LimiteTexto.titulo(titulo), categoria = categoria)
+                    .copy(
+                        comprovanteDataCriptografado = ponteiro,
+                        comprovanteMime = comprovante?.mime ?: GastosDia.MIME_PADRAO,
+                    )
+                if (!gastoDao.inserir(gasto, userId)) return@withTransaction
+                cicloDao.atualizar(ciclo.copy(gastoTotal = ciclo.gastoTotal.add(valor)), userId)
+                gravou = true
+            }
+        } catch (e: Throwable) {
+            // A linha não foi gravada: o arquivo não pode ficar sem dono.
+            ponteiro?.let { notas?.apagar(userId, it) }
+            throw e
         }
+        if (!gravou) ponteiro?.let { notas?.apagar(userId, it) }
         pedirEnvio()
     }
+
+    override suspend fun anexarComprovante(gastoId: UUID, bytes: ByteArray, mime: String) {
+        garantirGravavel()
+        val userId = usuarioAtual() ?: throw APIError.ServerError("Usuario nao esta logado", "-", 401)
+        val notas = exigirNotas()
+        val novo = notas.gravar(userId, bytes)
+        var anterior: ComprovanteCifrado? = null
+        try {
+            banco.withTransaction {
+                val gasto = gastoDao.buscar(gastoId, userId)
+                    ?: throw APIError.ServerError("Gasto não encontrado", "-", 404)
+                anterior = gasto.comprovanteDataCriptografado
+                val atualizado = gasto.copy(
+                    comprovanteDataCriptografado = novo,
+                    comprovanteMime = mime,
+                    comprovanteParaRemover = false,
+                    syncStatusRaw = SyncStatus.PENDING.valor,
+                )
+                if (!gastoDao.atualizar(atualizado, userId)) throw APIError.ServerError("Gasto não encontrado", "-", 404)
+            }
+        } catch (e: Throwable) {
+            notas.apagar(userId, novo)
+            throw e
+        }
+        // A nota anterior ainda não enviada sai só depois de a linha apontar para a nova.
+        anterior?.let { notas.apagar(userId, it) }
+        pedirEnvio()
+    }
+
+    override suspend fun removerComprovante(gastoId: UUID) {
+        val userId = usuarioAtual() ?: throw APIError.ServerError("Usuario nao esta logado", "-", 401)
+        var anterior: ComprovanteCifrado? = null
+        banco.withTransaction {
+            val gasto = gastoDao.buscar(gastoId, userId)
+                ?: throw APIError.ServerError("Gasto não encontrado", "-", 404)
+            anterior = gasto.comprovanteDataCriptografado
+            val atualizado = gasto.copy(
+                comprovanteDataCriptografado = null,
+                comprovanteParaRemover = true,
+                syncStatusRaw = SyncStatus.PENDING.valor,
+            )
+            if (!gastoDao.atualizar(atualizado, userId)) throw APIError.ServerError("Gasto não encontrado", "-", 404)
+        }
+        anterior?.let { ponteiro -> notas?.apagar(userId, ponteiro) }
+        pedirEnvio()
+    }
+
+    override suspend fun lerComprovante(gastoId: UUID): ResultadoLeitura? {
+        val userId = usuarioAtual() ?: return null
+        val ponteiro = gastoDao.buscar(gastoId, userId)?.comprovanteDataCriptografado ?: return null
+        return exigirNotas().ler(userId, ponteiro)
+    }
+
+    private fun exigirNotas(): NotasCifradas =
+        notas ?: throw ErroDeComprovante.FalhaAoProteger(IllegalStateException("notas não configuradas"))
 
     override suspend fun editarGasto(gastoId: UUID, diaId: UUID, titulo: String, valor: BigDecimal, categoria: Categoria) {
         garantirGravavel()

@@ -38,6 +38,12 @@ class FakeSyncApi : SyncApi {
         POST_CICLO, PUT_CICLO, DELETE_CICLO,
         POST_DIAS_LOTE, DELETE_DIA,
         POST_GASTO, PUT_GASTO, DELETE_GASTO,
+        UPLOAD_COMPROVANTE, DELETE_COMPROVANTE,
+    }
+
+    /** Um `uploadComprovante` recebido: o gasto, os bytes e o mime (para conferir o que subiu). */
+    class UploadRecebido(val gastoId: Long, val bytes: ByteArray, val mime: String) {
+        override fun toString() = "UploadRecebido($gastoId, ${bytes.size} bytes, $mime)"
     }
 
     data class CicloRemoto(
@@ -79,6 +85,14 @@ class FakeSyncApi : SyncApi {
     private val falhas = mutableMapOf<Endpoint, Exception>()
     private val respostasPerdidas = mutableSetOf<Endpoint>()
     private val omitidosDaResposta = mutableSetOf<String>()
+    private val _uploads = mutableListOf<UploadRecebido>()
+    private val comprovantes = mutableMapOf<Long, String>()
+
+    /** Os `uploadComprovante` que chegaram (inclusive os que falharam ou ficaram no portão). */
+    val uploads: List<UploadRecebido> get() = synchronized(trava) { _uploads.toList() }
+
+    /** A `comprovante_url` que o servidor guarda de cada gasto. */
+    fun comprovanteUrl(gastoId: Long): String? = synchronized(trava) { comprovantes[gastoId] }
 
     // region Leitura do estado (para os testes)
 
@@ -174,6 +188,7 @@ class FakeSyncApi : SyncApi {
 
     private fun respostaGasto(g: GastoRemoto) = GastosDiaResponse(
         id = g.id, clientId = g.clientId, diaId = g.diaId, valor = g.valor, titulo = g.titulo, categoria = g.categoria,
+        comprovanteUrl = comprovantes[g.id],
     )
 
     /** Cria o dia se não existe um com o mesmo `client_id` na viagem. Chamar com a trava. */
@@ -297,6 +312,31 @@ class FakeSyncApi : SyncApi {
         synchronized(trava) {
             if (_gastos.none { it.id == gastoId }) throw naoEncontrado()
             _gastos.removeAll { it.id == gastoId }
+            comprovantes.remove(gastoId)
+        }
+    }
+
+    // endregion
+
+    // region SyncApi — comprovante (fase 5a)
+
+    override suspend fun uploadComprovante(gastoId: Long, bytes: ByteArray, mime: String): GastosDiaResponse {
+        synchronized(trava) { _uploads += UploadRecebido(gastoId, bytes.copyOf(), mime) }
+        entrar(Endpoint.UPLOAD_COMPROVANTE)
+        return synchronized(trava) {
+            val gasto = _gastos.firstOrNull { it.id == gastoId } ?: throw naoEncontrado()
+            val extensao = if (mime == "application/pdf") "pdf" else "jpg"
+            comprovantes[gastoId] = "https://softspend.com.br/comprovantes/$gastoId-${_uploads.size}.$extensao"
+            respostaGasto(gasto)
+        }
+    }
+
+    override suspend fun deleteComprovante(gastoId: Long): GastosDiaResponse {
+        entrar(Endpoint.DELETE_COMPROVANTE)
+        return synchronized(trava) {
+            val gasto = _gastos.firstOrNull { it.id == gastoId } ?: throw naoEncontrado()
+            comprovantes.remove(gastoId)
+            respostaGasto(gasto)
         }
     }
 

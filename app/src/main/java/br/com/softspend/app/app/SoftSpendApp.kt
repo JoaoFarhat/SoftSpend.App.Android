@@ -2,12 +2,20 @@ package br.com.softspend.app.app
 
 import android.app.Application
 import android.util.Log
+import br.com.softspend.app.models.SoftSpendDatabase
 import br.com.softspend.app.network.MonitorDeRede
+import br.com.softspend.app.services.ApagarDadosLocais
+import br.com.softspend.app.services.ArmazemDeChaveKeystore
 import br.com.softspend.app.services.AuthService
+import br.com.softspend.app.services.ComprovanteCrypto
+import br.com.softspend.app.services.EnvioDeComprovanteDoAparelho
+import br.com.softspend.app.services.NotasCifradas
 import br.com.softspend.app.services.PastaDeRelatorios
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.SyncManager
+import java.io.File
 import java.time.Instant
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,8 +32,20 @@ class SoftSpendApp : Application() {
     override fun onCreate() {
         super.onCreate()
         // Relatório que sobrou de uma exportação anterior (o app foi fechado
-        // com a folha aberta): dado financeiro não fica no cache (§7.4).
-        Thread { PastaDeRelatorios.apagarTodos(cacheDir) }.start()
+        // com a folha aberta): dado financeiro não fica no cache (§7.4). A
+        // pasta da câmera do sistema (comprovante em texto puro) também sai.
+        Thread {
+            PastaDeRelatorios.apagarTodos(cacheDir)
+            File(cacheDir, ApagarDadosLocais.PASTA_CAMERA).deleteRecursively()
+        }.start()
+    }
+
+    /**
+     * As notas cifradas no aparelho (fase 5a, docs/comprovante-android.md
+     * §4.1): `noBackupFilesDir/comprovantes/`, chave `softspend.comprovante` no Keystore.
+     */
+    val notas: NotasCifradas by lazy {
+        NotasCifradas(noBackupFilesDir, ComprovanteCrypto(ArmazemDeChaveKeystore()))
     }
 
     /** O `NetworkMonitor.shared` do iOS (`NWPathMonitor` aqui vira um `ConnectivityManager.NetworkCallback`). */
@@ -52,6 +72,7 @@ class SoftSpendApp : Application() {
             relogio = relogio,
             estaConectado = { monitorDeRede.isConnected },
             contexto = this,
+            notas = notas,
         )
     }
 
@@ -67,10 +88,29 @@ class SoftSpendApp : Application() {
         if (api == null) {
             Log.w(TAG, "prepararSync: o NetworkManager não expõe SyncApi; sync não configurado")
         } else {
-            syncManager.configure(banco, api)
+            syncManager.configure(banco, api, EnvioDeComprovanteDoAparelho(api, notas))
         }
         container.prepararRepositorio(banco)
         syncManager.limparDadosMortos(banco, Instant.now())
+        varrerNotasOrfas(banco)
+    }
+
+    /**
+     * A varredura de notas órfãs, junto com o `limparDadosMortos` (§4.1). Não
+     * roda com o banco só em memória (as linhas de verdade estão no disco) nem
+     * com banco em quarentena (as linhas antigas estão no backup).
+     */
+    private suspend fun varrerNotasOrfas(banco: SoftSpendDatabase) {
+        val userId = authService.usuarioAtual?.id?.takeIf { it.isNotEmpty() } ?: return
+        if (container.semEspacoNoDisco || container.bancoEmQuarentena) return
+        try {
+            val vivos = banco.gastoDao().listarPonteirosDeComprovante(userId)
+            withContext(Dispatchers.IO) { notas.varrerOrfaos(userId, vivos, Instant.now()) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "varredura de notas: falhou (${e::class.simpleName})")
+        }
     }
 
     private companion object {

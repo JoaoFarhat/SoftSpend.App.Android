@@ -112,7 +112,7 @@ class SyncEngine(
 
     /** O estado de um [sync]: zera a cada chamada (§4.1). */
     private inner class Rodada(
-        private val userId: String,
+        override val userId: String,
         override val agora: Instant,
         private val forcar: Boolean,
     ) : EnvioEmAndamento {
@@ -176,14 +176,19 @@ class SyncEngine(
 
         // region Gravação (sempre relendo pelo id numa transação nova)
 
-        /** Roda [bloco] numa transação; erro do banco só vai para o log (o `salvar` do iOS). */
-        suspend fun gravar(etapa: String, bloco: suspend () -> Unit) {
-            try {
+        /**
+         * Roda [bloco] numa transação; erro do banco só vai para o log (o
+         * `salvar` do iOS). Devolve `false` se a transação falhou.
+         */
+        suspend fun gravar(etapa: String, bloco: suspend () -> Unit): Boolean {
+            return try {
                 banco.withTransaction { bloco() }
+                true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 registrar("$etapa: falha ao salvar (${e.javaClass.simpleName})")
+                false
             }
         }
 
@@ -207,15 +212,19 @@ class SyncEngine(
                 }
             }
 
-        override suspend fun gravarGasto(id: UUID, etapa: String, alterar: suspend (GastosDia) -> GastosDia?) =
-            gravar(etapa) {
+        override suspend fun gravarGasto(id: UUID, etapa: String, alterar: suspend (GastosDia) -> GastosDia?): Boolean {
+            var existia = false
+            val gravou = gravar(etapa) {
                 val atual = gastoDao.buscar(id, userId)
                 if (atual == null) {
                     registrar("$etapa: gasto não existe mais no aparelho, resposta descartada")
                 } else {
+                    existia = true
                     alterar(atual)?.takeIf { it != atual }?.let { gastoDao.atualizar(it, userId) }
                 }
             }
+            return gravou && existia
+        }
 
         override fun concluirGasto(atual: GastosDia, mudou: Boolean): GastosDia = when {
             mudou -> atual.com(marcarMudou())

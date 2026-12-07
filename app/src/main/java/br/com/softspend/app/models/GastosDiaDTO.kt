@@ -46,6 +46,23 @@ data class GastosDiaResponse(
     @SerialName("open_finance_match") val openFinanceMatch: ExpenseTransactionMatchResponse? = null,
 )
 
+/**
+ * A leitura por IA do comprovante (`POST /gastos/extrair`, o
+ * `GastoExtraidoResponse` do iOS). A [categoria] fica como texto: uma
+ * categoria que o app não conhece só não é aplicada ([categoriaLida] `null`).
+ */
+@Serializable
+data class GastoExtraidoResponse(
+    val titulo: String,
+    @Serializable(with = DecimalDaAPI::class) val valor: BigDecimal,
+    val categoria: String,
+) {
+    val categoriaLida: Categoria? get() = Categoria.deValorServidor(categoria)
+
+    /** Nunca imprime o que foi lido. */
+    override fun toString(): String = "GastoExtraidoResponse(***)"
+}
+
 /** O casamento do gasto com uma transação do cartão (Open Finance). */
 @Serializable
 data class ExpenseTransactionMatchResponse(

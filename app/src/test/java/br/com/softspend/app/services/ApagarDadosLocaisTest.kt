@@ -117,6 +117,25 @@ class ApagarDadosLocaisTest {
         assertTrue(outroCache.exists())
     }
 
+    /**
+     * Fase 5a: as notas cifradas do usuário (`noBackupFilesDir/comprovantes/<userId>/`)
+     * e a pasta da câmera do sistema saem; as notas de outra conta do aparelho ficam.
+     */
+    @Test fun apagaAsNotasDoUsuarioEMantemAsDoOutro() = runTest {
+        val notas = NotasCifradas(contexto.noBackupFilesDir, ComprovanteCrypto(ArmazemDeChaveEmMemoria(), registrar = {}), registrar = {})
+        notas.gravar("u1", byteArrayOf(1, 2, 3))
+        notas.gravar("u1", byteArrayOf(4))
+        val deOutro = notas.gravar("u2", byteArrayOf(5))
+        val camera = File(contexto.cacheDir, "camera").apply { mkdirs() }
+        File(camera, "foto.jpg").writeBytes(byteArrayOf(9))
+
+        ApagarDadosLocais.apagar("u1", contexto, CofreEmMemoria()) { aberturaNoArquivo() }
+
+        assertFalse(notas.pasta("u1").exists())
+        assertTrue(notas.ler("u2", deOutro) is ResultadoLeitura.Aberta)
+        assertFalse(camera.exists())
+    }
+
     /** O banco não abriu: as preferências e o cofre saem do mesmo jeito, e o erro sobe no fim. */
     @Test fun falhaNoBancoNaoImpedePreferenciasECofre() = runTest {
         val cofre = CofreEmMemoria()

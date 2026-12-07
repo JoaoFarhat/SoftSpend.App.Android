@@ -43,7 +43,7 @@ testada (a regra do iOS, `docs/migracao-banco-local-ios.md` §5, vale igual).
 | `Categoria` | `TEXT` com o `rawValue`: `ALIMENTACAO`, `TRANSPORTE`, `LAZER`, `COMPRAS`, `OUTROS` | enum Kotlin com `valorServidor`; valor desconhecido não pode derrubar a leitura |
 | `SyncStatus` | `TEXT`: `pending`, `syncing`, `synced`, `failed` | coluna `syncStatusRaw`, mesmo nome do iOS; `syncing` existe no enum mas o iOS não grava |
 | `Bool` | `INTEGER` 0/1 | |
-| `Data` (comprovante cifrado) | `BLOB` | |
+| `Data` (comprovante cifrado) | `BLOB` | No Android, o ponteiro do arquivo cifrado (comprovante-android.md D1) |
 
 Todo `data class` com `ByteArray` precisa de `equals` próprio (`contentEquals`): o `equals` padrão compara a referência.
 
@@ -81,7 +81,8 @@ não existe dia sem viagem. Os filtros "dia de viagem apagada" viram `JOIN` em v
 `valor` TEXT; `titulo`; `categoria`; as 7 colunas de sync; e mais:
 
 - Comprovante: `comprovanteUrl` TEXT NULL, `comprovanteDataCriptografado` BLOB NULL, `comprovanteParaRemover` INTEGER padrão 0,
-  `comprovanteMime` TEXT padrão `'image/jpeg'`. O BLOB só é gravado cifrado (AES-GCM do Keystore, fase 5); nunca em texto puro.
+  `comprovanteMime` TEXT padrão `'image/jpeg'`. A coluna guarda o ponteiro do arquivo cifrado (comprovante-android.md D1):
+  16 bytes de um UUID por anexo; a nota cifrada (AES-GCM do Keystore) fica em `noBackupFilesDir/comprovantes/<userId>/`, nunca em texto puro.
 - Open Finance (vêm na resposta do servidor e são copiados por `copiarOpenFinance`): `openFinanceStatusRaw` padrão `'PENDENTE'`
   (valores `PENDENTE`, `AUTO_MATCHED`, `REVIEW`, `CONFIRMED`), `openFinanceMatchBackendId`, `openFinanceTransactionBackendId`,
   `openFinanceProviderTransactionId`, `openFinanceTransactionDescription`, `openFinanceTransactionAmount`,

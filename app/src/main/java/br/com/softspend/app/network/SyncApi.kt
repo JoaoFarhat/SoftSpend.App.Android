@@ -6,6 +6,7 @@ import br.com.softspend.app.models.CicloUpdateRequest
 import br.com.softspend.app.models.DiaLoteRequest
 import br.com.softspend.app.models.DiaSoftexResponse
 import br.com.softspend.app.models.GastoCreateRequest
+import br.com.softspend.app.models.GastoExtraidoResponse
 import br.com.softspend.app.models.GastoUpdateRequest
 import br.com.softspend.app.models.GastosDiaResponse
 
@@ -21,8 +22,8 @@ import br.com.softspend.app.models.GastosDiaResponse
  * apaga no servidor os dias (com os gastos) que o aparelho não conhece
  * (R3/T3). Dia novo sobe pelo [postDiasLote] e dia removido pelo [deleteDia].
  *
- * O envio do comprovante (`uploadComprovante`, `deleteComprovante`) entra na
- * fase 5, junto com o `ComprovanteCrypto` (§4.8).
+ * O envio do comprovante ([uploadComprovante], [deleteComprovante]) entrou na
+ * fase 5a, junto com o `ComprovanteCrypto` (docs/comprovante-android.md §6).
  */
 interface SyncApi {
     /** `POST /ciclos`. Com um `client_id` que já existe, o servidor devolve a viagem existente. */
@@ -48,4 +49,21 @@ interface SyncApi {
 
     /** `DELETE /gastos/{gastoId}`. */
     suspend fun deleteGasto(gastoId: Long)
+
+    /**
+     * `POST /gastos/{gastoId}/comprovante` (cliente de upload): multipart com o
+     * campo `imagem`, parte `comprovante.jpg` (`image/jpeg`) ou
+     * `comprovante.pdf` (`application/pdf`). O servidor confere os bytes, então
+     * o [mime] tem que ser o real.
+     */
+    suspend fun uploadComprovante(gastoId: Long, bytes: ByteArray, mime: String): GastosDiaResponse
+
+    /** `DELETE /gastos/{gastoId}/comprovante`. */
+    suspend fun deleteComprovante(gastoId: Long): GastosDiaResponse
+}
+
+/** A leitura por IA de uma foto de comprovante (`extrairGastoDeImagem` do iOS). */
+interface ExtracaoAPI {
+    /** `POST /gastos/extrair` (cliente de upload): multipart com o JPEG no campo `imagem`. */
+    suspend fun extrairGastoDeImagem(imagem: ByteArray): GastoExtraidoResponse
 }

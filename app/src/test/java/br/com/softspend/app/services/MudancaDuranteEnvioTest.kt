@@ -27,7 +27,7 @@ import org.robolectric.annotation.Config
  * primeira já foi gravada e o item está `pending` sem backoff; libera a
  * segunda e, na mesma chamada de `sync`, o servidor fica com o valor novo.
  *
- * O `anexarComprovanteNovoDuranteOUploadSobeONovo` do iOS vai para a fase 5.
+ * O `anexarComprovanteNovoDuranteOUploadSobeONovo` do iOS está no `EnvioDeComprovanteTest` (fase 5a).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
