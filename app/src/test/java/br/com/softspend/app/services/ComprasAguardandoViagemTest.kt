@@ -1,0 +1,428 @@
+package br.com.softspend.app.services
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import br.com.softspend.app.models.Categoria
+import br.com.softspend.app.models.CicloSoftex
+import br.com.softspend.app.models.Dia
+import br.com.softspend.app.models.DiaSoftex
+import br.com.softspend.app.models.SoftSpendDatabase
+import br.com.softspend.app.models.bancoEmMemoria
+import br.com.softspend.app.models.comoLocalDate
+import br.com.softspend.app.models.contar
+import br.com.softspend.app.network.FakeListasAPI
+import java.io.File
+import java.math.BigDecimal
+import java.nio.file.Files
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.Collections
+import java.util.UUID
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * `ComprasAguardandoViagemTests.swift` do iOS (§12.6 de
+ * docs/comprovante-android.md): a fila JSON — leitura, gravação atômica,
+ * quarentena, teto por usuário, isolamento e o `lancar`/`viagemEDia` por cima.
+ */
+@RunWith(RobolectricTestRunner::class)
+// O build roda em Java 17; o SDK 36 do targetSdk pediria Java 21 no Robolectric.
+@Config(sdk = [34])
+class ComprasAguardandoViagemTest {
+
+    private val userId = "u1"
+    private val fuso: ZoneId = ZoneId.of("America/Sao_Paulo")
+    private val contexto: Context get() = ApplicationProvider.getApplicationContext()
+
+    private lateinit var pasta: File
+    private lateinit var arquivo: File
+    private lateinit var fila: ComprasAguardandoViagem
+    private var banco: SoftSpendDatabase? = null
+
+    @Before fun montar() {
+        pasta = Files.createTempDirectory("fila").toFile()
+        arquivo = File(pasta, "fila.json")
+        fila = ComprasAguardandoViagem(arquivo)
+    }
+
+    @After fun desmontar() {
+        banco?.close()
+        pasta.deleteRecursively()
+    }
+
+    private fun compra(
+        userId: String = this.userId,
+        valor: BigDecimal = BigDecimal("10"),
+        estabelecimento: String = "Padaria",
+        cartao: String? = "Nubank",
+        categoria: Categoria = Categoria.ALIMENTACAO,
+        recebidaEm: Instant = Instant.parse("2026-11-14T14:32:00Z"),
+    ) = CompraAguardandoViagem(
+        id = UUID.randomUUID(), userId = userId, valor = valor, estabelecimento = estabelecimento,
+        cartao = cartao, categoria = categoria, recebidaEm = recebidaEm,
+    )
+
+    private fun banco(): SoftSpendDatabase = banco ?: bancoEmMemoria(contexto).also { banco = it }
+
+    private fun repositorio() = RepositorioViagens(
+        banco = banco(),
+        api = FakeListasAPI(),
+        usuarioAtual = { userId },
+        estaConectado = { true },
+        semEspaco = { false },
+        fuso = fuso,
+    )
+
+    /** Viagem viva de 13 a 15/11 no banco (dias à meia-noite de São Paulo). */
+    private suspend fun viagemNoBanco(userId: String = this.userId): CicloSoftex {
+        val ciclo = CicloSoftex(
+            userId = userId, valorTotal = BigDecimal("700"), gastoTotal = BigDecimal.ZERO,
+            diaria = BigDecimal("100"), periodo = "13/11 - 15/11", titulo = "Cuiabá, MT",
+        )
+        check(banco().cicloDao().inserir(ciclo, userId))
+        for (d in 13..15) {
+            check(
+                banco().diaDao().inserir(
+                    DiaSoftex(cicloId = ciclo.id, data = Instant.parse("2026-11-${d}T03:00:00Z"), saldo = BigDecimal("100")),
+                    userId,
+                ),
+            )
+        }
+        return ciclo
+    }
+
+    /** O `ler`/`gravar` do iOS: arquivo ausente lê como vazia e grava. */
+    @Test fun lerEGravar() {
+        assertTrue(fila.ler(userId).isEmpty())
+        assertTrue(fila.todas().isEmpty())
+        assertFalse(fila.contem(UUID.randomUUID()))
+
+        val item = compra(valor = BigDecimal("42"))
+        fila.adicionar(item)
+
+        // Uma instância nova lê o que ficou gravado.
+        val lida = ComprasAguardandoViagem(arquivo)
+        assertEquals(listOf(item), lida.ler(userId))
+        assertEquals(listOf(item), lida.todas())
+        assertTrue(lida.contem(item.id))
+    }
+
+    /** Passou de 50 no mesmo usuário, a mais antiga (`recebidaEm`) sai. */
+    @Test fun tetoDe50PorUsuario() {
+        for (i in 0..50) {
+            fila.adicionar(compra(valor = BigDecimal(i), recebidaEm = Instant.ofEpochSecond(i.toLong())))
+        }
+        val itens = fila.ler(userId)
+        assertEquals(50, itens.size)
+        // A mais antiga (recebidaEm = 0) saiu; a mais nova ficou.
+        assertFalse(itens.any { it.recebidaEm == Instant.EPOCH })
+        assertTrue(itens.any { it.recebidaEm == Instant.ofEpochSecond(50) })
+    }
+
+    @Test fun isolamentoPorUsuario() {
+        val daMaria = compra(userId = "maria")
+        val doJoao = compra(userId = "joao")
+        fila.adicionar(daMaria)
+        fila.adicionar(doJoao)
+
+        assertEquals(listOf(daMaria), fila.ler("maria"))
+        assertEquals(listOf(doJoao), fila.ler("joao"))
+        assertEquals(2, fila.todas().size)
+    }
+
+    /** O teto de 50 é por usuário: 50 de um e 10 de outro convivem. */
+    @Test fun tetoEhPorUsuario() {
+        for (i in 1..50) fila.adicionar(compra(userId = "u1", valor = BigDecimal(i)))
+        for (i in 1..10) fila.adicionar(compra(userId = "u2", valor = BigDecimal(i)))
+        assertEquals(50, fila.ler("u1").size)
+        assertEquals(10, fila.ler("u2").size)
+        assertEquals(60, fila.todas().size)
+    }
+
+    /** Arquivo que não decodifica vai para `<nome>.corrompido-*` e lê como vazio. */
+    @Test fun arquivoCorrompidoVaiParaQuarentenaELeComoVazio() {
+        arquivo.writeText("lixo não-json")
+        assertTrue(fila.ler(userId).isEmpty())
+        assertTrue(fila.todas().isEmpty())
+
+        // O arquivo saiu e a cópia ficou guardada (recuperável), não sobrescrita.
+        assertFalse(arquivo.exists())
+        val corrompidos = corrompidos()
+        assertEquals(1, corrompidos.size)
+        assertEquals("lixo não-json", corrompidos.single().readText())
+
+        // E segue funcionando: grava e lê de novo.
+        fila.adicionar(compra(valor = BigDecimal("7")))
+        assertEquals(1, fila.ler(userId).size)
+    }
+
+    /** Dois corrompidos no mesmo segundo geram arquivos distintos. */
+    @Test fun duasQuarentenasSeguidasGeramDoisArquivosESegueGravando() {
+        val agora = Instant.parse("2026-12-07T15:00:00Z")
+        val f = ComprasAguardandoViagem(arquivo, agora = { agora })
+        arquivo.writeText("lixo 1")
+        assertTrue(f.todas().isEmpty())
+        arquivo.writeText("lixo 2")
+        assertTrue(f.todas().isEmpty())
+
+        val corrompidos = corrompidos()
+        assertEquals(2, corrompidos.size)
+        assertEquals(
+            setOf("lixo 1", "lixo 2"),
+            corrompidos.map { it.readText() }.toSet(),
+        )
+    }
+
+    @Test fun quarentenaGuardaSoAsCincoMaisNovas() {
+        // O carimbo tem precisão de segundo; um relógio que avança deixa a
+        // ordem "mais nova" determinística (no mesmo segundo o uuid decide).
+        var instante = Instant.parse("2026-12-07T15:00:00Z")
+        val f = ComprasAguardandoViagem(arquivo, agora = { instante.also { instante = it.plusSeconds(1) } })
+        for (i in 1..7) {
+            arquivo.writeText("lixo $i")
+            f.todas()
+        }
+        val corrompidos = corrompidos().sortedBy { it.name }
+        assertEquals(QuarentenaArquivo.MAXIMO_GUARDADAS, corrompidos.size)
+        // As mais novas ficaram (a 1 e a 2 foram podadas).
+        assertEquals(setOf("lixo 3", "lixo 4", "lixo 5", "lixo 6", "lixo 7"), corrompidos.map { it.readText() }.toSet())
+    }
+
+    private fun corrompidos(): List<File> =
+        pasta.listFiles()?.filter { it.name.startsWith("${arquivo.name}.corrompido-") } ?: emptyList()
+
+    /**
+     * Arquivo que existe mas não lê (I/O): `ler`/`contem` devolvem vazio,
+     * `adicionar` e `remover` abortam **sem apagar nada** — ler como vazio e
+     * regravar apagaria a fila inteira. Voltou a leitura, a fila continua lá.
+     */
+    @Test fun arquivoIlegivelNaoEhLidoComoVazioNemSobrescrito() {
+        fila.adicionar(compra(valor = BigDecimal("42")))
+        val originais = arquivo.readBytes()
+        // Uma pasta no lugar do arquivo: existe, mas não lê.
+        check(arquivo.delete())
+        check(arquivo.mkdir())
+        try {
+            assertTrue(fila.ler(userId).isEmpty())
+            assertTrue(fila.todas().isEmpty())
+            assertFalse(fila.contem(UUID.randomUUID()))
+
+            try {
+                fila.adicionar(compra())
+                fail("adicionar num arquivo ilegível tinha que lançar")
+            } catch (e: Exception) { /* esperado */ }
+
+            // `remover` aborta no log, sem tocar o arquivo.
+            fila.remover(UUID.randomUUID())
+            assertTrue(arquivo.isDirectory)
+        } finally {
+            check(arquivo.delete())
+            arquivo.writeBytes(originais)
+        }
+        assertEquals(listOf(BigDecimal("42")), fila.ler(userId).map { it.valor })
+    }
+
+    /** Pasta que não existe: a escrita atômica falha e `adicionar` lança —
+     *  quem chama responde erro em vez de "guardado" com a compra perdida. */
+    @Test fun adicionarEmPastaInexistenteLanca() {
+        val quebrada = ComprasAguardandoViagem(File(File(pasta, "nao-existe"), "fila.json"))
+        try {
+            quebrada.adicionar(compra())
+            fail("adicionar numa pasta inexistente tinha que lançar")
+        } catch (e: Exception) { /* esperado */ }
+        // Ler segue devolvendo lista vazia, sem derrubar o app.
+        assertTrue(quebrada.ler(userId).isEmpty())
+    }
+
+    /** A trava serializa ler+regravar: threads juntas não perdem item. */
+    @Test fun duasThreadsJuntasNaoPerdemItem() {
+        val itens = (1..12).map { compra(valor = BigDecimal(it)) }
+        val erros = Collections.synchronizedList(mutableListOf<Throwable>())
+        val threads = itens.map { item ->
+            Thread {
+                try {
+                    fila.adicionar(item)
+                } catch (e: Throwable) {
+                    erros += e
+                }
+            }
+        }
+        threads.forEach { it.start() }
+        threads.forEach { it.join() }
+        assertTrue("gravações falharam: $erros", erros.isEmpty())
+        assertEquals(itens.map { it.id }.toSet(), fila.ler(userId).map { it.id }.toSet())
+    }
+
+    /** `remover(id)` tira só o item e regrava; `removerTodos` limpa só o usuário. */
+    @Test fun removerTiraSoOIdERemoverTodosLimpaSoOUsuario() {
+        val a = compra(userId = "u1")
+        val b = compra(userId = "u1")
+        val c = compra(userId = "u2")
+        fila.adicionar(a)
+        fila.adicionar(b)
+        fila.adicionar(c)
+
+        fila.remover(a.id)
+        assertEquals(listOf(b), fila.ler("u1"))
+        assertEquals(listOf(c), fila.ler("u2"))
+
+        fila.removerTodos("u1")
+        assertTrue(fila.ler("u1").isEmpty())
+        assertEquals(listOf(c), fila.ler("u2"))
+        assertEquals(1, fila.todas().size)
+    }
+
+    // MARK: - `viagemEDia` (§10.2)
+
+    @Test fun viagemEDiaSemViagemDaNull() {
+        assertNull(ViagemDoDia.viagemEDia(LocalDate.of(2026, 11, 14), emptyList(), fuso))
+    }
+
+    /** Sem viagem viva para aquela data, a folha mostra só "Descartar". */
+    @Test fun viagemEDiaDataForaDaViagemDaNull() = runTest {
+        viagemNoBanco()
+        val viagens = repositorio().observarViagens().first()
+        assertNull(ViagemDoDia.viagemEDia(LocalDate.of(2026, 8, 10), viagens, fuso))
+    }
+
+    /** A viagem apagada não conta: `observarViagens` já a filtra do banco. */
+    @Test fun viagemEDiaViagemApagadaNaoConta() = runTest {
+        val ciclo = viagemNoBanco()
+        check(
+            banco().cicloDao().atualizar(
+                ciclo.copy(deletadoEm = Instant.parse("2026-12-01T00:00:00Z")),
+                userId,
+            ),
+        )
+        val viagens = repositorio().observarViagens().first()
+        assertTrue(viagens.isEmpty())
+        assertNull(ViagemDoDia.viagemEDia(LocalDate.of(2026, 11, 14), viagens, fuso))
+    }
+
+    /** Viagem de outro usuário não conta: o banco só entrega a do logado. */
+    @Test fun viagemEDiaViagemDeOutroUsuarioNaoConta() = runTest {
+        viagemNoBanco(userId = "u2")
+        val viagens = repositorio().observarViagens().first()
+        assertTrue(viagens.isEmpty())
+        assertNull(ViagemDoDia.viagemEDia(LocalDate.of(2026, 11, 14), viagens, fuso))
+    }
+
+    /** A data cai dentro da viagem e devolve o dia vivo daquela data. */
+    @Test fun viagemEDiaDentroDaViagemDevolveODia() = runTest {
+        viagemNoBanco()
+        val viagens = repositorio().observarViagens().first()
+        val destino = ViagemDoDia.viagemEDia(LocalDate.of(2026, 11, 14), viagens, fuso)
+        assertEquals(viagens.single().id, destino?.viagem?.id)
+        assertEquals(LocalDate.of(2026, 11, 14), destino?.dia?.data)
+    }
+
+    /** Sobreposição: a que começou primeiro (`comecouAntes` — como `cicloDoInicio`). */
+    @Test fun viagemEDiaSobreposicaoEscolheAQueComecouPrimeiro() {
+        val primeira = viagemDeTeste(ida = LocalDate.of(2026, 11, 10), volta = LocalDate.of(2026, 11, 15))
+        val depois = viagemDeTeste(ida = LocalDate.of(2026, 11, 12), volta = LocalDate.of(2026, 11, 20))
+        val destino = ViagemDoDia.viagemEDia(LocalDate.of(2026, 11, 13), listOf(depois, primeira), fuso)
+        assertEquals(primeira.id, destino?.viagem?.id)
+        assertEquals(LocalDate.of(2026, 11, 13), destino?.dia?.data)
+    }
+
+    // MARK: - `lancar` (§10.3)
+
+    /** Toque duplo em "Lançar": o `id` fora da fila vira no-op — sem gasto duplicado. */
+    @Test fun lancarComItemForaDaFilaNaoGrava() = runTest {
+        viagemNoBanco()
+        val viagens = repositorio().observarViagens().first()
+        val item = compra() // nunca entrou na fila
+        val destino = ViagemDoDia.viagemEDia(item.recebidaEm.comoLocalDate(fuso), viagens, fuso)!!
+
+        ViagemDoDia.lancar(item, destino.dia, repositorio(), fila) { false }
+
+        assertEquals(0, banco().gastoDao().listarDoDia(destino.dia.id, userId).size)
+    }
+
+    /** "Lançar" grava o gasto e tira o item da fila **depois** do save; `criadoEm` é o `recebidaEm`. */
+    @Test fun lancarRemoveODepoisDoSave() = runTest {
+        val ciclo = viagemNoBanco()
+        val recebida = Instant.parse("2026-11-14T14:32:00Z")
+        val item = compra(valor = BigDecimal("30"), recebidaEm = recebida)
+        fila.adicionar(item)
+        val repo = repositorio()
+        val viagens = repo.observarViagens().first()
+        val destino = ViagemDoDia.viagemEDia(recebida.comoLocalDate(fuso), viagens, fuso)!!
+
+        ViagemDoDia.lancar(item, destino.dia, repo, fila) { false }
+
+        assertTrue(fila.ler(userId).isEmpty())
+        val gastos = banco().gastoDao().listarDoDia(destino.dia.id, userId)
+        assertEquals(1, gastos.size)
+        assertEquals(0, BigDecimal("30").compareTo(gastos.single().valor))
+        assertEquals("Padaria", gastos.single().titulo)
+        // `criadoEm` é quando a compra aconteceu, não quando foi lançada.
+        assertEquals(recebida, gastos.single().criadoEm)
+        assertEquals(
+            0,
+            BigDecimal("30").compareTo(banco().cicloDao().buscar(ciclo.id, userId)!!.gastoTotal),
+        )
+    }
+
+    /** Falhou a gravação (dia que não existe no banco): o item fica na fila. */
+    @Test fun lancarQueFalhaMantemOItem() = runTest {
+        val item = compra()
+        fila.adicionar(item)
+        val diaInexistente = Dia(
+            id = UUID.randomUUID(), backendId = null,
+            data = item.recebidaEm.comoLocalDate(fuso),
+            saldo = BigDecimal.ZERO, gastos = emptyList(),
+        )
+        try {
+            ViagemDoDia.lancar(item, diaInexistente, repositorio(), fila) { false }
+            fail("lancar num dia inexistente tinha que falhar")
+        } catch (e: Exception) { /* esperado */ }
+
+        assertEquals(1, fila.ler(userId).size)
+        assertEquals(0, banco().contar("gasto"))
+    }
+
+    /** Sem espaço (banco só em memória): recusa **antes** de gravar e sem tirar da fila. */
+    @Test fun lancarSemEspacoNaoGravaNemTira() = runTest {
+        viagemNoBanco()
+        val item = compra()
+        fila.adicionar(item)
+        val destino = ViagemDoDia.viagemEDia(
+            item.recebidaEm.comoLocalDate(fuso),
+            repositorio().observarViagens().first(),
+            fuso,
+        )!!
+
+        try {
+            ViagemDoDia.lancar(item, destino.dia, repositorio(), fila) { true }
+            fail("lancar sem espaço tinha que lançar SemEspaco")
+        } catch (e: ErroCompraSemViagem.SemEspaco) {
+            assertEquals("Sem espaço no celular; libere espaço e lance de novo.", e.message)
+        }
+
+        assertEquals(1, fila.ler(userId).size)
+        assertEquals(0, banco().contar("gasto"))
+    }
+
+    /** O valor vai e volta como texto no JSON, sem perder casas ("43.10" não vira 43.1). */
+    @Test fun valorVoltaSemPerderCasas() {
+        val item = compra(valor = BigDecimal("43.10"))
+        fila.adicionar(item)
+        val lida = ComprasAguardandoViagem(arquivo).ler(userId).single()
+        assertEquals("43.10", lida.valor.toPlainString())
+        assertTrue(arquivo.readText().contains("\"valor\":\"43.10\""))
+    }
+}

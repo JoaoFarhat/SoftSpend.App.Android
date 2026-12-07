@@ -40,8 +40,10 @@ object ApagarDadosLocais {
      * - os relatórios exportados no Fechar viagem (`cacheDir/relatorios/`,
      *   fase 4e): têm dado financeiro e só existem enquanto a folha de
      *   compartilhar precisa deles;
-     * - as notas cifradas dele (`noBackupFilesDir/comprovantes/<userId>/`) e a
-     *   pasta `cacheDir/camera/` (fase 5a). A chave do Keystore fica.
+     * - as notas cifradas dele (`noBackupFilesDir/comprovantes/<userId>/`), a
+     *   pasta `cacheDir/camera/` (fase 5a) e as compras da fila "sem viagem"
+     *   dele (`noBackupFilesDir/compras-aguardando-viagem.json`, fase 5e). A
+     *   chave do Keystore fica.
      *
      * [banco] é preguiçoso: abrir o banco não é motivo para deixar as
      * preferências e o cofre para trás. Falha numa parte não impede as
@@ -80,12 +82,15 @@ object ApagarDadosLocais {
 
     /**
      * As notas cifradas do [userId] (`noBackupFilesDir/comprovantes/<userId>/`,
-     * fase 5a) e a pasta `cacheDir/camera/`. A pasta de notas de outra conta do
-     * aparelho fica, e a chave do Keystore também (outra conta pode ter notas).
+     * fase 5a), a pasta `cacheDir/camera/` e as compras da fila "sem viagem"
+     * dele (`noBackupFilesDir/compras-aguardando-viagem.json`, fase 5e). O que
+     * é de outra conta do aparelho fica, e a chave do Keystore também (outra
+     * conta pode ter notas).
      */
     private fun apagarNotas(contexto: Context, userId: String) {
         runCatching { NotasCifradas.apagarDoUsuario(contexto.noBackupFilesDir, userId) }
         runCatching { File(contexto.cacheDir, PASTA_CAMERA).deleteRecursively() }
+        runCatching { ComprasAguardandoViagem.removerDoUsuario(contexto.noBackupFilesDir, userId) }
     }
 
     /** Todas as SharedPreferences do app, em commit síncrono: exclusão de

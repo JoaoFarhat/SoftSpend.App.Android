@@ -7,6 +7,7 @@ import br.com.softspend.app.network.MonitorDeRede
 import br.com.softspend.app.services.ApagarDadosLocais
 import br.com.softspend.app.services.ArmazemDeChaveKeystore
 import br.com.softspend.app.services.AuthService
+import br.com.softspend.app.services.ComprasAguardandoViagem
 import br.com.softspend.app.services.ComprovanteCrypto
 import br.com.softspend.app.services.EnvioDeComprovanteDoAparelho
 import br.com.softspend.app.services.NotasCifradas
@@ -48,6 +49,15 @@ class SoftSpendApp : Application() {
         NotasCifradas(noBackupFilesDir, ComprovanteCrypto(ArmazemDeChaveKeystore()))
     }
 
+    /**
+     * A fila "sem viagem" (fase 5e, docs/comprovante-android.md §10): JSON em
+     * `noBackupFilesDir/compras-aguardando-viagem.json`. A fase 5 não a
+     * alimenta — nenhum caminho chama `adicionar` até a fase 6.
+     */
+    val filaCompras: ComprasAguardandoViagem by lazy {
+        ComprasAguardandoViagem(File(noBackupFilesDir, ComprasAguardandoViagem.NOME_ARQUIVO))
+    }
+
     /** O `NetworkMonitor.shared` do iOS (`NWPathMonitor` aqui vira um `ConnectivityManager.NetworkCallback`). */
     val monitorDeRede: MonitorDeRede by lazy { MonitorDeRede(this) }
 
@@ -73,6 +83,7 @@ class SoftSpendApp : Application() {
             estaConectado = { monitorDeRede.isConnected },
             contexto = this,
             notas = notas,
+            filaCompras = filaCompras,
         )
     }
 
