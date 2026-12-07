@@ -6,6 +6,7 @@ import androidx.room.Insert
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
+import java.time.Instant
 import java.util.UUID
 
 // Os DAOs do banco no aparelho (docs/sync-android.md §2.6). Tudo `suspend`
@@ -125,6 +126,23 @@ abstract class CicloDao {
 
     // endregion
 
+    // region Limpeza de mortos (fase 3c, docs/sync-android.md §5). 'synced' é o SyncStatus.SYNCED.valor.
+
+    /**
+     * Apaga de vez as viagens mortas: `deletadoEm` mais velho que [limite] e já
+     * `synced` (o `DELETE` já subiu). A cascata leva dias e gastos dela.
+     * Viagem apagada e **não enviada** nunca entra aqui, por mais velha que seja.
+     */
+    @Query(
+        """
+        DELETE FROM ciclo
+        WHERE userId = :userId AND syncStatusRaw = 'synced' AND deletadoEm IS NOT NULL AND deletadoEm < :limite
+        """,
+    )
+    abstract suspend fun apagarMortos(userId: String, limite: Instant): Int
+
+    // endregion
+
     @Insert
     protected abstract suspend fun inserirLinha(ciclo: CicloSoftex)
 
@@ -214,6 +232,24 @@ abstract class DiaDao {
         """,
     )
     abstract suspend fun listarComErro(userId: String, erro: String): List<DiaSoftex>
+
+    // endregion
+
+    // region Limpeza de mortos (fase 3c, docs/sync-android.md §5).
+
+    /**
+     * Apaga de vez os dias mortos: `deletadoEm` mais velho que [limite] e já
+     * `synced`, de viagem do usuário (a viagem morta já levou os dela pela
+     * cascata). A cascata leva os gastos deles.
+     */
+    @Query(
+        """
+        DELETE FROM dia
+        WHERE syncStatusRaw = 'synced' AND deletadoEm IS NOT NULL AND deletadoEm < :limite
+          AND cicloId IN (SELECT id FROM ciclo WHERE userId = :userId)
+        """,
+    )
+    abstract suspend fun apagarMortos(userId: String, limite: Instant): Int
 
     // endregion
 
@@ -341,6 +377,24 @@ abstract class GastoDao {
         """,
     )
     abstract suspend fun listarComErro(userId: String, erro: String): List<GastosDia>
+
+    // endregion
+
+    // region Limpeza de mortos (fase 3c, docs/sync-android.md §5).
+
+    /**
+     * Apaga de vez os gastos mortos: `deletadoEm` mais velho que [limite] e já
+     * `synced`, de dia e viagem do usuário (os de pai morto já saíram pela
+     * cascata). Gasto apagado e **não enviado** nunca entra aqui.
+     */
+    @Query(
+        """
+        DELETE FROM gasto
+        WHERE syncStatusRaw = 'synced' AND deletadoEm IS NOT NULL AND deletadoEm < :limite
+          AND diaId IN (SELECT dia.id FROM dia JOIN ciclo ON ciclo.id = dia.cicloId WHERE ciclo.userId = :userId)
+        """,
+    )
+    abstract suspend fun apagarMortos(userId: String, limite: Instant): Int
 
     // endregion
 

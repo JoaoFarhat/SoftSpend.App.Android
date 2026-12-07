@@ -10,7 +10,8 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
- * O manifesto final só pode pedir INTERNET e fica com o backup desligado
+ * O manifesto final só pode pedir INTERNET e ACCESS_NETWORK_STATE (a consulta
+ * de conectividade do `MonitorDeRede`, fase 3c) e fica com o backup desligado
  * (`allowBackup="false"` + regras de extração vazias).
  */
 @RunWith(RobolectricTestRunner::class)
@@ -30,7 +31,10 @@ class ManifestTest {
             .filterNot { it.endsWith(".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION") }
             .toSet()
 
-        assertEquals(setOf("android.permission.INTERNET"), pedidas)
+        assertEquals(
+            setOf("android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"),
+            pedidas,
+        )
     }
 
     @Test fun backupDesligado() {

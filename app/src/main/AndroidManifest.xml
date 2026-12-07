@@ -3,6 +3,9 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- A consulta de conectividade (MonitorDeRede → ConnectivityManager) que
+         guarda o gatilho "a rede voltou" do sync. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <application
         android:name=".app.SoftSpendApp"

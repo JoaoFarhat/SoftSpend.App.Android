@@ -43,6 +43,12 @@ object Rotas {
 fun NavegacaoApp(
     authService: AuthService,
     navController: NavHostController = rememberNavController(),
+    /**
+     * Os gatilhos do sync quando "inicio" aparece com sessão (docs/sync-android.md
+     * §5 — o `onAppear` do `MainView` do iOS): o `configure` dispara o
+     * `sync(forcar = true)` com conexão e a limpeza apaga os registros mortos.
+     */
+    aoAbrirComSessao: suspend () -> Unit = {},
 ) {
     val estado by authService.estado.collectAsState()
     // O destino inicial já nasce certo: sessão salva entra direto em "inicio".
@@ -113,6 +119,7 @@ fun NavegacaoApp(
             RedefinirSenhaView(vm = vm, aoVoltar = { navController.popBackStack() })
         }
         composable(Rotas.INICIO) {
+            LaunchedEffect(Unit) { aoAbrirComSessao() }
             InicioView(aoPerfil = { navController.navigate(Rotas.PERFIL) })
         }
         composable(Rotas.PERFIL) {

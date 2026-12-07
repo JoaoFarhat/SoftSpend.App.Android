@@ -14,6 +14,7 @@ import br.com.softspend.app.network.CofreDeTokensNoCofre
 import br.com.softspend.app.network.CofreKeystore
 import br.com.softspend.app.network.NetworkManager
 import br.com.softspend.app.network.RedefinicaoSenhaAPI
+import br.com.softspend.app.network.SyncApi
 import br.com.softspend.app.network.ResultadoGravacaoToken
 import java.net.SocketException
 import java.net.SocketTimeoutException
@@ -81,6 +82,10 @@ class AuthService(
     /** Rotas `/auth/senha/…` da sessão (a redefinição de senha usa). Em
      *  produção é o mesmo `NetworkManager`; nos testes, uma API falsa. */
     val apiDeSessao: RedefinicaoSenhaAPI,
+    /** As rotas `/ciclos`, `/dias` e `/gastos` do sync (o `SyncManager` da
+     *  fase 3c as usa). Em produção é o mesmo `NetworkManager`; `null` nos
+     *  testes que não chegam até o sync. */
+    val apiDeSync: SyncApi? = null,
     private val entrarNoServidor: suspend (LoginRequest) -> AuthResponse,
     private val registrarNoServidor: suspend (RegisterRequest) -> AuthResponse,
     private val deletarContaNoServidor: suspend () -> Unit,
@@ -344,6 +349,7 @@ class AuthService(
                 usuario = UsuarioSalvo(contexto),
                 tokens = tokens,
                 apiDeSessao = rede,
+                apiDeSync = rede,
                 entrarNoServidor = { dados -> rede.login(dados) },
                 registrarNoServidor = { dados -> rede.register(dados) },
                 deletarContaNoServidor = { rede.deleteAccount() },

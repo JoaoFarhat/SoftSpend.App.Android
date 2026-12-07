@@ -13,7 +13,11 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             SoftSpendTema {
-                NavegacaoApp(authService = (application as SoftSpendApp).authService)
+                val app = application as SoftSpendApp
+                NavegacaoApp(
+                    authService = app.authService,
+                    aoAbrirComSessao = { app.prepararSync() },
+                )
             }
         }
     }
