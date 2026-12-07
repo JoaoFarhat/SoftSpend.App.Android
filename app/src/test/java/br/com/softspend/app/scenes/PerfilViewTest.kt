@@ -1,0 +1,233 @@
+package br.com.softspend.app.scenes
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import br.com.softspend.app.models.AuthResponse
+import br.com.softspend.app.network.APIError
+import br.com.softspend.app.network.CofreDeTokensFalso
+import br.com.softspend.app.network.FakeRedefinicaoSenhaAPI
+import br.com.softspend.app.services.AuthService
+import br.com.softspend.app.services.GuardaUsuarioEmMemoria
+import br.com.softspend.app.services.TemaEmMemoria
+import br.com.softspend.app.tema.PreferenciaTema
+import br.com.softspend.app.tema.SoftSpendTema
+import br.com.softspend.app.viewmodels.PerfilViewModel
+import kotlinx.coroutines.CompletableDeferred
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * Perfil e ajustes de verdade (docs/telas-android.md §7.8, §9.10–§9.12):
+ * conta (nome, e-mail, senha oculta), Tema, Sobre, "Sair da conta" (logout
+ * imediato, desligado durante a exclusão) e "Excluir conta" com a mesma
+ * confirmação do iOS.
+ */
+@RunWith(RobolectricTestRunner::class)
+// O build roda em Java 17; o SDK 36 do targetSdk pediria Java 21 no Robolectric.
+@Config(sdk = [34])
+class PerfilViewTest {
+
+    @get:Rule val regra = createComposeRule()
+
+    private val respostaAuth = AuthResponse(
+        id = "u1", nome = "Teste", username = "u1", email = "u1@x.com",
+        accessToken = "access-teste", refreshToken = "refresh-teste",
+        expiresIn = 3600, tokenType = "bearer",
+    )
+
+    private inner class Bancada {
+        val cofre = CofreDeTokensFalso(access = null, refresh = null)
+        val usuario = GuardaUsuarioEmMemoria()
+        val revogadas = mutableListOf<String>()
+        val dadosApagados = mutableListOf<String>()
+        var deletarConta: suspend () -> Unit = {}
+        val tema = TemaEmMemoria()
+
+        val auth = AuthService(
+            usuario = usuario,
+            tokens = cofre,
+            apiDeSessao = FakeRedefinicaoSenhaAPI(),
+            entrarNoServidor = { respostaAuth },
+            registrarNoServidor = { respostaAuth },
+            deletarContaNoServidor = { deletarConta() },
+            apagarDadosLocais = { dadosApagados.add(it) },
+            lerRefreshTokenParaRevogar = { cofre.refreshToken },
+            descartarTokensEmMemoria = {},
+            revogarSessaoNoServidor = { revogadas.add(it) },
+            registrar = {},
+        )
+    }
+
+    /** AuthService já logado (login de verdade nas costuras falsas). */
+    private fun logado(): Bancada {
+        val b = Bancada()
+        kotlinx.coroutines.runBlocking { b.auth.login("u1@x.com", "senha") }
+        return b
+    }
+
+    private fun desenhar(b: Bancada, fontScale: Float = 1f): PerfilViewModel {
+        val vm = PerfilViewModel(b.auth, b.tema)
+        regra.setContent {
+            SoftSpendTema {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                    PerfilView(vm = vm, aoVoltar = {})
+                }
+            }
+        }
+        regra.waitForIdle()
+        return vm
+    }
+
+    private val ehCabecalho = SemanticsMatcher("é cabeçalho") { it.config.getOrNull(SemanticsProperties.Heading) != null }
+
+    @Test fun mostraNomeEmailESenhaOculta() {
+        val b = logado()
+        desenhar(b)
+
+        regra.onNode(hasText("Perfil e ajustes") and ehCabecalho).assertIsDisplayed()
+        // Nome e e-mail aparecem duas vezes: no cabeçalho e nas linhas.
+        regra.onAllNodesWithText("Teste").assertCountEquals(2)
+        regra.onAllNodesWithText("u1@x.com").assertCountEquals(2)
+        // A senha é lida como "oculta" (nunca os pontinhos).
+        regra.onNodeWithContentDescription("Senha, oculta").performScrollTo().assertIsDisplayed()
+        regra.onNode(hasText("Conta") and ehCabecalho).assertIsDisplayed()
+    }
+
+    @Test fun preferenciasESobreComOsTextosDoIOS() {
+        val b = logado()
+        desenhar(b)
+
+        regra.onNode(hasText("Preferências") and ehCabecalho).performScrollTo().assertIsDisplayed()
+        regra.onNodeWithContentDescription("Tema, Automático").performScrollTo().assertIsDisplayed()
+        regra.onNode(hasText("Sobre") and ehCabecalho).performScrollTo().assertIsDisplayed()
+        regra.onNodeWithText("Termos de Uso").performScrollTo().assertIsDisplayed()
+        regra.onNodeWithText("Política de Privacidade").performScrollTo().assertIsDisplayed()
+        regra.onNodeWithText("Suporte").performScrollTo().assertIsDisplayed()
+        regra.onNodeWithText("Termos, privacidade e ajuda abrem no navegador.").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun trocarOTemaValeNaHora() {
+        val b = logado()
+        desenhar(b)
+
+        regra.onNodeWithContentDescription("Tema, Automático").performScrollTo().performClick()
+        regra.onNodeWithText("Escuro").performClick()
+        regra.waitForIdle()
+
+        assertEquals(PreferenciaTema.escuro, b.tema.tema.value)
+        regra.onNodeWithContentDescription("Tema, Escuro").assertIsDisplayed()
+    }
+
+    @Test fun sairDaContaDeslogaNaHora() {
+        val b = logado()
+        desenhar(b)
+
+        regra.onNodeWithText("Sair da conta").performScrollTo().performClick()
+        regra.waitForIdle()
+
+        assertFalse(b.auth.autenticado)
+        assertEquals(listOf("refresh-teste"), b.revogadas)
+    }
+
+    @Test fun excluirContaPedeAConfirmacaoDoIOS() {
+        val b = logado()
+        desenhar(b)
+
+        regra.onNodeWithText("Excluir conta").performScrollTo().performClick()
+
+        regra.onNodeWithText("Excluir conta permanentemente?").assertIsDisplayed()
+        regra.onNodeWithText(
+            "Todos os seus dados, ciclos e gastos serão apagados. Esta ação não pode ser desfeita.\n\n" +
+                "Excluir a conta não cancela uma assinatura da Play Store.",
+        ).assertIsDisplayed()
+        regra.onNodeWithText("Excluir minha conta").assertIsDisplayed()
+        regra.onNodeWithText("Cancelar").assertIsDisplayed()
+        // Ainda logado: a exclusão só sai pela ação destrutiva.
+        assertTrue(b.auth.autenticado)
+    }
+
+    @Test fun excluirConfirmadoApagaOsDadosLocaisESai() {
+        val b = logado()
+        desenhar(b)
+
+        regra.onNodeWithText("Excluir conta").performScrollTo().performClick()
+        regra.onNodeWithText("Excluir minha conta").performClick()
+        regra.waitUntil(5_000) { !b.auth.autenticado }
+        regra.waitForIdle()
+
+        assertEquals(listOf("u1"), b.dadosApagados)
+        assertTrue(b.revogadas.isEmpty())
+    }
+
+    /** Correção (2) da revisão da 2c. */
+    @Test fun sairDaContaDesligadoDuranteAExclusao() {
+        val b = logado()
+        val servidor = CompletableDeferred<Unit>()
+        b.deletarConta = { servidor.await() }
+        desenhar(b)
+
+        regra.onNodeWithText("Excluir conta").performScrollTo().performClick()
+        regra.onNodeWithText("Excluir minha conta").performClick()
+        regra.waitUntil(5_000) { b.auth.carregando }
+        regra.waitForIdle()
+
+        regra.onNodeWithText("Sair da conta").performScrollTo().assertIsNotEnabled()
+        servidor.complete(Unit)
+        regra.waitUntil(5_000) { !b.auth.autenticado }
+    }
+
+    @Test fun excluirComFalhaNoServidorMostraOAlertaEContinuaLogado() {
+        val b = logado()
+        b.deletarConta = {
+            throw APIError.ServerError("Não foi possível excluir a conta agora.", "req-1", 500)
+        }
+        desenhar(b)
+
+        regra.onNodeWithText("Excluir conta").performScrollTo().performClick()
+        regra.onNodeWithText("Excluir minha conta").performClick()
+        regra.waitUntil(5_000) { b.auth.mensagemDeErro != null }
+        regra.waitForIdle()
+
+        regra.onNodeWithText("Erro ao excluir conta").assertIsDisplayed()
+        regra.onNodeWithText("Não foi possível excluir a conta agora.").assertIsDisplayed()
+        regra.onNodeWithText("ID: req-1").assertDoesNotExist()
+        assertTrue(b.auth.autenticado)
+        assertTrue(b.dadosApagados.isEmpty())
+
+        // "OK" fecha o alerta e limpa o erro.
+        regra.onNodeWithText("OK").performClick()
+        regra.waitForIdle()
+        regra.onNodeWithText("Erro ao excluir conta").assertDoesNotExist()
+    }
+
+    @Test fun fonte200PorCentoNaoEncolheToque() {
+        val b = logado()
+        desenhar(b, fontScale = 2f)
+        regra.onAllNodes(hasClickAction()).fetchSemanticsNodes().forEach { n ->
+            val h = with(regra.density) { n.size.height.toDp() }
+            assert(h >= 48.dp) { "Alvo de toque com $h de altura (< 48dp): $n" }
+        }
+    }
+}
