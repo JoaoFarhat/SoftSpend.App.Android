@@ -109,7 +109,8 @@ object TextosFatura {
     const val SENHA_INCORRETA = "Senha incorreta. Tente de novo — ela vai só na requisição e não é guardada."
     const val SENHA_ROTULO = "Senha do PDF"
     const val PRONTO_TITULO = "Fatura importada"
-    const val PRONTO_RODAPE = "Os gastos novos aparecem na viagem com os outros; o selo \"Na fatura\" confirma o vínculo."
+    /** O iOS fala do selo "Na fatura", que nenhuma tela mostra; aqui só o que acontece (§9.4). */
+    const val PRONTO_RODAPE = "Os gastos novos aparecem na viagem com os outros; o vínculo com a fatura foi registrado."
     const val ERRO_TITULO = "Não foi dessa vez"
     const val SEM_VENCIMENTO = "O arquivo não trouxe o vencimento da fatura — informe a data para importar."
     const val NENHUMA_COMPRA = "Nenhuma compra foi lida deste arquivo."
