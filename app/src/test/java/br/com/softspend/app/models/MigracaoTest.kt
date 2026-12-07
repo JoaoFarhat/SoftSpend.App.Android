@@ -9,10 +9,12 @@ import java.util.UUID
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -113,6 +115,34 @@ class MigracaoTest {
             assertEquals(BigDecimal("6.0529"), banco.gastoDao().buscar(gastoId, "u1")!!.cotacao)
         } finally {
             banco.close()
+        }
+    }
+
+    /**
+     * As 4 colunas de moeda do formato V2 do iOS estão no esquema exportado
+     * (docs/paridade-android.md §6.2): `moeda` com padrão `'BRL'` na `ciclo`
+     * e `moedaOriginal`/`valorOriginal`/`cotacao` na `gasto`. Guarda contra
+     * tirar uma por engano — o que o iOS faz com o teste de fidelidade do V1
+     * congelado.
+     */
+    @Test fun esquemaExportadoTemAsQuatroColunas() {
+        val entidades = schema(1)["entities"]!!.jsonArray.map { it.jsonObject }
+        fun coluna(tabela: String, nome: String) = entidades
+            .single { it["tableName"]!!.jsonPrimitive.content == tabela }["fields"]!!.jsonArray
+            .map { it.jsonObject }
+            .firstOrNull { it["columnName"]!!.jsonPrimitive.content == nome }
+
+        val moeda = coluna("ciclo", "moeda")
+        assertNotNull("coluna ciclo.moeda no esquema", moeda)
+        assertEquals("TEXT", moeda!!["affinity"]!!.jsonPrimitive.content)
+        assertEquals(true, moeda["notNull"]!!.jsonPrimitive.boolean)
+        assertEquals("'BRL'", moeda["defaultValue"]!!.jsonPrimitive.content)
+
+        for (nome in listOf("moedaOriginal", "valorOriginal", "cotacao")) {
+            val coluna = coluna("gasto", nome)
+            assertNotNull("coluna gasto.$nome no esquema", coluna)
+            assertEquals("TEXT", coluna!!["affinity"]!!.jsonPrimitive.content)
+            assertNull("gasto.$nome é opcional (§6.1)", coluna["notNull"])
         }
     }
 
