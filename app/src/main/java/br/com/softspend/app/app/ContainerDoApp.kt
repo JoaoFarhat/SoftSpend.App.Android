@@ -9,6 +9,7 @@ import br.com.softspend.app.models.BancoLocal
 import br.com.softspend.app.models.SoftSpendDatabase
 import br.com.softspend.app.network.ListasAPI
 import br.com.softspend.app.services.AuthService
+import br.com.softspend.app.services.AvisosDeDiaria
 import br.com.softspend.app.services.ComprasAguardandoViagem
 import br.com.softspend.app.services.GuardaTema
 import br.com.softspend.app.services.NotasCifradas
@@ -51,6 +52,8 @@ class ContainerDoApp(
     val notas: NotasCifradas? = null,
     /** A fila "sem viagem" (fase 5e); `null` nos testes que não a usam. */
     val filaCompras: ComprasAguardandoViagem? = null,
+    /** O aviso de diária (fase 6a); `null` nos testes que não o usam. */
+    val avisos: AvisosDeDiaria? = null,
 ) {
     private var bancoCache: SoftSpendDatabase? = null
     var semEspacoNoDisco: Boolean = false
@@ -126,7 +129,7 @@ class ContainerDoApp(
                 modelClass.isAssignableFrom(NovaViagemViewModel::class.java) ->
                     NovaViagemViewModel(repositorio, relogio, extras.createSavedStateHandle()) as T
                 modelClass.isAssignableFrom(LancarGastoViewModel::class.java) ->
-                    LancarGastoViewModel(repositorio, relogio, extras.createSavedStateHandle()) as T
+                    LancarGastoViewModel(repositorio, relogio, extras.createSavedStateHandle(), avisos) as T
                 modelClass.isAssignableFrom(DetalheGastoViewModel::class.java) ->
                     DetalheGastoViewModel(repositorio, extras.createSavedStateHandle()) as T
                 modelClass.isAssignableFrom(TodosGastosViewModel::class.java) ->
@@ -145,7 +148,7 @@ class ContainerDoApp(
                         salvo = extras.createSavedStateHandle(),
                     ) as T
                 modelClass.isAssignableFrom(PerfilViewModel::class.java) ->
-                    PerfilViewModel(authService, guardaTema) as T
+                    PerfilViewModel(authService, guardaTema, avisos) as T
                 else -> throw IllegalArgumentException("ViewModel desconhecido: $modelClass")
             }
         }

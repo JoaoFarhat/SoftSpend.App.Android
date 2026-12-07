@@ -6,6 +6,10 @@
     <!-- A consulta de conectividade (MonitorDeRede → ConnectivityManager) que
          guarda o gatilho "a rede voltou" do sync. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Aviso de diária (fase 6a): notificação local ao salvar um gasto de
+         hoje. No Android 13+ é pedida uma vez só, no primeiro aviso, pela
+         MainActivity. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:name=".app.SoftSpendApp"

@@ -1,5 +1,6 @@
 package br.com.softspend.app.viewmodels
 
+import android.util.Log
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -11,6 +12,7 @@ import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.diaDeHoje
 import br.com.softspend.app.models.diasValidos
 import br.com.softspend.app.models.faixaDaDiaria
+import br.com.softspend.app.services.AvisosDeDiaria
 import br.com.softspend.app.services.ErroSemEspaco
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.Repositorio
@@ -21,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -56,8 +59,10 @@ data class EstadoLancarGasto(
  */
 class LancarGastoViewModel(
     private val repositorio: Repositorio,
-    relogio: RelogioDoDia,
+    private val relogio: RelogioDoDia,
     private val salvo: SavedStateHandle,
+    /** O aviso de diária (fase 6a); `null` nos testes que não o usam. */
+    private val avisos: AvisosDeDiaria? = null,
 ) : ViewModel() {
 
     private val cicloId: UUID? = uuid(salvo.get<String>(ARG_CICLO_ID))
@@ -124,11 +129,33 @@ class LancarGastoViewModel(
                 return@launch
             }
             limparSalvo()
+            avisarSeForDeHoje(diaId)
             _estado.update { it.copy(rascunho = it.rascunho.copy(salvando = false), concluido = true) }
         }
     }
 
     // MARK: Privado
+
+    /**
+     * O aviso de diária (docs/open-finance-e-atalhos-android.md §3.2): só
+     * quando o dia do gasto é hoje, com a viagem relida do repositório
+     * **depois** da gravação. Falha aqui não desfaz nem esconde o salvamento.
+     */
+    private suspend fun avisarSeForDeHoje(diaId: UUID) {
+        val avisos = avisos ?: return
+        val id = cicloId ?: return
+        try {
+            val hoje = relogio.hoje.value
+            val viagem = repositorio.observarViagem(id).first() ?: return
+            if (viagem.dias.firstOrNull { it.id == diaId }?.data != hoje) return
+            avisos.verificar(viagem, hoje)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Sem texto do gasto no log.
+            Log.w(TAG, "aviso de diária: falhou (${e::class.simpleName})")
+        }
+    }
 
     private fun aoMudarViagem(viagem: Viagem?, hoje: LocalDate) {
         var rascunho = _estado.value.rascunho
@@ -221,6 +248,8 @@ class LancarGastoViewModel(
         const val ARG_GASTO_ID = "gastoId"
 
         const val FALHA_AO_SALVAR = "Não foi possível salvar o gasto. Tente novamente."
+
+        private const val TAG = "LancarGasto"
 
         private const val K_TITULO = "rascunho_titulo"
         private const val K_VALOR = "rascunho_valor"

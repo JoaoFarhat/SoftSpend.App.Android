@@ -7,10 +7,13 @@ import br.com.softspend.app.network.MonitorDeRede
 import br.com.softspend.app.services.ApagarDadosLocais
 import br.com.softspend.app.services.ArmazemDeChaveKeystore
 import br.com.softspend.app.services.AuthService
+import br.com.softspend.app.services.AvisosDeDiaria
+import br.com.softspend.app.services.AvisosSalvos
 import br.com.softspend.app.services.ComprasAguardandoViagem
 import br.com.softspend.app.services.ComprovanteCrypto
 import br.com.softspend.app.services.EnvioDeComprovanteDoAparelho
 import br.com.softspend.app.services.NotasCifradas
+import br.com.softspend.app.services.NotificacoesDoAparelho
 import br.com.softspend.app.services.PastaDeRelatorios
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.SyncManager
@@ -32,6 +35,8 @@ class SoftSpendApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // O canal "Avisos de diária" (fase 6a): sem ele a notificação não aparece.
+        notificacoes.criarCanal()
         // Relatório que sobrou de uma exportação anterior (o app foi fechado
         // com a folha aberta): dado financeiro não fica no cache (§7.4). A
         // pasta da câmera do sistema (comprovante em texto puro) também sai.
@@ -71,6 +76,22 @@ class SoftSpendApp : Application() {
         )
     }
 
+    /** Canal, envio e permissão das notificações (fase 6a); a `MainActivity` liga o pedido. */
+    val notificacoes: NotificacoesDoAparelho by lazy { NotificacoesDoAparelho(this) }
+
+    /**
+     * O aviso de diária (fase 6a, docs/open-finance-e-atalhos-android.md §3):
+     * a espera pela permissão roda no escopo do app, não no da tela que salvou.
+     */
+    val avisosDeDiaria: AvisosDeDiaria by lazy {
+        AvisosDeDiaria(
+            guarda = AvisosSalvos(this),
+            notificador = notificacoes,
+            permissao = notificacoes,
+            escopo = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+        )
+    }
+
     /** O "hoje" do app (docs/telas-android.md §2.2): único, lido por todos os ViewModels. */
     val relogio: RelogioDoDia by lazy { RelogioDoDia() }
 
@@ -84,6 +105,7 @@ class SoftSpendApp : Application() {
             contexto = this,
             notas = notas,
             filaCompras = filaCompras,
+            avisos = avisosDeDiaria,
         )
     }
 
