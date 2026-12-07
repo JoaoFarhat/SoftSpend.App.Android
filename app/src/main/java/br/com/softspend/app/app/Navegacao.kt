@@ -48,6 +48,7 @@ import br.com.softspend.app.models.textoAlteracoesAguardando
 import br.com.softspend.app.scenes.DetalheGastoView
 import br.com.softspend.app.scenes.DetalheViagemView
 import br.com.softspend.app.scenes.FecharViagemView
+import br.com.softspend.app.scenes.ImportarFaturaView
 import br.com.softspend.app.scenes.InicioView
 import br.com.softspend.app.scenes.LancarGastoView
 import br.com.softspend.app.scenes.LoginView
@@ -63,6 +64,7 @@ import br.com.softspend.app.viewmodels.AbasViewModel
 import br.com.softspend.app.viewmodels.DetalheGastoViewModel
 import br.com.softspend.app.viewmodels.DetalheViagemViewModel
 import br.com.softspend.app.viewmodels.FecharViagemViewModel
+import br.com.softspend.app.viewmodels.ImportarFaturaViewModel
 import br.com.softspend.app.viewmodels.InicioViewModel
 import br.com.softspend.app.viewmodels.LancarGastoViewModel
 import br.com.softspend.app.viewmodels.NovaViagemViewModel
@@ -92,9 +94,12 @@ object Rotas {
     const val VIAGEM = "viagem/{cicloId}"
     const val TODOS_GASTOS = "todos_gastos?filtro={filtro}&cicloId={cicloId}"
     const val GASTO = "gasto/{gastoId}"
-    const val LANCAR = "lancar/{cicloId}"
+    /** "+"/"Lançar sem foto" abre `lancar/{id}`; "Fotografar comprovante" abre `lancar/{id}?comFoto=true`. */
+    const val LANCAR = "lancar/{cicloId}?comFoto={comFoto}"
     const val LANCAR_EDITAR = "lancar/{cicloId}/{gastoId}"
     const val FECHAR_VIAGEM = "fechar_viagem/{cicloId}"
+    /** "Importar fatura do cartão" do menu da viagem: tela cheia, sem a barra de abas. */
+    const val IMPORTAR_FATURA = "importar_fatura/{cicloId}"
 
     /** Grafos das abas (uma pilha por aba). */
     const val ABA_INICIO = "aba_inicio"
@@ -115,7 +120,10 @@ private enum class Aba(val titulo: String, val grafo: String, val raiz: String, 
 
 /** Rotas "fullScreenCover" do iOS: escondem a barra de abas. */
 private fun escondeAbas(rota: String?): Boolean =
-    rota != null && (rota.startsWith("nova_viagem") || rota.startsWith("editar_viagem") || rota.startsWith("lancar"))
+    rota != null && (
+        rota.startsWith("nova_viagem") || rota.startsWith("editar_viagem") || rota.startsWith("lancar") ||
+            rota.startsWith("importar_fatura")
+        )
 
 /**
  * A raiz do app: sem sessão abre "entrar"; com sessão, a área com abas. Se a
@@ -373,9 +381,13 @@ private fun NavGraphBuilder.telasCompartilhadas(
         LarguraDaTela { DetalheGastoView(vm = vm, aoVoltar = voltar, irPara = irPara) }
     }
     // Lançar / editar gasto: tela cheia sem a barra (`escondeAbas`); fechar = voltar, sem perguntar.
+    // Com foto: consentimento → câmera → confirmar (docs/comprovante-android.md §8.2).
     composable(
         route = Rotas.LANCAR,
-        arguments = listOf(navArgument(LancarGastoViewModel.ARG_CICLO_ID) { type = NavType.StringType }),
+        arguments = listOf(
+            navArgument(LancarGastoViewModel.ARG_CICLO_ID) { type = NavType.StringType },
+            navArgument(LancarGastoViewModel.ARG_COM_FOTO) { type = NavType.BoolType; defaultValue = false },
+        ),
     ) {
         val vm: LancarGastoViewModel = viewModel(factory = fabrica)
         LancarGastoView(vm = vm, aoVoltar = voltar)
@@ -396,6 +408,13 @@ private fun NavGraphBuilder.telasCompartilhadas(
     ) {
         val vm: FecharViagemViewModel = viewModel(factory = fabrica)
         LarguraDaTela { FecharViagemView(vm = vm, aoVoltar = voltar, irPara = irPara) }
+    }
+    composable(
+        route = Rotas.IMPORTAR_FATURA,
+        arguments = listOf(navArgument(ImportarFaturaViewModel.ARG_CICLO_ID) { type = NavType.StringType }),
+    ) {
+        val vm: ImportarFaturaViewModel = viewModel(factory = fabrica)
+        ImportarFaturaView(vm = vm, aoFechar = voltar)
     }
     composable(Rotas.PERFIL) {
         val vm: PerfilViewModel = viewModel(factory = fabrica)

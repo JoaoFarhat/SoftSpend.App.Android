@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,6 +16,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -30,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -42,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.softspend.app.componentes.AlertaPendencia
 import br.com.softspend.app.componentes.AvatarIniciais
+import br.com.softspend.app.componentes.BotaoCircular
 import br.com.softspend.app.componentes.BotaoPrincipal
 import br.com.softspend.app.componentes.BotaoSecundario
 import br.com.softspend.app.componentes.CartaoPassagem
@@ -210,9 +215,10 @@ fun InicioView(
                                 }
                             }
                             Spacer(Modifier.weight(1f))
-                            BotaoPrincipal(
-                                "Lançar sem foto",
-                                onClick = { irPara("lancar/${estado.viagem!!.id}") },
+                            val cicloId = estado.viagem!!.id
+                            BotoesDeLancar(
+                                aoFotografar = { irPara("lancar/$cicloId?comFoto=true") },
+                                aoLancarSemFoto = { irPara("lancar/$cicloId") },
                                 modifier = Modifier.padding(top = Espaco.g),
                             )
                         }
@@ -238,6 +244,40 @@ fun InicioView(
     }
 
     DialogoDeErro(erro = estado.erro, aoFechar = { vm.erroLido() })
+}
+
+/** Acima disto a letra não cabe com os dois botões lado a lado: passam para coluna. */
+private const val ESCALA_DA_COLUNA = 1.3f
+
+/** Abaixo desta largura "Fotografar comprovante" não cabe ao lado do "+" (celular de 320 dp). */
+private val LARGURA_DA_LINHA = 340.dp
+
+/**
+ * O rodapé da viagem em andamento (o `botoesRodape` do iOS, docs/comprovante-android.md
+ * §8.5): "Fotografar comprovante" (principal) e o "+" redondo "Lançar sem foto"
+ * lado a lado; com fonte grande (ou tela estreita), em coluna, e o "+" vira a
+ * pílula com o texto.
+ */
+@Composable
+private fun BotoesDeLancar(aoFotografar: () -> Unit, aoLancarSemFoto: () -> Unit, modifier: Modifier = Modifier) {
+    val escala = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        if (escala > ESCALA_DA_COLUNA || maxWidth < LARGURA_DA_LINHA) {
+            Column(verticalArrangement = Arrangement.spacedBy(Espaco.p), modifier = Modifier.fillMaxWidth()) {
+                BotaoPrincipal("Fotografar comprovante", onClick = aoFotografar)
+                BotaoSecundario("Lançar sem foto", onClick = aoLancarSemFoto, icone = Icons.Filled.Add)
+            }
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Espaco.p),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                BotaoPrincipal("Fotografar comprovante", onClick = aoFotografar, modifier = Modifier.weight(1f))
+                BotaoCircular(Icons.Filled.Add, rotulo = "Lançar sem foto", onClick = aoLancarSemFoto)
+            }
+        }
+    }
 }
 
 /** Topo: `SimboloBilhete` + "SoftSpend" (cabeçalho) e o avatar do menu da conta. */

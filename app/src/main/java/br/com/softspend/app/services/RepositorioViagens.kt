@@ -10,6 +10,7 @@ import br.com.softspend.app.models.Dia
 import br.com.softspend.app.models.DiaSoftex
 import br.com.softspend.app.models.DiaSoftexResponse
 import br.com.softspend.app.models.EstadoDaLeitura
+import br.com.softspend.app.models.ExpenseTransactionMatchResponse
 import br.com.softspend.app.models.Gasto
 import br.com.softspend.app.models.GastoComViagem
 import br.com.softspend.app.models.GastosDia
@@ -88,6 +89,20 @@ interface Repositorio {
 
     /** Abre a nota guardada no aparelho; `null` se o gasto não tem nota local. */
     suspend fun lerComprovante(gastoId: UUID): ResultadoLeitura?
+
+    /**
+     * O selo do Open Finance no gasto (o `aplicarOpenFinanceStatus` do
+     * `GastosDia` do iOS), achado pelo [gastoBackendId] em **qualquer** viagem
+     * do usuário (a conciliação do servidor é do usuário inteiro). Sem
+     * [status], volta a `PENDENTE`; sem [match], os campos do vínculo ficam
+     * vazios (o `limparOpenFinanceMatch`). Não mexe no estado de envio.
+     * `false` = nenhum gasto com esse `backendId` no aparelho.
+     */
+    suspend fun aplicarOpenFinanceStatus(
+        gastoBackendId: Long,
+        status: String?,
+        match: ExpenseTransactionMatchResponse?,
+    ): Boolean
 }
 
 /**
@@ -242,6 +257,9 @@ class RepositorioViagens(
         id = id, backendId = backendId, diaId = diaId, titulo = titulo, valor = valor,
         categoria = categoria, criadoEm = criadoEm, syncStatus = syncStatus, syncError = syncError,
         comprovanteAnexado = temComprovanteValido, syncErrorDaViagem = erroDaViagem,
+        comprovantePdf = comprovanteMime == NotaFiscal.MIME_PDF ||
+            (comprovanteDataCriptografado == null && comprovanteUrl?.contains(".pdf") == true),
+        comprovanteUrl = comprovanteUrl,
     )
 
     // MARK: Atualizar (leitura do resumo)
@@ -757,6 +775,33 @@ class RepositorioViagens(
         val userId = usuarioAtual() ?: return null
         val ponteiro = gastoDao.buscar(gastoId, userId)?.comprovanteDataCriptografado ?: return null
         return exigirNotas().ler(userId, ponteiro)
+    }
+
+    override suspend fun aplicarOpenFinanceStatus(
+        gastoBackendId: Long,
+        status: String?,
+        match: ExpenseTransactionMatchResponse?,
+    ): Boolean {
+        val userId = usuarioAtual() ?: return false
+        var aplicou = false
+        banco.withTransaction {
+            // Duplicatas antigas (mesmo `backendId`) recebem o mesmo selo.
+            for (gasto in gastoDao.listarPorBackendId(gastoBackendId, userId)) {
+                val atualizado = gasto.copy(
+                    openFinanceStatusRaw = status ?: GastosDia.OPEN_FINANCE_STATUS_PADRAO,
+                    openFinanceMatchBackendId = match?.id,
+                    openFinanceTransactionBackendId = match?.cartaoTransacaoId,
+                    openFinanceProviderTransactionId = match?.providerTransactionId,
+                    openFinanceTransactionDescription = match?.transactionDescription,
+                    openFinanceTransactionAmount = match?.transactionAmount,
+                    openFinanceTransactionDate = match?.transactionDate,
+                    openFinanceMatchScore = match?.score,
+                    openFinanceMatchConfirmed = match?.confirmedByUser ?: false,
+                )
+                if (gastoDao.atualizar(atualizado, userId)) aplicou = true
+            }
+        }
+        return aplicou
     }
 
     private fun exigirNotas(): NotasCifradas =

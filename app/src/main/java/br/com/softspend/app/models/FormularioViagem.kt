@@ -67,12 +67,6 @@ data class FormularioViagem(
 ) {
     enum class Campo { TOTAL, DIARIA }
 
-    /** Campo que segura um erro de validação (e recebe o foco na tela). */
-    enum class CampoErro { DESTINO, IDA, VOLTA, TOTAL }
-
-    /** O problema que impede salvar: a frase do aviso e o campo do foco. */
-    data class ErroDeValidacao(val campo: CampoErro, val mensagem: String)
-
     /** Dias da viagem contando a ida e a volta; 0 se a volta é antes da ida. */
     val dias: Int get() = maxOf(0, ChronoUnit.DAYS.between(ida, volta).toInt() + 1)
 
@@ -104,40 +98,29 @@ data class FormularioViagem(
         }
 
     /** Primeiro problema que impede salvar; `null` quando pode salvar. */
-    val erroDeValidacao: ErroDeValidacao?
+    val erro: String?
         get() {
-            if (destino.isBlank()) return ErroDeValidacao(CampoErro.DESTINO, "Informe o destino")
-            if (dias < 1) return ErroDeValidacao(CampoErro.VOLTA, "A volta precisa ser no dia da ida ou depois")
+            if (destino.isBlank()) return "Informe o destino"
+            if (dias < 1) return "A volta precisa ser no dia da ida ou depois"
             val total = this.total
-            if (total == null || total.signum() <= 0) {
-                return ErroDeValidacao(CampoErro.TOTAL, "Informe o total ou a diária")
-            }
+            if (total == null || total.signum() <= 0) return "Informe o total ou a diária"
             // Acima do teto o servidor devolve 422 e a viagem ficava tentando subir
             // para sempre. A diária digitada vira o total (diária × dias): basta
             // conferir os dois campos como lidos.
             if (total > LimiteValor.MAXIMO || (diaria ?: BigDecimal.ZERO) > LimiteValor.MAXIMO) {
-                return ErroDeValidacao(CampoErro.TOTAL, LimiteValor.MENSAGEM)
+                return LimiteValor.MENSAGEM
             }
             // Na edição a janela só barra a data que mudou.
             val janela = intervaloDatas
-            if (dataMudadaForaDaJanela(ida, idaOriginal, janela)) {
-                return ErroDeValidacao(CampoErro.IDA, "Escolha datas até $ANOS_PERMITIDOS anos antes ou depois de hoje")
-            }
-            if (dataMudadaForaDaJanela(volta, voltaOriginal, janela)) {
-                return ErroDeValidacao(CampoErro.VOLTA, "Escolha datas até $ANOS_PERMITIDOS anos antes ou depois de hoje")
+            if (dataMudadaForaDaJanela(ida, idaOriginal, janela) || dataMudadaForaDaJanela(volta, voltaOriginal, janela)) {
+                return "Escolha datas até $ANOS_PERMITIDOS anos antes ou depois de hoje"
             }
             // Diária que arredonda a 0,00 o servidor recusa (`gt=0`).
             if (ValoresViagem.diaria(total, dias) < CENTAVO) {
-                return ErroDeValidacao(CampoErro.TOTAL, "A diária ficaria abaixo de R$ 0,01. Aumente o total ou encurte a viagem")
+                return "A diária ficaria abaixo de R$ 0,01. Aumente o total ou encurte a viagem"
             }
             return null
         }
-
-    /** A frase do [erroDeValidacao] (o aviso perto do botão); `null` quando pode salvar. */
-    val erro: String? get() = erroDeValidacao?.mensagem
-
-    /** O campo do [erroDeValidacao], que recebe o foco; `null` quando pode salvar. */
-    val campoErro: CampoErro? get() = erroDeValidacao?.campo
 
     fun editarTotal(texto: String): FormularioViagem =
         copy(totalTexto = limpar(texto), ultimoEditado = Campo.TOTAL).recalcularDiaria()

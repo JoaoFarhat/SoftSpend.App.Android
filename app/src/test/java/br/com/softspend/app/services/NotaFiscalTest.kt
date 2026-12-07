@@ -76,13 +76,13 @@ class NotaFiscalTest {
     // region codificar
 
     @Test fun imagemQueCabeSaiComQualidade95SemReduzir() {
-        // 900 × 900 em 95: 7,7 MB, abaixo dos 9 MB (1000 × 1000 dava 9,5 MB e não cabia).
-        val imagem = ImagemFalsa(900, 900)
+        // 1000 × 1000 com divisor 11: ~8,6 MB em q95 — cabe nos 9 MiB de uma vez.
+        val imagem = ImagemFalsa(1000, 1000, divisor = 11)
 
         val dados = NotaFiscal.codificar(imagem)
 
         assertNotNull(dados)
-        assertEquals(listOf("jpeg 900x900 q95"), imagem.registro)
+        assertEquals(listOf("jpeg 1000x1000 q95"), imagem.registro)
     }
 
     /** Não cabe: desce a qualidade 95 → 80 → 65 → 50 → 40 e só então reduz a resolução em 0,75 até caber. */

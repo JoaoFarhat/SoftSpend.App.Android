@@ -94,7 +94,11 @@ internal class FakeRepositorioViagens : Repositorio {
     /** O que [lerComprovante] devolve (a fase 5c troca). */
     var leituraDoComprovante: ResultadoLeitura? = null
 
+    /** Com valor, o próximo `anexarComprovante` falha com ele (a edição já gravou: `FalhaComprovante`). */
+    var erroAoAnexar: Exception? = null
+
     override suspend fun anexarComprovante(gastoId: UUID, bytes: ByteArray, mime: String) {
+        erroAoAnexar?.let { erroAoAnexar = null; throw it }
         falharSePreciso()
         comprovantesAnexados += gastoId.toString() to mime
     }
@@ -105,6 +109,29 @@ internal class FakeRepositorioViagens : Repositorio {
     }
 
     override suspend fun lerComprovante(gastoId: UUID): ResultadoLeitura? = leituraDoComprovante
+
+    /** O selo do Open Finance aplicado por `backendId` (o último ganha), como o `GastosDia` do iOS guardaria. */
+    data class SeloOpenFinance(val status: String, val matchBackendId: Long?, val confirmado: Boolean)
+    val selosOpenFinance = mutableMapOf<Long, SeloOpenFinance>()
+
+    /** `backendId`s que existem "no aparelho" (o teste põe os dos gastos já lançados). */
+    val backendIdsLocais = mutableSetOf<Long>()
+
+    override suspend fun aplicarOpenFinanceStatus(
+        gastoBackendId: Long,
+        status: String?,
+        match: br.com.softspend.app.models.ExpenseTransactionMatchResponse?,
+    ): Boolean {
+        val existe = gastoBackendId in backendIdsLocais ||
+            viagens.value.any { v -> v.dias.any { d -> d.gastos.any { it.backendId == gastoBackendId } } }
+        if (!existe) return false
+        selosOpenFinance[gastoBackendId] = SeloOpenFinance(
+            status = status ?: br.com.softspend.app.models.GastosDia.OPEN_FINANCE_STATUS_PADRAO,
+            matchBackendId = match?.id,
+            confirmado = match?.confirmedByUser ?: false,
+        )
+        return true
+    }
     override suspend fun editarGasto(gastoId: UUID, diaId: UUID, titulo: String, valor: BigDecimal, categoria: Categoria) {
         segurarEscrita?.await()
         falharSePreciso()
@@ -154,9 +181,12 @@ internal fun gastoDeTeste(
     diaId: UUID,
     criadoEm: Instant = Instant.parse("2026-07-21T16:42:00Z"),
     comComprovante: Boolean = true,
+    comprovantePdf: Boolean = false,
+    comprovanteUrl: String? = null,
     syncStatus: SyncStatus = SyncStatus.SYNCED,
 ) = br.com.softspend.app.models.Gasto(
     id = UUID.randomUUID(), backendId = null, diaId = diaId, titulo = titulo, valor = valor,
     categoria = Categoria.ALIMENTACAO, criadoEm = criadoEm, syncStatus = syncStatus, syncError = null,
     comprovanteAnexado = comComprovante, syncErrorDaViagem = null,
+    comprovantePdf = comprovantePdf, comprovanteUrl = comprovanteUrl,
 )

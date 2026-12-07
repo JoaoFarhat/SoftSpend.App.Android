@@ -6,7 +6,6 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -18,7 +17,6 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
-import br.com.softspend.app.models.FormularioViagem
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.RelogioDoDia
@@ -110,20 +108,6 @@ class NewCicloViewTest {
         regra.onNodeWithText("Criar viagem").performClick()
         regra.waitForIdle()
         regra.onNodeWithText("Informe o destino").performScrollTo().assertIsDisplayed()
-    }
-
-    /** Erro de data: o foco vai ao campo da data, pelo enum — não pela frase (§8). */
-    @Test fun erroDeDataPoeOFocoNaData() {
-        val vm = nova()
-        desenhar(vm)
-        vm.mudarDestino("Recife, PE")
-        vm.mudarVolta(d(4)) // volta antes da ida (5)
-        regra.onNodeWithText("Criar viagem").performClick()
-        regra.waitForIdle()
-
-        assertEquals(FormularioViagem.CampoErro.VOLTA, vm.estado.value.campoErro)
-        assertEquals("A volta precisa ser no dia da ida ou depois", vm.estado.value.erroSalvar)
-        regra.onNode(hasContentDescription("Volta, 4 de julho")).assertIsFocused()
     }
 
     @Test fun digitarADiariaCalculaOTotal() {

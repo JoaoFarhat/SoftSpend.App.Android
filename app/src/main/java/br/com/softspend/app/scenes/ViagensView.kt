@@ -353,6 +353,10 @@ fun DetalheViagemView(
                         onClick = { menuAberto = false; irPara("lancar/${viagem.id}") },
                     )
                     DropdownMenuItem(
+                        text = { Text("Importar fatura do cartão") },
+                        onClick = { menuAberto = false; irPara("importar_fatura/${viagem.id}") },
+                    )
+                    DropdownMenuItem(
                         text = { Text("Fechar viagem e PDF") },
                         onClick = { menuAberto = false; irPara("fechar_viagem/${viagem.id}") },
                     )

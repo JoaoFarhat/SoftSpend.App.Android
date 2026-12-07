@@ -5,6 +5,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -92,6 +93,42 @@ class InicioViewTest {
         regra.onNodeWithText("Ainda dá para gastar hoje").assertIsDisplayed()
         regra.onNodeWithText("Hoje").performScrollTo().assertIsDisplayed()
         regra.onNodeWithText("Nenhum gasto hoje").performScrollTo().assertIsDisplayed()
+        regra.onNodeWithText("Fotografar comprovante").performScrollTo().assertIsDisplayed()
+        regra.onNode(lancarSemFoto).performScrollTo().assertIsDisplayed()
+    }
+
+    /** "Lançar sem foto": o "+" redondo (rótulo) lado a lado, ou a pílula com o texto em coluna. */
+    private val lancarSemFoto =
+        (hasText("Lançar sem foto") or hasContentDescription("Lançar sem foto")) and hasClickAction()
+
+    /** Os dois botões do iOS (docs/comprovante-android.md §8.5): com foto abre a câmera, o "+" abre direto o confirmar. */
+    @Test fun duranteOsDoisBotoesAbremOLancar() {
+        val repo = FakeRepositorioViagens()
+        val viagem = viagemDeTeste(ida = LocalDate.of(2026, 7, 1), volta = LocalDate.of(2026, 7, 10))
+        repo.viagens.value = listOf(viagem)
+        val destinos = mutableListOf<String>()
+        desenhar(vm(repo, 5)) { destinos += it }
+        regra.onNodeWithText("Fotografar comprovante").performScrollTo().performClick()
+        regra.onNode(lancarSemFoto).performScrollTo().performClick()
+        assert(destinos == listOf("lancar/${viagem.id}?comFoto=true", "lancar/${viagem.id}")) { destinos.toString() }
+    }
+
+    /** Celular largo: o "+" redondo ao lado, só com o rótulo do TalkBack. */
+    @Config(sdk = [34], qualifiers = "w411dp-h891dp")
+    @Test fun celularLargoPoeOMaisRedondoAoLado() {
+        val repo = FakeRepositorioViagens()
+        repo.viagens.value = listOf(viagemDeTeste(ida = LocalDate.of(2026, 7, 1), volta = LocalDate.of(2026, 7, 10)))
+        desenhar(vm(repo, 5))
+        regra.onNode(hasContentDescription("Lançar sem foto") and hasClickAction()).performScrollTo().assertIsDisplayed()
+        assert(regra.onAllNodes(hasText("Lançar sem foto")).fetchSemanticsNodes().isEmpty())
+    }
+
+    /** Fonte grande: os dois botões em coluna, e o "+" vira a pílula com o texto. */
+    @Test fun fonteGrandePoeOsBotoesEmColuna() {
+        val repo = FakeRepositorioViagens()
+        repo.viagens.value = listOf(viagemDeTeste(ida = LocalDate.of(2026, 7, 1), volta = LocalDate.of(2026, 7, 10)))
+        desenhar(vm(repo, 5), fontScale = 1.5f)
+        regra.onNodeWithText("Fotografar comprovante").performScrollTo().assertIsDisplayed()
         regra.onNodeWithText("Lançar sem foto").performScrollTo().assertIsDisplayed()
     }
 
@@ -143,6 +180,7 @@ class InicioViewTest {
         val repo = FakeRepositorioViagens()
         repo.viagens.value = listOf(viagemDeTeste(ida = LocalDate.of(2026, 7, 1), volta = LocalDate.of(2026, 7, 10)))
         desenhar(vm(repo, 5), fontScale = 2f)
+        regra.onNodeWithText("Fotografar comprovante").performScrollTo().assertIsDisplayed()
         regra.onNodeWithText("Lançar sem foto").performScrollTo().assertIsDisplayed()
         // Varre os alvos de toque: rola cada um para a área visível e confere os 48dp.
         val total = regra.onAllNodes(hasClickAction()).fetchSemanticsNodes().size

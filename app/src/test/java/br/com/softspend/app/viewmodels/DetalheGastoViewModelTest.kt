@@ -1,8 +1,13 @@
 package br.com.softspend.app.viewmodels
 
+import android.graphics.Bitmap
+import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
+import br.com.softspend.app.models.ResultadoComprovante
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.services.FakeRepositorioViagens
+import br.com.softspend.app.services.NotaFiscal
+import br.com.softspend.app.services.ResultadoLeitura
 import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
 import java.math.BigDecimal
@@ -23,32 +28,60 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
- * §9.6 de `docs/telas-android.md`: gasto apagado em outro aparelho com a tela
- * aberta vira "Gasto não encontrado"; apagar com falha mostra "Não deu certo";
- * apagar pede confirmação e não apaga duas vezes.
+ * §9.6 de `docs/telas-android.md` e §8.4 de `docs/comprovante-android.md`: gasto
+ * apagado em outro aparelho com a tela aberta vira "Gasto não encontrado";
+ * apagar pede confirmação e não apaga duas vezes; o bloco da nota cobre a nota
+ * local, o PDF, a foto do servidor, a ilegível e a indisponível; anexar, trocar,
+ * remover e descartar falam com o repositório e falham no "Não deu certo".
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 @OptIn(ExperimentalCoroutinesApi::class)
 class DetalheGastoViewModelTest {
 
     private val scheduler = TestCoroutineScheduler()
+    private val dispatcher = StandardTestDispatcher(scheduler)
     private val repo = FakeRepositorioViagens()
 
-    @Before fun preparar() = Dispatchers.setMain(StandardTestDispatcher(scheduler))
+    @Before fun preparar() = Dispatchers.setMain(dispatcher)
     @After fun limpar() = Dispatchers.resetMain()
 
     private fun d(n: Int) = LocalDate.of(2026, 7, n)
 
-    private fun viagemComGasto(): Pair<Viagem, UUID> {
+    private val bitmap = Bitmap.createBitmap(40, 60, Bitmap.Config.ARGB_8888)
+
+    private fun viagemComGasto(
+        comprovantePdf: Boolean = false,
+        comprovanteUrl: String? = null,
+    ): Pair<Viagem, UUID> {
         val base = viagemDeTeste(ida = d(1), volta = d(3))
-        val gasto = gastoDeTeste(titulo = "Almoço", valor = BigDecimal("80"), diaId = base.dias[1].id)
+        val gasto = gastoDeTeste(
+            titulo = "Almoço", valor = BigDecimal("80"), diaId = base.dias[1].id,
+            comprovantePdf = comprovantePdf, comprovanteUrl = comprovanteUrl,
+        )
         return base.copy(dias = base.dias.map { if (it.id == gasto.diaId) it.copy(gastos = listOf(gasto)) else it }) to gasto.id
     }
 
-    private fun abrir(gastoId: UUID): DetalheGastoViewModel =
-        DetalheGastoViewModel(repo, SavedStateHandle(mapOf(DetalheGastoViewModel.ARG_GASTO_ID to gastoId.toString())))
-            .also { scheduler.advanceUntilIdle() }
+    private fun abrir(
+        gastoId: UUID,
+        baixarFoto: suspend (String) -> ByteArray? = { null },
+        abrirArquivo: suspend (Uri) -> NotaFiscal.Arquivo = { NotaFiscal.Arquivo.Erro(NotaFiscal.ERRO_LER) },
+    ): DetalheGastoViewModel =
+        DetalheGastoViewModel(
+            repo,
+            SavedStateHandle(mapOf(DetalheGastoViewModel.ARG_GASTO_ID to gastoId.toString())),
+            lerNotaSalva = { repo.lerComprovante(it) },
+            abrirArquivo = abrirArquivo,
+            decodificar = { bitmap },
+            baixarFoto = baixarFoto,
+            codificar = { byteArrayOf(9) },
+            trabalho = dispatcher,
+        ).also { scheduler.advanceUntilIdle() }
 
     @Test fun mostraOGastoComODiaEAViagem() {
         val (viagem, id) = viagemComGasto()
@@ -139,5 +172,193 @@ class DetalheGastoViewModelTest {
         repo.segurarEscrita!!.complete(Unit)
         scheduler.advanceUntilIdle()
         assertEquals(1, repo.gastosApagados.size)
+    }
+
+    // MARK: A nota do bloco do topo (§8.4)
+
+    @Test fun notaLocalQueAbreViraFotoLocal() {
+        val (viagem, id) = viagemComGasto()
+        repo.viagens.value = listOf(viagem)
+        repo.leituraDoComprovante = ResultadoLeitura.Aberta(byteArrayOf(1, 2, 3))
+        val e = abrir(id).estado.value
+        assertTrue(e.nota is EstadoNotaDetalhe.FotoLocal)
+        assertEquals(bitmap, (e.nota as EstadoNotaDetalhe.FotoLocal).imagem)
+    }
+
+    @Test fun notaPdfViraCaixaPdf() {
+        val (viagem, id) = viagemComGasto(comprovantePdf = true)
+        repo.viagens.value = listOf(viagem)
+        repo.leituraDoComprovante = ResultadoLeitura.Aberta(byteArrayOf(1, 2, 3))
+        assertEquals(EstadoNotaDetalhe.Pdf, abrir(id).estado.value.nota)
+    }
+
+    @Test fun notaQueNaoAbreViraIlegivel() {
+        val (viagem, id) = viagemComGasto()
+        repo.viagens.value = listOf(viagem)
+        repo.leituraDoComprovante = ResultadoLeitura.NaoAbre
+        assertEquals(EstadoNotaDetalhe.Ilegivel, abrir(id).estado.value.nota)
+    }
+
+    @Test fun notaIndisponivelViraIndisponivel() {
+        val (viagem, id) = viagemComGasto()
+        repo.viagens.value = listOf(viagem)
+        repo.leituraDoComprovante = ResultadoLeitura.Indisponivel(IllegalStateException("ocupado"))
+        assertEquals(EstadoNotaDetalhe.Indisponivel, abrir(id).estado.value.nota)
+    }
+
+    @Test fun semComprovanteViraSemComprovante() {
+        val (viagem, id) = viagemComGasto()
+        repo.viagens.value = listOf(
+            viagem.copy(
+                dias = viagem.dias.map { d ->
+                    d.copy(gastos = d.gastos.map { it.copy(comprovanteAnexado = false) })
+                },
+            ),
+        )
+        assertEquals(EstadoNotaDetalhe.SemComprovante, abrir(id).estado.value.nota)
+    }
+
+    /** A `comprovanteUrl` sem nota local baixa uma vez só e fica em memória. */
+    @Test fun fotoDoServidorBaixaUmaVez() {
+        val (viagem, id) = viagemComGasto(comprovanteUrl = "https://x/c.jpg")
+        repo.viagens.value = listOf(viagem)
+        repo.leituraDoComprovante = null
+        var chamadas = 0
+        val vm = abrir(id, baixarFoto = { chamadas++; byteArrayOf(4, 5, 6) })
+
+        val n = vm.estado.value.nota as EstadoNotaDetalhe.FotoServidor
+        assertEquals(bitmap, n.imagem)
+        assertEquals(1, chamadas)
+
+        // Uma nova emissão do mesmo gasto não baixa de novo (cache em memória).
+        repo.viagens.value = repo.viagens.value.map { it.copy(periodo = "x") }
+        scheduler.advanceUntilIdle()
+        assertEquals(1, chamadas)
+        assertTrue(vm.estado.value.nota is EstadoNotaDetalhe.FotoServidor)
+    }
+
+    @Test fun fotoDoServidorQueFalhaViraIcone() {
+        val (viagem, id) = viagemComGasto(comprovanteUrl = "https://x/c.jpg")
+        repo.viagens.value = listOf(viagem)
+        repo.leituraDoComprovante = null
+        val vm = abrir(id, baixarFoto = { null })
+        val n = vm.estado.value.nota as EstadoNotaDetalhe.FotoServidor
+        assertNull(n.imagem)
+        assertTrue(n.falhou)
+    }
+
+    /** A nota abre mas não decodifica e não tem URL do servidor: ícone de "doc com imagem". */
+    @Test fun notaSemImagemNemUrlViraSemImagem() {
+        val (viagem, id) = viagemComGasto()
+        repo.viagens.value = listOf(viagem)
+        repo.leituraDoComprovante = ResultadoLeitura.Aberta(byteArrayOf(1))
+        val vm = DetalheGastoViewModel(
+            repo,
+            SavedStateHandle(mapOf(DetalheGastoViewModel.ARG_GASTO_ID to id.toString())),
+            lerNotaSalva = { repo.lerComprovante(it) },
+            decodificar = { null },
+            trabalho = dispatcher,
+        )
+        scheduler.advanceUntilIdle()
+        assertEquals(EstadoNotaDetalhe.SemImagem, vm.estado.value.nota)
+    }
+
+    // MARK: Anexar / trocar / remover / descartar
+
+    @Test fun receberFotoAnexaEmJpeg() {
+        val (viagem, id) = viagemComGasto()
+        repo.viagens.value = listOf(viagem)
+        val vm = abrir(id)
+        vm.receberComprovante(ResultadoComprovante.Foto(bitmap))
+        scheduler.advanceUntilIdle()
+        assertEquals(listOf(id.toString() to NotaFiscal.MIME_JPEG), repo.comprovantesAnexados)
+        assertNull(vm.estado.value.erro)
+    }
+
+    @Test fun receberArquivoPdfAnexaComoPdf() {
+        val (viagem, id) = viagemComGasto()
+        repo.viagens.value = listOf(viagem)
+        val vm = abrir(id, abrirArquivo = { NotaFiscal.Arquivo.Pdf(byteArrayOf(7)) })
+        vm.receberComprovante(ResultadoComprovante.Arquivo(Uri.parse("content://x/nota.pdf")))
+        scheduler.advanceUntilIdle()
+        assertEquals(listOf(id.toString() to NotaFiscal.MIME_PDF), repo.comprovantesAnexados)
+    }
+
+    @Test fun arquivoQueNaoAbreMostraAFrase() {
+        val (viagem, id) = viagemComGasto()
+        repo.viagens.value = listOf(viagem)
+        val vm = abrir(id, abrirArquivo = { NotaFiscal.Arquivo.Erro("O PDF passou de 10 MB.") })
+        vm.receberComprovante(ResultadoComprovante.Arquivo(Uri.parse("content://x/nota.pdf")))
+        scheduler.advanceUntilIdle()
+        assertEquals("Não deu certo", vm.estado.value.erro?.titulo)
+        assertEquals("O PDF passou de 10 MB.", vm.estado.value.erro?.mensagem)
+        assertTrue(repo.comprovantesAnexados.isEmpty())
+    }
+
+    @Test fun anexarComFalhaMostraNaoDeuCerto() {
+        val (viagem, id) = viagemComGasto()
+        repo.viagens.value = listOf(viagem)
+        val vm = abrir(id)
+        repo.erroAoAnexar = IllegalStateException("falhou")
+        vm.receberComprovante(ResultadoComprovante.Foto(bitmap))
+        scheduler.advanceUntilIdle()
+        assertEquals("Não foi possível anexar o comprovante. Tente novamente.", vm.estado.value.erro?.mensagem)
+    }
+
+    @Test fun removerComprovanteChamaORepositorio() {
+        val (viagem, id) = viagemComGasto()
+        repo.viagens.value = listOf(viagem)
+        val vm = abrir(id)
+        vm.removerComprovante()
+        scheduler.advanceUntilIdle()
+        assertEquals(listOf(id), repo.comprovantesRemovidos)
+    }
+
+    @Test fun removerComFalhaMostraNaoDeuCerto() {
+        val (viagem, id) = viagemComGasto()
+        repo.viagens.value = listOf(viagem)
+        val vm = abrir(id)
+        repo.erroNaProximaEscrita = IllegalStateException("falhou")
+        vm.removerComprovante()
+        scheduler.advanceUntilIdle()
+        assertEquals("Não foi possível remover o comprovante. Tente novamente.", vm.estado.value.erro?.mensagem)
+    }
+
+    @Test fun descartarPedeConfirmacao() {
+        val (viagem, id) = viagemComGasto()
+        repo.viagens.value = listOf(viagem)
+        repo.leituraDoComprovante = ResultadoLeitura.NaoAbre
+        val vm = abrir(id)
+        vm.pedirDescarte()
+        assertTrue(vm.estado.value.confirmandoDescarte)
+        assertTrue(repo.comprovantesRemovidos.isEmpty())
+
+        vm.cancelarDescarte()
+        assertFalse(vm.estado.value.confirmandoDescarte)
+        assertTrue(repo.comprovantesRemovidos.isEmpty())
+    }
+
+    @Test fun descartarConfirmadoRemoveANota() {
+        val (viagem, id) = viagemComGasto()
+        repo.viagens.value = listOf(viagem)
+        repo.leituraDoComprovante = ResultadoLeitura.NaoAbre
+        val vm = abrir(id)
+        vm.pedirDescarte()
+        vm.confirmarDescarte()
+        scheduler.advanceUntilIdle()
+        assertFalse(vm.estado.value.confirmandoDescarte)
+        assertEquals(listOf(id), repo.comprovantesRemovidos)
+    }
+
+    @Test fun descartarComFalhaMostraAFrase() {
+        val (viagem, id) = viagemComGasto()
+        repo.viagens.value = listOf(viagem)
+        repo.leituraDoComprovante = ResultadoLeitura.NaoAbre
+        val vm = abrir(id)
+        repo.erroNaProximaEscrita = IllegalStateException("falhou")
+        vm.pedirDescarte()
+        vm.confirmarDescarte()
+        scheduler.advanceUntilIdle()
+        assertEquals("Não foi possível descartar a nota. Tente novamente.", vm.estado.value.erro?.mensagem)
     }
 }

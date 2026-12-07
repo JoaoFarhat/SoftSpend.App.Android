@@ -7,6 +7,10 @@ import br.com.softspend.app.models.CampoRecusado
 import br.com.softspend.app.models.CicloCreateRequest
 import br.com.softspend.app.models.CicloResponse
 import br.com.softspend.app.models.CicloUpdateRequest
+import br.com.softspend.app.models.CreditCardBillDetailResponse
+import br.com.softspend.app.models.ExpenseTransactionMatchResponse
+import br.com.softspend.app.models.FaturaLida
+import br.com.softspend.app.services.ArquivoFatura
 import br.com.softspend.app.models.DiaLoteRequest
 import br.com.softspend.app.models.DiaSoftexResponse
 import br.com.softspend.app.models.EsqueciSenhaRequest
@@ -240,7 +244,7 @@ class NetworkManager(
     private val dormir: suspend (Duration) -> Unit = { delay(it) },
     private val registrar: (String) -> Unit = { Log.i(TAG, it) },
     private val despachante: CoroutineDispatcher = Dispatchers.IO,
-) : RedefinicaoSenhaAPI, SyncApi, ListasAPI, ExportarAPI, ExtracaoAPI {
+) : RedefinicaoSenhaAPI, SyncApi, ListasAPI, ExportarAPI, ExtracaoAPI, FaturaApi {
     private val baseUrl = baseUrl.trimEnd('/')
     private val refresher = TokenRefresher()
 
@@ -622,6 +626,42 @@ class NetworkManager(
 
     // endregion
 
+    // region Fatura importada por arquivo (`FaturaApi`, docs/comprovante-android.md §9.1)
+    //
+    // O log leva só método, caminho e status (o `executar`): nem a senha do
+    // PDF, nem o nome do arquivo, nem o conteúdo.
+
+    override suspend fun lerFatura(
+        arquivo: ByteArray,
+        nomeArquivo: String,
+        tipo: ArquivoFatura.Tipo,
+        senha: String?,
+        cicloId: Long?,
+    ): FaturaLida {
+        val pedido = montarPedido("/api/faturas/ler", "POST", corpoPronto = corpoDaFatura(arquivo, nomeArquivo, tipo, senha, cicloId))
+        return decodificar(FaturaLida.serializer(), executar(pedido, cliente = clienteUpload))
+    }
+
+    override suspend fun gravarFatura(lida: FaturaLida): CreditCardBillDetailResponse {
+        val corpo = jsonDaAPI.encodeToString(FaturaLida.serializer(), lida)
+        val resposta = executar(montarPedido("/api/faturas", "POST", corpo), cliente = clienteUpload)
+        return decodificar(CreditCardBillDetailResponse.serializer(), resposta)
+    }
+
+    override suspend fun conciliarFatura(faturaId: Long): CreditCardBillDetailResponse =
+        decodificar(CreditCardBillDetailResponse.serializer(), executar(montarPedido("/api/faturas/$faturaId/conciliar", "POST")))
+
+    override suspend fun confirmarMatchFatura(matchId: Long): ExpenseTransactionMatchResponse =
+        decodificar(
+            ExpenseTransactionMatchResponse.serializer(),
+            executar(montarPedido("/api/faturas/matches/$matchId/confirm", "POST")),
+        )
+
+    override suspend fun removerMatchFatura(matchId: Long): ExpenseTransactionMatchResponse =
+        decodificar(ExpenseTransactionMatchResponse.serializer(), executar(montarPedido("/api/faturas/matches/$matchId", "DELETE")))
+
+    // endregion
+
     /**
      * Uma renovação por vez (`TokenRefresher` do iOS). Vários 401 ao mesmo
      * tempo esperam a MESMA renovação em voo: um único `/auth/refresh`. A
@@ -712,6 +752,28 @@ class NetworkManager(
                 .setType(MultipartBody.FORM)
                 .addFormDataPart("imagem", nome, bytes.toRequestBody(mime.toMediaType()))
                 .build()
+        }
+
+        /**
+         * O multipart de `POST /api/faturas/ler` (`makeFaturaUploadRequest` do
+         * iOS): os campos de texto `senha` (só se houver) e `ciclo_id` (só se
+         * houver) e o arquivo no campo `arquivo`, com o mime do tipo. O nome vai
+         * sem `"`, `\r` e `\n`: um nome escolhido pela pessoa não pode quebrar o
+         * cabeçalho da parte.
+         */
+        internal fun corpoDaFatura(
+            arquivo: ByteArray,
+            nomeArquivo: String,
+            tipo: ArquivoFatura.Tipo,
+            senha: String?,
+            cicloId: Long?,
+        ): RequestBody {
+            val construtor = MultipartBody.Builder().setType(MultipartBody.FORM)
+            if (!senha.isNullOrEmpty()) construtor.addFormDataPart("senha", senha)
+            if (cicloId != null) construtor.addFormDataPart("ciclo_id", cicloId.toString())
+            val nomeSeguro = nomeArquivo.filter { it != '"' && it != '\r' && it != '\n' }
+            construtor.addFormDataPart("arquivo", nomeSeguro, arquivo.toRequestBody(tipo.mime.toMediaType()))
+            return construtor.build()
         }
 
         /** Base compartilhada: os dois clientes usam o mesmo pool de conexões. */

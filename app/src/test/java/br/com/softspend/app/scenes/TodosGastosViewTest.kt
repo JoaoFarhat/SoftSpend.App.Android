@@ -183,11 +183,22 @@ class TodosGastosViewTest {
         assertEquals(listOf(v.id), repo.viagensAbertas)
 
         regra.onNode(hasContentDescription("Ações da viagem")).performClick()
-        for (item in listOf("Lançar gasto", "Fechar viagem e PDF", "Editar viagem", "Excluir viagem")) {
+        for (item in listOf("Lançar gasto", "Importar fatura do cartão", "Fechar viagem e PDF", "Editar viagem", "Excluir viagem")) {
             regra.onNodeWithText(item).assertIsDisplayed()
         }
         regra.onNodeWithText("Lançar gasto").performClick()
         assertEquals("lancar/${v.id}", rota)
+    }
+
+    /** "Importar fatura do cartão" (docs/comprovante-android.md §9) abre a tela da fatura daquela viagem. */
+    @Test fun menuDaViagemAbreImportarFatura() {
+        val v = viagem()
+        val repo = FakeRepositorioViagens().apply { viagens.value = listOf(v) }
+        var rota = ""
+        desenharDetalhe(repo, v, irPara = { rota = it })
+        regra.onNode(hasContentDescription("Ações da viagem")).performClick()
+        regra.onNodeWithText("Importar fatura do cartão").performClick()
+        assertEquals("importar_fatura/${v.id}", rota)
     }
 
     @Test fun excluirViagemPedeConfirmacaoEVolta() {

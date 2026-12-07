@@ -1,6 +1,14 @@
 package br.com.softspend.app.scenes
 
+import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,13 +22,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.automirrored.outlined.Article
+import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -30,14 +43,31 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.softspend.app.componentes.BarraDeNavegacao
@@ -53,6 +83,9 @@ import br.com.softspend.app.tema.coresTema
 import br.com.softspend.app.tema.formatarBRL
 import br.com.softspend.app.tema.horaCurta
 import br.com.softspend.app.viewmodels.DetalheGastoViewModel
+import br.com.softspend.app.viewmodels.EstadoNotaDetalhe
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /** Mensagem do diálogo "Apagar este gasto?": "{título}, {BRL}. O gasto sai da viagem." */
 internal fun mensagemApagarGasto(item: GastoComViagem): String =
@@ -62,9 +95,13 @@ internal fun mensagemApagarGasto(item: GastoComViagem): String =
 internal fun textoDataDoGasto(item: GastoComViagem): String =
     "${dataCurta(item.dia.data)}, ${horaCurta(item.gasto.criadoEm)}"
 
+/** A linha "Comprovante" com nota boa também é o jeito de "Trocar/Remover" (§7.5). */
+private const val ROTULO_OPCOES = "Trocar ou remover comprovante"
+
 /**
- * `DetalheGastoView.swift` do iOS (docs/telas-android.md §7.6), sem a foto e
- * sem o "Adicionar comprovante" (fase 5). "Editar" abre `lancar/{cicloId}/{gastoId}`.
+ * `DetalheGastoView.swift` do iOS (docs/telas-android.md §7.6 e
+ * docs/comprovante-android.md §8.4): o bloco da foto no topo, a lista com a
+ * linha "Comprovante" e "Apagar gasto". "Editar" abre `lancar/{cicloId}/{gastoId}`.
  */
 @Composable
 fun DetalheGastoView(
@@ -73,30 +110,55 @@ fun DetalheGastoView(
     irPara: (String) -> Unit = {},
 ) {
     val estado by vm.estado.collectAsState()
+    var adicionando by remember { mutableStateOf(false) }
+    var opcoes by remember { mutableStateOf(false) }
+    var ampliada by remember { mutableStateOf(false) }
+    val seletores = rememberSeletoresDeComprovante { vm.receberComprovante(it) }
 
     // Apagou: o estado já foi limpo no ViewModel; a tela só volta.
     LaunchedEffect(estado.concluido) { if (estado.concluido) aoVoltar() }
 
     val item = estado.gasto
-    Column(Modifier.fillMaxSize().background(coresTema.fundo)) {
-        BarraDeNavegacao(titulo = "", aoVoltar = aoVoltar) {
-            if (item != null) {
-                TextButton(
-                    onClick = { irPara("lancar/${item.viagem.id}/${item.gasto.id}") },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Text("Editar", fontSize = 17.sp, color = coresTema.marcaTexto)
+    Box(Modifier.fillMaxSize().background(coresTema.fundo)) {
+        Column(Modifier.fillMaxSize()) {
+            BarraDeNavegacao(titulo = "", aoVoltar = aoVoltar) {
+                if (item != null) {
+                    TextButton(
+                        onClick = { irPara("lancar/${item.viagem.id}/${item.gasto.id}") },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text("Editar", fontSize = 17.sp, color = coresTema.marcaTexto)
+                    }
                 }
             }
+            when {
+                estado.carregando -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = coresTema.marca)
+                }
+                item == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("Gasto não encontrado", fontSize = 17.sp, color = coresTema.textoFraco)
+                }
+                else -> Conteudo(
+                    item = item,
+                    nota = estado.nota,
+                    apagando = estado.apagando,
+                    aoAmpliar = { ampliada = true },
+                    aoAdicionar = { adicionando = true },
+                    aoOpcoes = { opcoes = true },
+                    aoDescartar = { vm.pedirDescarte() },
+                    aoApagar = { vm.pedirApagar() },
+                )
+            }
         }
-        when {
-            estado.carregando -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = coresTema.marca)
+
+        // A foto em tela cheia por cima de tudo (o fullScreenCover do iOS).
+        if (ampliada) {
+            val imagem = when (val n = estado.nota) {
+                is EstadoNotaDetalhe.FotoLocal -> n.imagem
+                is EstadoNotaDetalhe.FotoServidor -> n.imagem
+                else -> null
             }
-            item == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Gasto não encontrado", fontSize = 17.sp, color = coresTema.textoFraco)
-            }
-            else -> Conteudo(item, apagando = estado.apagando, aoApagar = { vm.pedirApagar() })
+            FotoAmpliadaView(imagem = imagem, aoFechar = { ampliada = false })
         }
     }
 
@@ -118,12 +180,50 @@ fun DetalheGastoView(
         )
     }
 
-    // Falha ao apagar: "Não deu certo" (o alerta próprio da tela no iOS).
+    if (estado.confirmandoDescarte) {
+        AlertDialog(
+            onDismissRequest = { vm.cancelarDescarte() },
+            title = { Text("Descartar a nota?") },
+            text = { Text("A nota guardada não abre neste aparelho e sai do gasto. Não tem desfazer.") },
+            confirmButton = {
+                TextButton(onClick = { vm.confirmarDescarte() }) {
+                    Text("Descartar nota", color = coresTema.estouro)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { vm.cancelarDescarte() }) {
+                    Text("Cancelar", color = coresTema.marcaTexto)
+                }
+            },
+        )
+    }
+
+    if (adicionando) {
+        DialogoAdicionarComprovante(seletores = seletores, aoFechar = { adicionando = false })
+    }
+    if (opcoes) {
+        DialogoOpcoesComprovante(
+            aoTrocar = { adicionando = true },
+            aoRemover = { vm.removerComprovante() },
+            aoFechar = { opcoes = false },
+        )
+    }
+
+    // Falha ao apagar, anexar, remover ou descartar: "Não deu certo" (o alerta próprio da tela no iOS).
     DialogoDeErro(erro = estado.erro, aoFechar = { vm.erroLido() })
 }
 
 @Composable
-private fun Conteudo(item: GastoComViagem, apagando: Boolean, aoApagar: () -> Unit) {
+private fun Conteudo(
+    item: GastoComViagem,
+    nota: EstadoNotaDetalhe,
+    apagando: Boolean,
+    aoAmpliar: () -> Unit,
+    aoAdicionar: () -> Unit,
+    aoOpcoes: () -> Unit,
+    aoDescartar: () -> Unit,
+    aoApagar: () -> Unit,
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -131,7 +231,9 @@ private fun Conteudo(item: GastoComViagem, apagando: Boolean, aoApagar: () -> Un
             .padding(bottom = Espaco.g)
             .larguraLegivel(),
     ) {
-        // Fase 4: sem bloco de foto; começa pelo nome.
+        // O bloco da foto vem antes do nome (§8.4).
+        BlocoNota(nota, aoAmpliar = aoAmpliar, aoAdicionar = aoAdicionar, aoDescartar = aoDescartar)
+
         Column(
             verticalArrangement = Arrangement.spacedBy(2.dp),
             modifier = Modifier.padding(horizontal = Espaco.g + 2.dp).padding(top = Espaco.p),
@@ -158,15 +260,30 @@ private fun Conteudo(item: GastoComViagem, apagando: Boolean, aoApagar: () -> Un
             Divisoria()
             Linha("Categoria") { Text(item.gasto.categoria.nomeLocalizado, fontSize = 17.sp, color = coresTema.texto) }
             Divisoria()
-            Linha("Comprovante") {
-                if (item.gasto.comprovanteAnexado) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+            // Com nota boa a linha abre o "Trocar/Remover" (§7.5); "não abre" e
+            // "indisponível" ficam só de leitura (a saída da ilegível é o "Descartar nota" do bloco).
+            Linha(
+                "Comprovante",
+                aoTocar = if (
+                    item.gasto.comprovanteAnexado &&
+                    nota !is EstadoNotaDetalhe.Ilegivel &&
+                    nota !is EstadoNotaDetalhe.Indisponivel
+                ) {
+                    aoOpcoes
+                } else {
+                    null
+                },
+            ) {
+                when {
+                    nota is EstadoNotaDetalhe.Ilegivel ->
+                        Text("não abre", fontSize = 17.sp, color = coresTema.estouro)
+                    item.gasto.comprovanteAnexado -> Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.Check, contentDescription = null, tint = coresTema.ok, modifier = Modifier.size(18.dp))
                         Text("anexado", fontSize = 17.sp, color = coresTema.ok, modifier = Modifier.padding(start = 4.dp))
                     }
-                } else {
-                    // Fase 4: só leitura; a fase 5 põe aqui o botão "Adicionar comprovante".
-                    Text("sem foto", fontSize = 17.sp, color = coresTema.textoFraco)
+                    else -> TextButton(onClick = aoAdicionar, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Adicionar comprovante", fontSize = 17.sp, color = coresTema.marcaTexto)
+                    }
                 }
             }
             Divisoria()
@@ -186,14 +303,257 @@ private fun Conteudo(item: GastoComViagem, apagando: Boolean, aoApagar: () -> Un
     }
 }
 
+// MARK: Bloco do topo (§8.4)
+
+@Composable
+private fun BlocoNota(
+    nota: EstadoNotaDetalhe,
+    aoAmpliar: () -> Unit,
+    aoAdicionar: () -> Unit,
+    aoDescartar: () -> Unit,
+) {
+    // O `@ScaledMetric` do iOS: a altura acompanha a fonte.
+    val altura = (230 * LocalDensity.current.fontScale).dp
+    val forma = RoundedCornerShape(Raio.lista)
+    val margem = Modifier.padding(horizontal = Espaco.g + 2.dp).padding(top = Espaco.p)
+    when (nota) {
+        is EstadoNotaDetalhe.Ilegivel -> CaixaAviso(margem, forma) {
+            Icon(Icons.Filled.Warning, contentDescription = null, tint = coresTema.alertaTexto)
+            Text("A nota não abre neste aparelho", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = coresTema.texto)
+            TextButton(onClick = aoDescartar, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Descartar nota", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = coresTema.estouro)
+            }
+        }
+        is EstadoNotaDetalhe.Indisponivel -> CaixaAviso(margem, forma) {
+            Icon(Icons.Filled.Warning, contentDescription = null, tint = coresTema.alertaTexto)
+            Text(
+                "A nota não está disponível agora. Tente de novo em instantes.",
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = coresTema.texto,
+                textAlign = TextAlign.Center,
+            )
+        }
+        is EstadoNotaDetalhe.SemComprovante -> CaixaAdicionar(margem, forma, aoAdicionar)
+        is EstadoNotaDetalhe.Pdf -> Box(
+            contentAlignment = Alignment.Center,
+            modifier = margem
+                .fillMaxWidth()
+                .height(altura)
+                .clip(forma)
+                .background(coresTema.superficie)
+                .semantics(mergeDescendants = true) { contentDescription = "Comprovante em PDF" },
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Filled.Description, contentDescription = null, tint = coresTema.textoFraco)
+                Text("PDF anexado", fontSize = 17.sp, color = coresTema.textoFraco)
+            }
+        }
+        else -> CaixaFoto(margem, forma, altura, nota, aoAmpliar)
+    }
+}
+
+/** A caixa dos avisos de nota (`notaIlegivelView` do iOS): ícone, mensagem e a saída, quando há. */
+@Composable
+private fun CaixaAviso(margem: Modifier, forma: RoundedCornerShape, conteudo: @Composable () -> Unit) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(Espaco.p),
+        modifier = margem
+            .fillMaxWidth()
+            .clip(forma)
+            .background(coresTema.superficie)
+            .padding(vertical = Espaco.g),
+    ) {
+        conteudo()
+    }
+}
+
+/** "Sem comprovante": a caixa tracejada de 140 dp com a câmera e "Adicionar comprovante". */
+@Composable
+private fun CaixaAdicionar(margem: Modifier, forma: RoundedCornerShape, aoTocar: () -> Unit) {
+    val borda = coresTema.borda
+    val tracejado = Stroke(
+        width = with(LocalDensity.current) { 1.5.dp.toPx() },
+        pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 3f)),
+    )
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(Espaco.p),
+        modifier = margem
+            .fillMaxWidth()
+            .height(140.dp)
+            .clip(forma)
+            .background(coresTema.superficie)
+            .drawTracejado(borda, tracejado, forma)
+            .clickable(role = Role.Button, onClick = aoTocar)
+            .semantics(mergeDescendants = true) {},
+    ) {
+        Spacer(Modifier.weight(1f))
+        Icon(Icons.Outlined.PhotoCamera, contentDescription = null, tint = coresTema.marcaTexto)
+        Text("Adicionar comprovante", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = coresTema.marcaTexto)
+        Spacer(Modifier.weight(1f))
+    }
+}
+
+/** Contorno tracejado da caixa "Adicionar comprovante" (o `strokeBorder(dash: [4, 3])` do iOS). */
+private fun Modifier.drawTracejado(cor: Color, estilo: Stroke, forma: RoundedCornerShape) =
+    drawBehind {
+        val meia = estilo.width / 2
+        val raio = androidx.compose.ui.geometry.CornerRadius(
+            (forma.topStart.toPx(size, this) - meia).coerceAtLeast(0f),
+        )
+        drawRoundRect(
+            color = cor,
+            topLeft = Offset(meia, meia),
+            size = androidx.compose.ui.geometry.Size(size.width - estilo.width, size.height - estilo.width),
+            cornerRadius = raio,
+            style = estilo,
+        )
+    }
+
+/**
+ * A foto de 230 dp alinhada pelo topo (onde ficam loja, data e total), a foto
+ * do servidor em cada fase ou o ícone de "doc com imagem" — sempre com o selo
+ * "Ampliar"; o toque abre a `FotoAmpliadaView`.
+ */
+@Composable
+private fun CaixaFoto(
+    margem: Modifier,
+    forma: RoundedCornerShape,
+    altura: Dp,
+    nota: EstadoNotaDetalhe,
+    aoAmpliar: () -> Unit,
+) {
+    val imagem = when (nota) {
+        is EstadoNotaDetalhe.FotoLocal -> nota.imagem
+        is EstadoNotaDetalhe.FotoServidor -> nota.imagem
+        else -> null
+    }
+    Box(
+        modifier = margem
+            .fillMaxWidth()
+            .height(altura)
+            .clip(forma)
+            .background(coresTema.superficie)
+            .clickable(role = Role.Button, onClick = aoAmpliar)
+            .semantics(mergeDescendants = true) { contentDescription = "Foto do comprovante. Ampliar" },
+    ) {
+        when {
+            imagem != null -> Image(
+                bitmap = remember(imagem) { imagem.asImageBitmap() },
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
+                modifier = Modifier.fillMaxSize(),
+            )
+            nota is EstadoNotaDetalhe.Carregando ||
+                (nota is EstadoNotaDetalhe.FotoServidor && !nota.falhou) ->
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = coresTema.marca)
+                }
+            else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Icon(Icons.AutoMirrored.Outlined.Article, contentDescription = null, tint = coresTema.textoFraco)
+            }
+        }
+        Text(
+            "Ampliar",
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            color = Color.White,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(Espaco.m)
+                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(Raio.selo))
+                .padding(horizontal = Espaco.p, vertical = 4.dp),
+        )
+    }
+}
+
+/**
+ * `FotoAmpliadaView` do iOS: o comprovante em tela cheia, com zoom por pinça
+ * (1× a 6×), arrasto quando ampliada e toque duplo (2,5× / volta a 1×).
+ */
+@Composable
+private fun FotoAmpliadaView(imagem: Bitmap?, aoFechar: () -> Unit) {
+    var escala by remember { mutableFloatStateOf(1f) }
+    var deslocamento by remember { mutableStateOf(Offset.Zero) }
+    var animacao by remember { mutableStateOf<Job?>(null) }
+    val escopo = rememberCoroutineScope()
+    BackHandler(onBack = aoFechar)
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = escala
+                    scaleY = escala
+                    translationX = deslocamento.x
+                    translationY = deslocamento.y
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            animacao?.cancel()
+                            val alvo = if (escala > 1f) 1f else 2.5f
+                            animacao = escopo.launch {
+                                animate(escala, alvo, animationSpec = tween(durationMillis = 200)) { v, _ -> escala = v }
+                                if (alvo == 1f) deslocamento = Offset.Zero
+                            }
+                        },
+                    )
+                }
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        animacao?.cancel()
+                        escala = (escala * zoom).coerceIn(1f, 6f)
+                        deslocamento = if (escala > 1f) deslocamento + pan else Offset.Zero
+                    }
+                },
+        ) {
+            if (imagem != null) {
+                Image(
+                    bitmap = remember(imagem) { imagem.asImageBitmap() },
+                    contentDescription = "Foto do comprovante",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                CircularProgressIndicator(color = Color.White)
+            }
+        }
+
+        TextButton(
+            onClick = aoFechar,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(Espaco.g)
+                .size(44.dp)
+                .background(Color.Black.copy(alpha = 0.5f), CircleShape)
+                .semantics { contentDescription = "Fechar" },
+        ) {
+            Icon(Icons.Filled.Close, contentDescription = null, tint = Color.White)
+        }
+    }
+}
+
 /** Uma linha "rótulo valor" da lista: um único elemento de acessibilidade. */
 @Composable
-private fun Linha(rotulo: String, valor: @Composable () -> Unit) {
+private fun Linha(rotulo: String, aoTocar: (() -> Unit)? = null, valor: @Composable () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 50.dp)
+            .then(
+                if (aoTocar != null) {
+                    Modifier.clickable(role = Role.Button, onClickLabel = ROTULO_OPCOES, onClick = aoTocar)
+                } else {
+                    Modifier
+                },
+            )
             .semantics(mergeDescendants = true) {}
             .padding(horizontal = Espaco.g, vertical = Espaco.p),
     ) {

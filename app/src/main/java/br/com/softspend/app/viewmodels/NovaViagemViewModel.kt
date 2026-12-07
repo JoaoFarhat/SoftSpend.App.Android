@@ -28,8 +28,6 @@ data class EstadoNovaViagem(
     val formulario: FormularioViagem? = null,
     /** Aviso perto do botão (validação, trava ou falha ao salvar), em `estouro`. */
     val erroSalvar: String? = null,
-    /** Campo que recebe o foco quando [erroSalvar] é de validação; `null` nos outros erros. */
-    val campoErro: FormularioViagem.CampoErro? = null,
     val salvando: Boolean = false,
     /** > 0: o diálogo "Encurtar a viagem?" está aberto com esta contagem. */
     val gastosEmRisco: Int = 0,
@@ -110,30 +108,22 @@ class NovaViagemViewModel(
         if (atual.salvando || atual.gastosEmRisco > 0) return
         val form = (atual.formulario ?: return).formatarCampos()
         mudarFormulario(form, limparErro = false)
-        form.erroDeValidacao?.let { erro ->
-            _estado.update { it.copy(erroSalvar = erro.mensagem, campoErro = erro.campo) }
+        form.erro?.let { erro ->
+            _estado.update { it.copy(erroSalvar = erro) }
             return
         }
-        _estado.update { it.copy(erroSalvar = null, campoErro = null) }
+        _estado.update { it.copy(erroSalvar = null) }
 
         // Encurtar a viagem apaga os dias fora das novas datas e os gastos deles:
         // com gastos em risco, confirma antes (mesma ordem do iOS).
         if (cicloId != null) {
-            val v = viagem
             // Formulário restaurado (processo morto) antes de a viagem voltar do
             // banco: sem ela não dá para contar os gastos em risco — não grava.
-            if (v == null) {
-                _estado.update { it.copy(erroSalvar = DIAS_CARREGANDO, campoErro = null) }
+            if (viagem == null) {
+                _estado.update { it.copy(erroSalvar = DIAS_CARREGANDO) }
                 return
             }
-            // Antes do aviso de encurtar: sem o id do servidor o gravar trava em
-            // "ainda está sincronizando" — abrir o diálogo faria a pessoa
-            // confirmar "Salvar e excluir" para só então descobrir que não salva.
-            if (v.backendId == null) {
-                _estado.update { it.copy(erroSalvar = SINCRONIZANDO, campoErro = null) }
-                return
-            }
-            val emRisco = EncurtarViagem.gastosForaDoPeriodo(v.dias, form.ida, form.volta)
+            val emRisco = EncurtarViagem.gastosForaDoPeriodo(viagem?.dias.orEmpty(), form.ida, form.volta)
             if (emRisco > 0) {
                 _estado.update { it.copy(gastosEmRisco = emRisco) }
                 return
@@ -162,23 +152,23 @@ class NovaViagemViewModel(
         if (id != null) {
             val v = viagem
             if (v == null) {
-                _estado.update { it.copy(erroSalvar = DIAS_CARREGANDO, campoErro = null) }
+                _estado.update { it.copy(erroSalvar = DIAS_CARREGANDO) }
                 return
             }
             if (v.backendId == null) {
                 // O envio da viagem nova ainda não voltou com o id do servidor.
-                _estado.update { it.copy(erroSalvar = SINCRONIZANDO, campoErro = null) }
+                _estado.update { it.copy(erroSalvar = "A viagem ainda está sincronizando. Tente editar daqui a pouco.") }
                 return
             }
             if (v.dias.isEmpty()) {
                 // Sem os dias locais, editar recriaria todos os dias: a viagem
                 // ficaria com dias duplicados ou em datas erradas.
-                _estado.update { it.copy(erroSalvar = DIAS_CARREGANDO, campoErro = null) }
+                _estado.update { it.copy(erroSalvar = DIAS_CARREGANDO) }
                 return
             }
         }
         // `salvando` liga antes da corrotina: o segundo toque já encontra o botão travado.
-        _estado.update { it.copy(salvando = true, erroSalvar = null, campoErro = null) }
+        _estado.update { it.copy(salvando = true, erroSalvar = null) }
         viewModelScope.launch {
             try {
                 if (id != null) {
@@ -196,14 +186,12 @@ class NovaViagemViewModel(
                 } else {
                     "Não foi possível criar a viagem. Tente novamente."
                 }
-                _estado.update { it.copy(salvando = false, erroSalvar = frase, campoErro = null) }
+                _estado.update { it.copy(salvando = false, erroSalvar = frase) }
                 return@launch
             }
             // Estado zerado antes de fechar.
             limparSalvo()
-            _estado.update {
-                it.copy(salvando = false, erroSalvar = null, campoErro = null, gastosEmRisco = 0, concluido = true)
-            }
+            _estado.update { it.copy(salvando = false, erroSalvar = null, gastosEmRisco = 0, concluido = true) }
         }
     }
 
@@ -230,9 +218,7 @@ class NovaViagemViewModel(
 
     private fun mudarFormulario(form: FormularioViagem, limparErro: Boolean) {
         guardar(form)
-        _estado.update {
-            if (limparErro) it.copy(formulario = form, erroSalvar = null, campoErro = null) else it.copy(formulario = form)
-        }
+        _estado.update { if (limparErro) it.copy(formulario = form, erroSalvar = null) else it.copy(formulario = form) }
     }
 
     /** Nova viagem: hoje até hoje + 7. Editar: espera a viagem chegar do banco. */
@@ -289,7 +275,6 @@ class NovaViagemViewModel(
         const val ARG_CICLO_ID = "cicloId"
 
         private const val DIAS_CARREGANDO = "Os dias da viagem ainda estão carregando. Tente de novo em instantes."
-        private const val SINCRONIZANDO = "A viagem ainda está sincronizando. Tente editar daqui a pouco."
 
         private const val K_DESTINO = "form_destino"
         private const val K_IDA = "form_ida"

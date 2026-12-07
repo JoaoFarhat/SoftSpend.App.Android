@@ -205,26 +205,6 @@ class NovaViagemViewModelTest {
         assertTrue(repo.viagensGravadas.isEmpty())
     }
 
-    /** Sem o id do servidor a trava vem antes: nem abre o "Encurtar a viagem?". */
-    @Test fun encurtarSemBackendIdMostraATravaENaoOAviso() {
-        val base = viagemDeTeste(ida = d(1), volta = d(10)) // sem backendId
-        val viagem = base.copy(
-            dias = base.dias.map { dia ->
-                if (dia.data.dayOfMonth >= 9) dia.copy(gastos = listOf(gastoDeTeste(diaId = dia.id))) else dia
-            },
-        )
-        repo.viagens.value = listOf(viagem)
-        val vm = editar(viagem)
-        vm.mudarVolta(d(8)) // encurtaria e poria 2 gastos em risco
-
-        vm.salvar()
-        scheduler.advanceUntilIdle()
-        assertEquals("A viagem ainda está sincronizando. Tente editar daqui a pouco.", vm.estado.value.erroSalvar)
-        assertEquals(0, vm.estado.value.gastosEmRisco)
-        assertFalse(vm.estado.value.salvando)
-        assertTrue(repo.viagensGravadas.isEmpty())
-    }
-
     @Test fun travaDiasAindaCarregandoEPedeOsDias() {
         val viagem = viagemSincronizada().copy(dias = emptyList(), periodo = "01/07 - 10/07")
         repo.viagens.value = listOf(viagem)

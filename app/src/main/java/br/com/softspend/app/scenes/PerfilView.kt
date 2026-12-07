@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -27,6 +28,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -102,8 +105,22 @@ fun PerfilView(vm: PerfilViewModel, aoVoltar: () -> Unit) {
 
                 Secao("Preferências")
                 Grupo {
+                    // "Avisos de diária" (antes desta, no iOS) chega na fase 6.
+                    LinhaInterruptor(
+                        titulo = "Leitura automática (comprovante e fatura)",
+                        ligado = estado.leituraAutomatica,
+                        aoMudar = vm::mudarLeituraAutomatica,
+                    )
+                    Divisoria()
                     LinhaTema(estado.tema, aoEscolher = vm::escolherTema)
                 }
+                Text(
+                    text = "Ligada, a foto ou o arquivo (comprovante ou fatura do cartão) é enviado para um serviço " +
+                        "de leitura (Google Gemini).",
+                    fontSize = 13.sp,
+                    color = coresTema.textoFraco,
+                    modifier = Modifier.padding(horizontal = Espaco.p).padding(top = Espaco.p),
+                )
 
                 Secao("Sobre")
                 Grupo {
@@ -300,6 +317,33 @@ private fun LinhaValor(titulo: String, valor: String, valorAcessivel: String? = 
             overflow = TextOverflow.MiddleEllipsis,
             textAlign = TextAlign.End,
             modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+/**
+ * Uma linha com interruptor (o `linhaToggle` do iOS): a linha inteira é o
+ * alvo de toque e um nó só para o TalkBack ("Leitura automática…, ligado").
+ */
+@Composable
+private fun LinhaInterruptor(titulo: String, ligado: Boolean, aoMudar: (Boolean) -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Espaco.m),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 50.dp)
+            .toggleable(value = ligado, role = Role.Switch, onValueChange = aoMudar)
+            .padding(horizontal = Espaco.g, vertical = Espaco.p),
+    ) {
+        Text(titulo, fontSize = 17.sp, color = coresTema.texto, modifier = Modifier.weight(1f))
+        Switch(
+            checked = ligado,
+            onCheckedChange = null,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = coresTema.sobreCor,
+                checkedTrackColor = coresTema.marcaBotao,
+            ),
         )
     }
 }
