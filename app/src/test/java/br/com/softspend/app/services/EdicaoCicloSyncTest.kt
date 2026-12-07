@@ -115,6 +115,7 @@ class EdicaoCicloSyncTest {
         assertEquals(
             setOf(
                 "postCiclo", "putCiclo", "deleteCiclo", "postDiasLote", "deleteDia", "postGasto", "putGasto", "deleteGasto",
+                // Da fase 5a (envio do comprovante; a leitura por IA fica na `ExtracaoAPI`).
                 "uploadComprovante", "deleteComprovante",
             ),
             metodos.toSet(),
