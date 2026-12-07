@@ -17,8 +17,10 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -74,7 +76,7 @@ class CameraComprovante(private val contexto: Context) : ControladorDeCamera {
     private var provedor: ProcessCameraProvider? = null
     private var captura: ImageCapture? = null
     private var camera: Camera? = null
-    private var executor: ExecutorService? = null
+    private var executor: ExecutorDasFotos? = null
 
     /** `false` depois de [soltar]: um `ligar` que chega atrasado não abre a câmera. */
     private var ativa = false
@@ -133,7 +135,7 @@ class CameraComprovante(private val contexto: Context) : ControladorDeCamera {
                 val ligada = p.bindToLifecycle(dono, CameraSelector.DEFAULT_BACK_CAMERA, preview, novaCaptura)
                 captura = novaCaptura
                 camera = ligada
-                if (executor == null) executor = Executors.newSingleThreadExecutor()
+                if (executor == null) executor = ExecutorDasFotos()
                 _situacao.update {
                     it.copy(estado = EstadoDaCamera.Pronta, temFlash = ligada.cameraInfo.hasFlashUnit())
                 }
@@ -159,7 +161,9 @@ class CameraComprovante(private val contexto: Context) : ControladorDeCamera {
         }
         captura = null
         camera = null
-        executor?.shutdown()
+        // Uma foto em voo ainda recebe a resposta: o executor encerrado roda o
+        // callback na hora (fecha o `ImageProxy`), em vez de recusar.
+        executor?.encerrar()
         executor = null
         _situacao.update { it.copy(fotografando = false) }
     }
@@ -187,9 +191,15 @@ class CameraComprovante(private val contexto: Context) : ControladorDeCamera {
     }
 
     /** O JPEG em memória → bitmap de pé. O `ImageProxy` fecha sempre, também no erro. */
-    private suspend fun capturar(cap: ImageCapture, exec: ExecutorService): Bitmap? {
+    private suspend fun capturar(cap: ImageCapture, exec: ExecutorDasFotos): Bitmap? {
         val lida = suspendCancellableCoroutine<Pair<ByteArray, Int>?> { continuacao ->
-            cap.takePicture(
+            // A tela saiu (`soltar`) entre o toque e o disparo: o `takePicture`
+            // pode lançar; vira "foto falhou", nunca derruba o app.
+            dispararFoto(falhou = { e ->
+                registrar("disparar a foto", e)
+                if (continuacao.isActive) continuacao.resume(null)
+            }) {
+                cap.takePicture(
                 exec,
                 object : ImageCapture.OnImageCapturedCallback() {
                     override fun onCaptureSuccess(image: ImageProxy) {
@@ -213,7 +223,8 @@ class CameraComprovante(private val contexto: Context) : ControladorDeCamera {
                         continuacao.resume(null)
                     }
                 },
-            )
+                )
+            }
         } ?: return null
         return withContext(Dispatchers.Default) { NotaFiscal.decodificar(lida.first, lida.second) }
     }
@@ -231,5 +242,53 @@ class CameraComprovante(private val contexto: Context) : ControladorDeCamera {
 
         /** Passou disto, desiste da foto (§7.2). */
         const val LIMITE_DA_FOTO_MS = 10_000L
+    }
+}
+
+/**
+ * Chama [tirar]; se ele lançar (o executor já foi encerrado, a captura já
+ * foi solta), entrega a exceção a [falhou] em vez de derrubar o app.
+ */
+internal inline fun dispararFoto(falhou: (Exception) -> Unit, tirar: () -> Unit) {
+    try {
+        tirar()
+    } catch (e: Exception) {
+        falhou(e)
+    }
+}
+
+/**
+ * O executor dos callbacks da foto, que **nunca recusa** tarefa: enquanto
+ * ativo, roda numa thread própria; depois de [encerrar] (a tela saiu com
+ * uma foto em voo), roda a tarefa na hora, na thread de quem chamou. Assim o
+ * callback atrasado do CameraX não vira `RejectedExecutionException` e o
+ * `ImageProxy` sempre fecha.
+ */
+internal class ExecutorDasFotos(
+    private val criar: () -> ExecutorService = { Executors.newSingleThreadExecutor() },
+) : Executor {
+    private val trava = Any()
+    private var fila: ExecutorService? = criar()
+
+    override fun execute(tarefa: Runnable) {
+        val atual = synchronized(trava) { fila }
+        if (atual == null) {
+            tarefa.run()
+            return
+        }
+        try {
+            atual.execute(tarefa)
+        } catch (e: RejectedExecutionException) {
+            // Encerrado entre a leitura da fila e o `execute`.
+            tarefa.run()
+        }
+    }
+
+    /** Para de aceitar tarefas na thread própria (as que já estão na fila terminam). */
+    fun encerrar() {
+        synchronized(trava) {
+            fila?.shutdown()
+            fila = null
+        }
     }
 }

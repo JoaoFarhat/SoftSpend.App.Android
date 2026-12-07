@@ -275,8 +275,9 @@ está nas correções do motor de envio: esta tarefa só depende dela. Com o pas
 
 Estados (`EstadoDaCamera`): `Preparando`, `Pronta`, `Indisponivel`, `SemPermissao`.
 - **Permissão:** pede `CAMERA` ao entrar (depois do consentimento), com o contrato `RequestPermission`. Negou: `SemPermissao`.
-  Quando o sistema não vai mais perguntar (`shouldShowRequestPermissionRationale == false` depois de negar), o aviso traz
-  o botão "Abrir Configurações" (`Settings.ACTION_APPLICATION_DETAILS_SETTINGS` do pacote).
+  O aviso traz **sempre** o botão "Abrir Configurações" (`Settings.ACTION_APPLICATION_DETAILS_SETTINGS` do pacote),
+  como o "Abrir Ajustes" do iOS (decidido na 5b, §8.6). Voltar das Configurações com a câmera liberada liga a câmera
+  sem sair da tela.
 - **Sessão:** `ProcessCameraProvider` ligado ao ciclo de vida da tela (`bindToLifecycle`), caso de uso `Preview` + `ImageCapture`,
   câmera traseira (`DEFAULT_BACK_CAMERA`). Sem câmera traseira (`hasCamera == false`) = `Indisponivel`. `ImageCapture` com
   `CAPTURE_MODE_MAXIMIZE_QUALITY` e `ResolutionSelector` limitado a cerca de 12 MP (4000×3000, `FALLBACK_RULE_CLOSEST_LOWER`);
@@ -293,7 +294,8 @@ Estados (`EstadoDaCamera`): `Preparando`, `Pronta`, `Indisponivel`, `SemPermissa
 - Avisos (texto do iOS, trocando "iPhone"/"Ajustes"): `Indisponivel` = "Câmera indisponível neste aparelho. Escolha uma foto
   na galeria ou lance sem foto."; `SemPermissao` = "O SoftSpend não tem acesso à câmera. Libere em Configurações ou escolha
   uma foto na galeria."; `Preparando` = indicador de progresso.
-- Sair da tela solta a câmera (`unbindAll`) e fecha o que estiver em voo. Não usar `FLAG_SECURE` (o iOS também não
+- Sair da tela solta a câmera (`unbindAll`) e fecha o que estiver em voo: o executor dos callbacks nunca recusa tarefa
+  (encerrado, roda o callback na hora, e o `ImageProxy` fecha), e um `takePicture` que lança vira "foto falhou". Não usar `FLAG_SECURE` (o iOS também não
   esconde a prévia na lista de apps recentes: paridade).
 
 ### 7.3 Galeria
