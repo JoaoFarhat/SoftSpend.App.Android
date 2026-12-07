@@ -1,0 +1,388 @@
+package br.com.softspend.app.services
+
+import br.com.softspend.app.models.AuthResponse
+import br.com.softspend.app.models.LoginRequest
+import br.com.softspend.app.models.RegisterRequest
+import br.com.softspend.app.models.UserDTO
+import br.com.softspend.app.network.APIError
+import br.com.softspend.app.network.CofreDeTokensFalso
+import br.com.softspend.app.network.FakeRedefinicaoSenhaAPI
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * `AuthService` com servidor e cofre falsos — os casos de
+ * `FalhaDoKeychainLoginTests.swift` §4.7 (entrada fail-closed) e
+ * `MensagemErroEntradaTests.swift` do iOS, mais a abertura direta com sessão
+ * salva e o logout.
+ */
+class AuthServiceTest {
+
+    private val respostaAuth = AuthResponse(
+        id = "u1", nome = "Teste", username = "u1", email = "u1@x.com",
+        accessToken = "access-teste", refreshToken = "refresh-teste",
+        expiresIn = 3600, tokenType = "bearer",
+    )
+
+    /** As costuras do construtor: usuário e cofre em memória, servidor e
+     *  revogação gravados para o teste conferir. */
+    private inner class Bancada {
+        val usuario = GuardaUsuarioEmMemoria()
+        val cofre = CofreDeTokensFalso(access = null, refresh = null)
+        val api = FakeRedefinicaoSenhaAPI()
+        val revogadas = mutableListOf<String>()
+        val dadosApagados = mutableListOf<String>()
+        var apagadas = 0
+        var descartadas = 0
+        var refreshParaRevogar: String? = null
+        var entrar: suspend (LoginRequest) -> AuthResponse = { respostaAuth }
+        var registrar: suspend (RegisterRequest) -> AuthResponse = { respostaAuth }
+        var deletarConta: suspend () -> Unit = {}
+        var falharLimpeza = false
+        var naRevogacao: () -> Unit = {}
+
+        fun servico() = AuthService(
+            usuario = usuario,
+            tokens = cofre,
+            apiDeSessao = api,
+            entrarNoServidor = { entrar(it) },
+            registrarNoServidor = { registrar(it) },
+            deletarContaNoServidor = { deletarConta() },
+            apagarDadosLocais = { if (falharLimpeza) throw IllegalStateException("disco") else dadosApagados.add(it) },
+            lerRefreshTokenParaRevogar = { refreshParaRevogar },
+            descartarTokensEmMemoria = { descartadas++ },
+            revogarSessaoNoServidor = { revogadas.add(it); naRevogacao() },
+            apagarTokensDoCofre = { apagadas++; cofre.apagarTokens() },
+            registrar = {},
+        )
+    }
+
+    private fun bancada() = Bancada()
+
+    // MARK: Entrada
+
+    @Test fun loginCertoEntra() = runBlocking {
+        val b = bancada()
+        val auth = b.servico()
+
+        auth.login("u1@x.com", "senha")
+
+        assertTrue(auth.autenticado)
+        assertEquals("u1@x.com", auth.usuarioAtual?.email)
+        // O par grava antes de marcar como logado — refresh primeiro (§1.2).
+        assertEquals(listOf("refresh", "access"), b.cofre.gravacoes)
+        assertEquals("refresh-teste", b.cofre.refreshToken)
+        assertEquals("access-teste", b.cofre.accessToken)
+        // O usuário (sem tokens) ficou salvo para a abertura direta.
+        assertEquals(UserDTO("u1", "Teste", "u1", "u1@x.com"), b.usuario.salvo)
+        assertNull(auth.mensagemDeErro)
+    }
+
+    @Test fun loginComGravacaoRecusadaFechaOAcesso() = runBlocking {
+        val b = bancada()
+        b.cofre.recusarGravacao = true
+        val auth = b.servico()
+
+        auth.login("u1@x.com", "senha")
+
+        // Fail-closed (§1.2): não entra, `user_data` não é gravado, o que foi
+        // gravado sai e a sessão nova é revogada em segundo plano.
+        assertFalse(auth.autenticado)
+        assertNull(auth.usuarioAtual)
+        assertNull(b.usuario.salvo)
+        assertEquals(1, b.apagadas)
+        assertEquals(listOf("refresh-teste"), b.revogadas)
+        assertEquals(AuthService.MENSAGEM_SE_NAO_GRAVAR_LOGIN, auth.mensagemDeErro)
+    }
+
+    @Test fun cadastroComGravacaoRecusadaFechaOAcessoComMensagemPropria() = runBlocking {
+        val b = bancada()
+        b.cofre.recusarGravacao = true
+        val auth = b.servico()
+
+        auth.register("Teste", "u1", "u1@x.com", "senha")
+
+        assertFalse(auth.autenticado)
+        assertNull(auth.usuarioAtual)
+        assertNull(b.usuario.salvo)
+        assertEquals(1, b.apagadas)
+        assertEquals(listOf("refresh-teste"), b.revogadas)
+        assertEquals(AuthService.MENSAGEM_SE_NAO_GRAVAR_CADASTRO, auth.mensagemDeErro)
+    }
+
+    @Test fun loginSemRedeMostraFraseDeConexao() = runBlocking {
+        val b = bancada()
+        b.entrar = { throw UnknownHostException("sem dns") }
+        val auth = b.servico()
+
+        auth.login("u1@x.com", "senha")
+
+        assertFalse(auth.autenticado)
+        assertEquals(AuthService.SEM_CONEXAO, auth.mensagemDeErro)
+    }
+
+    @Test fun cancelamentoNoMeioDoLoginNaoViraMensagemDeErro() = runBlocking {
+        val b = bancada()
+        b.entrar = { awaitCancellation() }   // o pedido trava como uma rede lenta
+        val auth = b.servico()
+
+        val trabalho = launch { auth.login("u1@x.com", "senha") }
+        yield()                            // deixa o login chegar ao "servidor"
+        trabalho.cancelAndJoin()           // a tela morreu no meio do pedido
+
+        // O cancelamento não é erro de formulário: nada de mensagem na tela.
+        assertNull(auth.mensagemDeErro)
+        assertFalse(auth.carregando)
+        assertFalse(auth.autenticado)
+    }
+
+    @Test fun cancelamentoNoMeioDoCadastroNaoViraMensagemDeErro() = runBlocking {
+        val b = bancada()
+        b.registrar = { awaitCancellation() }
+        val auth = b.servico()
+
+        val trabalho = launch { auth.register("Teste", "u1", "u1@x.com", "senha") }
+        yield()
+        trabalho.cancelAndJoin()
+
+        assertNull(auth.mensagemDeErro)
+        assertFalse(auth.emailJaCadastrado)
+        assertFalse(auth.carregando)
+        assertFalse(auth.autenticado)
+    }
+
+    @Test fun cadastroComEmailJaUsadoLigaAMarca() = runBlocking {
+        val b = bancada()
+        b.registrar = {
+            throw APIError.ServerError(
+                mensagem = APIError.CODIGO_EMAIL_JA_CADASTRADO,
+                requestId = "r",
+                statusCode = 409,
+            )
+        }
+        val auth = b.servico()
+
+        auth.register("Teste", "u1", "u1@x.com", "senha")
+
+        assertFalse(auth.autenticado)
+        assertTrue(auth.emailJaCadastrado)
+        assertEquals(AuthService.MENSAGEM_EMAIL_JA_CADASTRADO, auth.mensagemDeErro)
+
+        // Limpar o erro desliga a marca junto (o `didSet` do iOS).
+        auth.limparErro()
+        assertFalse(auth.emailJaCadastrado)
+        assertNull(auth.mensagemDeErro)
+    }
+
+    // MARK: Abertura
+
+    @Test fun aoAbrirComSessaoSalvaEntraDireto() {
+        val b = bancada()
+        b.cofre.accessToken = "access-velho"
+        b.cofre.refreshToken = "refresh-velho"
+        b.usuario.salvo = UserDTO("u1", "Teste", "u1", "u1@x.com")
+
+        val auth = b.servico()
+
+        assertTrue(auth.autenticado)
+        assertEquals("u1", auth.usuarioAtual?.id)
+    }
+
+    @Test fun tokenSemUsuarioSalvoNaoEntra() {
+        val b = bancada()
+        b.cofre.accessToken = "access-velho"
+
+        val auth = b.servico()
+
+        assertFalse(auth.autenticado)
+        assertNull(auth.usuarioAtual)
+    }
+
+    // MARK: Saída
+
+    @Test fun logoutRevogaORefreshELimpaASessao() = runBlocking {
+        val b = bancada()
+        val auth = b.servico()
+        auth.login("u1@x.com", "senha")
+        b.refreshParaRevogar = "refresh-teste"
+
+        auth.logout()
+
+        assertFalse(auth.autenticado)
+        assertNull(auth.usuarioAtual)
+        assertNull(b.usuario.salvo)
+        assertEquals(1, b.descartadas)
+        assertEquals(1, b.apagadas)
+        assertEquals(listOf("refresh-teste"), b.revogadas)
+    }
+
+    @Test fun logoutSemRevogarNaoChamaOServidor() {
+        val b = bancada()
+        b.refreshParaRevogar = "refresh-teste"
+        val auth = b.servico()
+
+        auth.logout(revogandoNoServidor = false)
+
+        assertTrue(b.revogadas.isEmpty())
+        assertFalse(auth.autenticado)
+    }
+
+    @Test fun sairLimpaCofreEUsuarioAntesDeChamarOServidor() = runBlocking {
+        val b = bancada()
+        val auth = b.servico()
+        auth.login("u1@x.com", "senha")
+        b.refreshParaRevogar = "refresh-teste"
+
+        // A limpeza local é síncrona (sair não depende de rede): quando a
+        // revogação em segundo plano é chamada, cofre e usuário já saíram.
+        b.naRevogacao = {
+            assertNull(b.cofre.accessToken)
+            assertNull(b.cofre.refreshToken)
+            assertNull(b.usuario.salvo)
+            assertFalse(auth.autenticado)
+        }
+        auth.logout()
+
+        assertEquals(listOf("refresh-teste"), b.revogadas)
+    }
+
+    @Test fun sairSemRefreshLegivelNaoChamaOServidor() {
+        val b = bancada()
+        // Sem refresh legível (cofre vazio ou ilegível): a limpeza sai e o
+        // servidor nem é chamado — nada a revogar.
+        val auth = b.servico()
+
+        auth.logout()
+
+        assertTrue(b.revogadas.isEmpty())
+        assertFalse(auth.autenticado)
+        assertEquals(1, b.apagadas)
+    }
+
+    // MARK: Apagar conta
+
+    @Test fun apagarContaCom500NaoApagaNadaLocalEMostraAMensagem() = runBlocking {
+        val b = bancada()
+        val auth = b.servico()
+        auth.login("u1@x.com", "senha")
+        b.deletarConta = {
+            throw APIError.ServerError("Não foi possível excluir a conta agora.", "req-1", 500)
+        }
+
+        auth.deleteAccount()
+
+        // Falhou no servidor: nada local sai e a sessão continua.
+        assertTrue(auth.autenticado)
+        assertEquals("u1", auth.usuarioAtual?.id)
+        assertTrue(b.dadosApagados.isEmpty())
+        assertEquals("refresh-teste", b.cofre.refreshToken)
+        assertEquals("access-teste", b.cofre.accessToken)
+        assertEquals(UserDTO("u1", "Teste", "u1", "u1@x.com"), b.usuario.salvo)
+        assertTrue(b.revogadas.isEmpty())
+        assertEquals("Não foi possível excluir a conta agora.", auth.mensagemDeErro)
+        assertFalse(auth.carregando)
+    }
+
+    @Test fun apagarContaCom204ApagaTudoESaiSemRevogar() = runBlocking {
+        val b = bancada()
+        val auth = b.servico()
+        auth.login("u1@x.com", "senha")
+        b.refreshParaRevogar = "refresh-teste"
+
+        auth.deleteAccount()
+
+        // DELETE certo: o ponto único apaga os dados locais da conta e a
+        // sessão sai SEM revogar (a conta e os refresh tokens já saíram do
+        // backend — nada de /auth/logout).
+        assertEquals(listOf("u1"), b.dadosApagados)
+        assertFalse(auth.autenticado)
+        assertNull(auth.usuarioAtual)
+        assertNull(b.usuario.salvo)
+        assertNull(b.cofre.accessToken)
+        assertNull(b.cofre.refreshToken)
+        assertEquals(1, b.apagadas)
+        assertEquals(1, b.descartadas)
+        assertTrue(b.revogadas.isEmpty())
+        assertNull(auth.mensagemDeErro)
+        assertFalse(auth.carregando)
+    }
+
+    @Test fun apagarContaSemRedeMostraFraseGenerica() = runBlocking {
+        val b = bancada()
+        val auth = b.servico()
+        auth.login("u1@x.com", "senha")
+        b.deletarConta = { throw UnknownHostException("sem dns") }
+
+        auth.deleteAccount()
+
+        assertTrue(auth.autenticado)
+        assertTrue(b.dadosApagados.isEmpty())
+        assertEquals(AuthService.MENSAGEM_SE_NAO_APAGAR_CONTA, auth.mensagemDeErro)
+    }
+
+    @Test fun apagarContaComLimpezaFalhandoSaiDoMesmoJeito() = runBlocking {
+        val b = bancada()
+        val auth = b.servico()
+        auth.login("u1@x.com", "senha")
+        // A limpeza falha (só sai no log): a conta já não existe no servidor
+        // e a saída acontece do mesmo jeito.
+        b.falharLimpeza = true
+
+        auth.deleteAccount()
+
+        assertFalse(auth.autenticado)
+        assertTrue(b.revogadas.isEmpty())
+        assertNull(auth.mensagemDeErro)
+    }
+
+    @Test fun apagarContaSemUsuarioAtualUsaOUserData() = runBlocking {
+        val b = bancada()
+        // `user_data` salvo sem sessão aberta (o app acordou por ação
+        // externa): o userId da limpeza vem dele.
+        b.usuario.salvo = UserDTO("u1", "Teste", "u1", "u1@x.com")
+        val auth = b.servico()
+
+        auth.deleteAccount()
+
+        assertEquals(listOf("u1"), b.dadosApagados)
+    }
+
+    @Test fun logoutPorLoginIlegivelDeixaAMensagemNaTelaDeEntrada() {
+        val b = bancada()
+        val auth = b.servico()
+
+        auth.logoutPorLoginIlegivel()
+
+        assertFalse(auth.autenticado)
+        assertEquals(APIError.LoginIlegivel().message, auth.mensagemDeErro)
+        assertTrue(auth.mensagemDeErro!!.contains("celular"))
+    }
+
+    // MARK: mensagemDeErroDeEntrada (MensagemErroEntradaTests.swift do iOS)
+
+    @Test fun erroDeRedeViraFraseDeConexao() {
+        assertEquals(AuthService.SEM_CONEXAO, AuthService.mensagemDeErroDeEntrada(UnknownHostException()))
+        assertEquals(AuthService.SEM_CONEXAO, AuthService.mensagemDeErroDeEntrada(SocketTimeoutException()))
+        assertEquals(AuthService.SEM_CONEXAO, AuthService.mensagemDeErroDeEntrada(SocketException()))
+    }
+
+    @Test fun apiErrorDevolveAMensagemDele() {
+        val erro = APIError.ServerError("E-mail ou senha incorretos.", "x", 401)
+        assertEquals("E-mail ou senha incorretos.", AuthService.mensagemDeErroDeEntrada(erro))
+    }
+
+    @Test fun erroQualquerViraFraseGenerica() {
+        assertEquals(AuthService.ERRO_INESPERADO, AuthService.mensagemDeErroDeEntrada(IllegalStateException("x")))
+    }
+}

@@ -1,0 +1,79 @@
+package br.com.softspend.app.services
+
+import android.content.Context
+import androidx.core.content.edit
+import br.com.softspend.app.models.SoftSpendDatabase
+import br.com.softspend.app.network.Cofre
+import java.io.File
+import kotlin.coroutines.cancellation.CancellationException
+
+// Espelho de `Services/ApagarDadosLocais.swift` do iOS. Limpeza local ao
+// excluir a conta (a §2 de `docs/publicacao.md` de lá, "Exclusão de conta
+// pelo app" — a Play Store tem a mesma exigência): depois do
+// `DELETE /auth/conta` dar certo, o aparelho não pode continuar guardando
+// os dados dela.
+
+/**
+ * O ponto único que apaga os dados locais de um `userId`. Chamado pelo
+ * `AuthService.deleteAccount` só depois do `DELETE /auth/conta` dar certo —
+ * falhou no servidor, nada local sai.
+ *
+ * O banco guarda várias contas, então a limpeza dele é por `userId` (os
+ * dados dos outros usuários do aparelho ficam); as SharedPreferences e o
+ * cofre só guardam a conta logada, então a limpeza deles é por arquivo.
+ */
+object ApagarDadosLocais {
+
+    /**
+     * Tira do aparelho tudo que é do [userId]:
+     *
+     * - no banco, as viagens dele — a cascata leva os dias e os gastos (e os
+     *   comprovantes cifrados, que moram na linha do gasto). Itens `pending` ou
+     *   com `deletadoEm` saem também: a conta não existe mais no servidor e o
+     *   sync nunca mais vai rodar para ela;
+     * - as SharedPreferences do app (hoje só `usuario`, com o `user_data`);
+     * - todos os segredos do [cofre] (hoje os dois tokens da sessão).
+     *
+     * [banco] é preguiçoso: abrir o banco não é motivo para deixar as
+     * preferências e o cofre para trás. Falha numa parte não impede as
+     * outras; a falha do banco sobe no fim para o chamador (no
+     * `deleteAccount` ela só sai no log, porque a conta já não existe no
+     * servidor e não há o que desfazer).
+     */
+    suspend fun apagar(
+        userId: String,
+        contexto: Context,
+        cofre: Cofre,
+        banco: suspend () -> SoftSpendDatabase,
+    ) {
+        val falhaNoBanco = try {
+            banco().cicloDao().apagarDoUsuario(userId)
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            e
+        }
+        apagarPreferencias(contexto)
+        apagarCofre(cofre)
+        falhaNoBanco?.let { throw it }
+    }
+
+    /** Todas as SharedPreferences do app, em commit síncrono: exclusão de
+     *  conta não pode ficar valendo a batida do `apply`. */
+    private fun apagarPreferencias(contexto: Context) {
+        File(contexto.applicationInfo.dataDir, "shared_prefs")
+            .listFiles()
+            ?.filter { it.isFile && it.extension == "xml" }
+            ?.forEach { arquivo ->
+                contexto.getSharedPreferences(arquivo.nameWithoutExtension, Context.MODE_PRIVATE)
+                    .edit(commit = true) { clear() }
+            }
+    }
+
+    /** Todo segredo do cofre, um `apagar` por nome (o `nomes()` existe para
+     *  isto: segredos que entrarem depois saem junto, sem editar aqui). */
+    private fun apagarCofre(cofre: Cofre) {
+        cofre.nomes().forEach { nome -> runCatching { cofre.apagar(nome) } }
+    }
+}
