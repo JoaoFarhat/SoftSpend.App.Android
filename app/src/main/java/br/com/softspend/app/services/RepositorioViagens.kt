@@ -44,16 +44,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * O repositório das telas (fase 3d, `docs/sync-android.md` §6 e
- * `docs/telas-android.md` §3): a parte de dados do `CiclosViewModel` do iOS.
- *
- * O Room é a fonte: as telas observam [observarViagens] / [observarViagem] /
- * [observarGasto]; [atualizar] e [abrirViagem] leem o servidor e reconciliam
- * (nunca sobrescreve alteração local, deduplica por `clientId`/`backendId`,
- * tira o que sumiu do servidor só com a lista completa). As escritas mudam o
- * banco primeiro e pedem o envio depois, sem esperar.
- */
-/**
  * O que as telas precisam do repositório (docs/telas-android.md §9 — nos
  * testes é o `FakeRepositorioViagens` em memória). A implementação real é
  * [RepositorioViagens].
@@ -63,7 +53,11 @@ interface Repositorio {
     fun observarViagens(): Flow<List<Viagem>>
     fun observarViagem(cicloId: UUID): Flow<Viagem?>
     fun observarGasto(gastoId: UUID): Flow<GastoComViagem?>
-    suspend fun atualizar()
+    /**
+     * Lê o resumo do servidor. Na primeira vez da sessão sempre lê; depois só
+     * relê com [forcar] (o puxar-para-atualizar).
+     */
+    suspend fun atualizar(forcar: Boolean = false)
     suspend fun carregarMaisViagens()
     suspend fun abrirViagem(cicloId: UUID)
     suspend fun criarViagem(destino: String, ida: LocalDate, volta: LocalDate, total: BigDecimal)
@@ -75,6 +69,16 @@ interface Repositorio {
     suspend fun contarAlteracoesDaViagem(cicloId: UUID): Int
 }
 
+/**
+ * O repositório das telas (fase 3d, `docs/sync-android.md` §6 e
+ * `docs/telas-android.md` §3): a parte de dados do `CiclosViewModel` do iOS.
+ *
+ * O Room é a fonte: as telas observam [observarViagens] / [observarViagem] /
+ * [observarGasto]; [atualizar] e [abrirViagem] leem o servidor e reconciliam
+ * (nunca sobrescreve alteração local, deduplica por `clientId`/`backendId`,
+ * tira o que sumiu do servidor só com a lista completa). As escritas mudam o
+ * banco primeiro e pedem o envio depois, sem esperar.
+ */
 @OptIn(ExperimentalCoroutinesApi::class)
 class RepositorioViagens(
     private val banco: SoftSpendDatabase,
@@ -173,9 +177,14 @@ class RepositorioViagens(
 
     // MARK: Atualizar (leitura do resumo)
 
-    /** Lê o servidor desde a primeira página; só roda se ainda não leu nesta sessão. */
-    override suspend fun atualizar() {
-        if (hasLoadedOnce) return
+    /**
+     * Lê o servidor desde a primeira página; só roda se ainda não leu nesta
+     * sessão — e a sessão só conta como lida quando a leitura deu certo, então
+     * quem abre o app sem rede lê ao voltar a conexão. Com [forcar] (o
+     * puxar-para-atualizar) relê sempre; com leitura no ar, a trava serializa.
+     */
+    override suspend fun atualizar(forcar: Boolean) {
+        if (hasLoadedOnce && !forcar) return
         carregarPagina(append = false)
     }
 
@@ -187,7 +196,8 @@ class RepositorioViagens(
 
     private suspend fun carregarPagina(append: Boolean) {
         val userId = usuarioAtual() ?: run { _estadoDaLeitura.value = EstadoDaLeitura(carregando = false); return }
-        if (!estaConectado()) { _estadoDaLeitura.value = EstadoDaLeitura(carregando = false, temMaisPaginas = false); hasLoadedOnce = true; return }
+        // Offline não marca como lida: a próxima chamada (volta da rede, puxar) tenta de novo.
+        if (!estaConectado()) { _estadoDaLeitura.value = EstadoDaLeitura(carregando = false, temMaisPaginas = false); return }
         travaLeitura.withLock {
             _estadoDaLeitura.value = _estadoDaLeitura.value.copy(carregando = true)
             val antesDe = if (append) proximoAntesDe else null
@@ -203,13 +213,14 @@ class RepositorioViagens(
                 _estadoDaLeitura.value = _estadoDaLeitura.value.copy(temMaisPaginas = pagina.size == LIMITE_VIAGENS)
                 pagina.mapNotNull { it.id }.minOrNull()?.let { proximoAntesDe = it }
                 banco.withTransaction { registrarPaginaDeCiclos(pagina, antesDe, userId) }
+                hasLoadedOnce = true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                // Leitura falha não conta: o próximo `atualizar` (ou puxar) tenta de novo.
                 leituraDeCiclos = null
             } finally {
                 _estadoDaLeitura.value = _estadoDaLeitura.value.copy(carregando = false)
-                hasLoadedOnce = true
             }
         }
     }
@@ -377,8 +388,8 @@ class RepositorioViagens(
     }
 
     private suspend fun salvarOuAtualizarDia(resp: DiaSoftexResponse, ciclo: CicloSoftex, userId: String) {
-        val existente = resp.id?.let { diaDao.buscarPorBackendId(it) }
-            ?: resp.clientId?.let { diaDao.listarPorClientId(it).firstOrNull() }
+        val existente = resp.id?.let { diaDao.buscarPorBackendId(it, userId) }
+            ?: resp.clientId?.let { diaDao.listarPorClientId(it, userId).firstOrNull() }
         if (existente != null) {
             if (temAlteracaoLocal(existente.syncStatus, existente.deletadoEm)) {
                 if (existente.backendId == null && resp.id != null) {
@@ -415,7 +426,7 @@ class RepositorioViagens(
 
     /** Duplicatas de dia que ficaram (mesmo `clientId`, outro registro): os gastos migram e elas saem. */
     private suspend fun absorverDuplicatasDeDia(dia: DiaSoftex, userId: String) {
-        for (outro in diaDao.listarPorClientId(dia.clientId)) {
+        for (outro in diaDao.listarPorClientId(dia.clientId, userId)) {
             if (outro.id == dia.id) continue
             for (g in gastoDao.listarDoDia(outro.id, userId)) gastoDao.atualizar(g.copy(diaId = dia.id), userId)
             diaDao.apagar(outro.id, userId)
@@ -429,7 +440,7 @@ class RepositorioViagens(
      */
     private suspend fun absorverDuplicatasDeGasto(dia: DiaSoftex, userId: String) {
         for (backendId in gastoDao.listarDoDia(dia.id, userId).mapNotNull { it.backendId }.toSet()) {
-            val iguais = gastoDao.listarPorBackendId(backendId)
+            val iguais = gastoDao.listarPorBackendId(backendId, userId)
             if (iguais.size <= 1) continue
             val comAlteracao = iguais.filter { temAlteracaoLocal(it.syncStatus, it.deletadoEm) }
             val candidatos = comAlteracao.ifEmpty { iguais }
@@ -450,8 +461,8 @@ class RepositorioViagens(
     }
 
     private suspend fun salvarOuAtualizarGasto(resp: GastosDiaResponse, dia: DiaSoftex, userId: String) {
-        val existente = resp.id?.let { gastoDao.listarPorBackendId(it).firstOrNull() }
-            ?: resp.clientId?.let { gastoDao.listarPorClientId(it, dia.id).firstOrNull() }
+        val existente = resp.id?.let { gastoDao.listarPorBackendId(it, userId).firstOrNull() }
+            ?: resp.clientId?.let { gastoDao.listarPorClientId(it, dia.id, userId).firstOrNull() }
         if (existente != null) {
             if (temAlteracaoLocal(existente.syncStatus, existente.deletadoEm)) {
                 if (existente.backendId == null && resp.id != null) {

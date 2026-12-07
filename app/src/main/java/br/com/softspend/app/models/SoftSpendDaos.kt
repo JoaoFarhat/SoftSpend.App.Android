@@ -284,13 +284,24 @@ abstract class DiaDao {
     )
     abstract fun observar(id: UUID, userId: String): Flow<DiaSoftex?>
 
-    /** Casa um dia do servidor pelo `backendId` (sem filtro de usuário: o id do servidor é único). */
-    @Query("SELECT * FROM dia WHERE backendId = :backendId")
-    abstract suspend fun buscarPorBackendId(backendId: Long): DiaSoftex?
+    /** Casa um dia do servidor pelo `backendId`, só de viagem do usuário. */
+    @Query(
+        """
+        SELECT dia.* FROM dia JOIN ciclo ON ciclo.id = dia.cicloId
+        WHERE dia.backendId = :backendId AND ciclo.userId = :userId
+        """,
+    )
+    abstract suspend fun buscarPorBackendId(backendId: Long, userId: String): DiaSoftex?
 
-    /** Mesmo `clientId` (duplicatas que ficaram): vivos primeiro, senão o que tem exclusão pendente. */
-    @Query("SELECT * FROM dia WHERE clientId = :clientId ORDER BY (deletadoEm IS NULL) DESC, criadoEm, id")
-    abstract suspend fun listarPorClientId(clientId: String): List<DiaSoftex>
+    /** Mesmo `clientId` (duplicatas que ficaram), só de viagem do usuário: vivos primeiro, senão o que tem exclusão pendente. */
+    @Query(
+        """
+        SELECT dia.* FROM dia JOIN ciclo ON ciclo.id = dia.cicloId
+        WHERE dia.clientId = :clientId AND ciclo.userId = :userId
+        ORDER BY (dia.deletadoEm IS NULL) DESC, dia.criadoEm, dia.id
+        """,
+    )
+    abstract suspend fun listarPorClientId(clientId: String, userId: String): List<DiaSoftex>
 
     // endregion
 
@@ -452,13 +463,28 @@ abstract class GastoDao {
     )
     abstract fun observar(id: UUID, userId: String): Flow<GastosDia?>
 
-    /** Todos os gastos com este `backendId` (duplicatas que ficaram — a dedup de gasto, T6). */
-    @Query("SELECT * FROM gasto WHERE backendId = :backendId")
-    abstract suspend fun listarPorBackendId(backendId: Long): List<GastosDia>
+    /** Todos os gastos com este `backendId`, do usuário (duplicatas que ficaram — a dedup de gasto, T6). */
+    @Query(
+        """
+        SELECT gasto.* FROM gasto
+        JOIN dia ON dia.id = gasto.diaId
+        JOIN ciclo ON ciclo.id = dia.cicloId
+        WHERE gasto.backendId = :backendId AND ciclo.userId = :userId
+        """,
+    )
+    abstract suspend fun listarPorBackendId(backendId: Long, userId: String): List<GastosDia>
 
-    /** Mesmo `clientId` no mesmo dia; vivos primeiro (o `gastoLocal(clientId:no:)` do iOS). */
-    @Query("SELECT * FROM gasto WHERE clientId = :clientId AND diaId = :diaId ORDER BY (deletadoEm IS NULL) DESC, criadoEm, id")
-    abstract suspend fun listarPorClientId(clientId: String, diaId: UUID): List<GastosDia>
+    /** Mesmo `clientId` no mesmo dia, do usuário; vivos primeiro (o `gastoLocal(clientId:no:)` do iOS). */
+    @Query(
+        """
+        SELECT gasto.* FROM gasto
+        JOIN dia ON dia.id = gasto.diaId
+        JOIN ciclo ON ciclo.id = dia.cicloId
+        WHERE gasto.clientId = :clientId AND gasto.diaId = :diaId AND ciclo.userId = :userId
+        ORDER BY (gasto.deletadoEm IS NULL) DESC, gasto.criadoEm, gasto.id
+        """,
+    )
+    abstract suspend fun listarPorClientId(clientId: String, diaId: UUID, userId: String): List<GastosDia>
 
     // endregion
 

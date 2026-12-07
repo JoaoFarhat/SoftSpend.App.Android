@@ -120,6 +120,9 @@ class InicioViewModelTest {
         vm.puxarParaAtualizar()
         scheduler.advanceUntilIdle()
         assertEquals(1, chamadasSync)
+        // O puxar também relê o servidor (init + a relida forçada).
+        assertEquals(2, repo.chamadasAtualizar)
+        assertEquals(1, repo.chamadasAtualizarForcado)
         assertNull(vm.estado.value.erro)
     }
 

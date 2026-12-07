@@ -23,6 +23,7 @@ internal class FakeRepositorioViagens : Repositorio {
     override val estadoDaLeitura get() = leitura
 
     var chamadasAtualizar = 0
+    var chamadasAtualizarForcado = 0
     var chamadasCarregarMais = 0
     val viagensAbertas = mutableListOf<UUID>()
     var erroNaProximaEscrita: Exception? = null
@@ -32,7 +33,10 @@ internal class FakeRepositorioViagens : Repositorio {
         viagens.map { lista -> lista.firstOrNull { it.id == cicloId } }
     override fun observarGasto(gastoId: UUID): Flow<GastoComViagem?> = flowOf(null)
 
-    override suspend fun atualizar() { chamadasAtualizar++ }
+    override suspend fun atualizar(forcar: Boolean) {
+        chamadasAtualizar++
+        if (forcar) chamadasAtualizarForcado++
+    }
     override suspend fun carregarMaisViagens() { chamadasCarregarMais++ }
     override suspend fun abrirViagem(cicloId: UUID) { viagensAbertas += cicloId }
 

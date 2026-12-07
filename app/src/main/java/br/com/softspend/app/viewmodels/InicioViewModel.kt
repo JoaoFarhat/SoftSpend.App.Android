@@ -104,9 +104,12 @@ class InicioViewModel(
         }
     }
 
-    /** Puxar para atualizar: `sync(forcar = true)`; sem internet não mostra erro. */
+    /** Puxar para atualizar: `sync(forcar = true)` e a releitura do servidor; sem internet não mostra erro. */
     fun puxarParaAtualizar() {
-        viewModelScope.launch { sincronizar() }
+        viewModelScope.launch {
+            sincronizar()
+            repositorio.atualizar(forcar = true)
+        }
     }
 
     /** Apaga o gasto (sem confirmação, como o iOS). Falha → diálogo de erro. */
