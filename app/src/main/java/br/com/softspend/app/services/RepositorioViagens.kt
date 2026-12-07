@@ -244,6 +244,7 @@ class RepositorioViagens(
         comprovanteAnexado = temComprovanteValido, syncErrorDaViagem = erroDaViagem,
         comprovantePdf = comprovanteMime == NotaFiscal.MIME_PDF ||
             (comprovanteDataCriptografado == null && comprovanteUrl?.contains(".pdf") == true),
+        comprovanteUrl = comprovanteUrl,
     )
 
     // MARK: Atualizar (leitura do resumo)

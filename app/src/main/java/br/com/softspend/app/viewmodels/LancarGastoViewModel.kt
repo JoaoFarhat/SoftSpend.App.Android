@@ -138,6 +138,8 @@ class LancarGastoViewModel(
     private val abrirArquivo: suspend (Uri) -> NotaFiscal.Arquivo = { NotaFiscal.Arquivo.Erro(NotaFiscal.ERRO_LER) },
     /** Editar: abre a nota guardada no aparelho e devolve a miniatura; `null` = sem miniatura. */
     private val abrirNotaSalva: (suspend (UUID) -> Bitmap?)? = null,
+    /** Editar: baixa e decodifica a foto do servidor (sem nota local); `null` = sem foto do servidor. */
+    private val baixarMiniatura: (suspend (String) -> Bitmap?)? = null,
     /** Codifica a foto em JPEG (≤ 9 MB), na hora de salvar. */
     private val codificar: (Bitmap) -> ByteArray? = { NotaFiscal.codificar(it) },
     /** Onde roda o que é pesado ao salvar com nota (codificar, cifrar e gravar o arquivo). */
@@ -443,7 +445,9 @@ class LancarGastoViewModel(
                     doBanco
                 }
                 _estado.update { it.copy(notaSalva = gasto.comprovanteAnexado, notaSalvaPdf = gasto.comprovantePdf) }
-                if (gasto.comprovanteAnexado && !gasto.comprovantePdf) carregarMiniaturaSalva(gasto.id)
+                if (gasto.comprovanteAnexado && !gasto.comprovantePdf) {
+                    carregarMiniaturaSalva(gasto.id, gasto.comprovanteUrl)
+                }
                 iniciado = true
             }
         } else if (!iniciado && viagem != null) {
@@ -465,12 +469,14 @@ class LancarGastoViewModel(
         }
     }
 
-    /** Editar: a miniatura da nota guardada no aparelho (falha = fica o ícone). */
-    private fun carregarMiniaturaSalva(id: UUID) {
-        val abrir = abrirNotaSalva ?: return
+    /** Editar: a miniatura da nota do aparelho ou, sem nota local, a foto do servidor (falha = fica o ícone). */
+    private fun carregarMiniaturaSalva(id: UUID, urlServidor: String?) {
+        if (abrirNotaSalva == null && baixarMiniatura == null) return
         viewModelScope.launch {
             val miniatura = try {
-                abrir(id)?.let { miniaturaDe(it) }
+                val imagem = abrirNotaSalva?.invoke(id)
+                    ?: urlServidor?.let { baixarMiniatura?.invoke(it) }
+                imagem?.let { miniaturaDe(it) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

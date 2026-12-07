@@ -373,8 +373,8 @@ private fun Cabecalho(estado: EstadoLancarGasto, aoMudarValor: (String) -> Unit,
 
 /**
  * A miniatura 52 × 68 dp à esquerda do valor: a foto, o "doc" do PDF, a nota
- * salva, ou a câmera vazia. Toque: "Adicionar comprovante" ou, com nota,
- * "Trocar/Remover". A foto do servidor (nota já enviada) chega na tarefa 5c.
+ * salva no aparelho ou a foto do servidor (baixada pela `baixarMiniatura`), ou
+ * a câmera vazia. Toque: "Adicionar comprovante" ou, com nota, "Trocar/Remover".
  */
 @Composable
 private fun Miniatura(estado: EstadoLancarGasto, aoTocar: () -> Unit) {

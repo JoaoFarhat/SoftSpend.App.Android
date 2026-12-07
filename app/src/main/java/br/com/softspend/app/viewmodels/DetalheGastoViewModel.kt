@@ -1,45 +1,128 @@
 package br.com.softspend.app.viewmodels
 
+import android.graphics.Bitmap
+import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import br.com.softspend.app.models.Gasto
 import br.com.softspend.app.models.GastoComViagem
 import br.com.softspend.app.models.MensagemDeErro
+import br.com.softspend.app.models.ResultadoComprovante
+import br.com.softspend.app.services.ErroSemEspaco
+import br.com.softspend.app.services.NotaFiscal
 import br.com.softspend.app.services.Repositorio
+import br.com.softspend.app.services.ResultadoLeitura
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-/** O que a tela Detalhe do gasto desenha (§7.6). */
+/**
+ * O que o bloco do topo do Detalhe desenha (docs/comprovante-android.md §8.4).
+ * A foto e os bytes nunca vão para log nem para estado salvo.
+ */
+sealed interface EstadoNotaDetalhe {
+    /** A nota local ainda está sendo lida (o gasto já chegou com `comprovanteAnexado`). */
+    data object Carregando : EstadoNotaDetalhe
+
+    /** A nota local abriu e virou imagem (`ResultadoLeitura.Aberta`). */
+    class FotoLocal(val imagem: Bitmap) : EstadoNotaDetalhe {
+        override fun toString() = "FotoLocal(***)"
+    }
+
+    /** A nota é PDF (local ou só no servidor): a caixa "PDF anexado", sem visualizador. */
+    data object Pdf : EstadoNotaDetalhe
+
+    /**
+     * Só há foto no servidor (`comprovanteUrl`, enviada de outro aparelho ou já
+     * subida): baixando, falhou ou pronta — como as fases do `AsyncImage` do iOS.
+     */
+    class FotoServidor(val url: String, val imagem: Bitmap? = null, val falhou: Boolean = false) : EstadoNotaDetalhe {
+        override fun toString() = "FotoServidor(imagem=${imagem != null}, falhou=$falhou)"
+    }
+
+    /** A nota abre mas não decodifica como imagem e não há URL do servidor: o ícone de "doc com imagem". */
+    data object SemImagem : EstadoNotaDetalhe
+
+    /** `NaoAbre`: a nota guardada não abre neste aparelho — a saída é "Descartar nota". */
+    data object Ilegivel : EstadoNotaDetalhe
+
+    /** `Indisponivel`: a nota pode estar boa (Keystore ocupado) — sem "Descartar". */
+    data object Indisponivel : EstadoNotaDetalhe
+
+    /** O gasto não tem comprovante (remoção pendente já conta como sem). */
+    data object SemComprovante : EstadoNotaDetalhe
+}
+
+/** O que a tela Detalhe do gasto desenha (§7.6 do telas-android.md e §8.4 do comprovante-android.md). */
 data class EstadoDetalheGasto(
     /** O gasto vivo com o dia e a viagem; `null` = apagado ou inexistente ("Gasto não encontrado"). */
     val gasto: GastoComViagem? = null,
     /** Antes da primeira leitura do banco (não mostra "Gasto não encontrado" à toa). */
     val carregando: Boolean = true,
+    /** A nota/foto do bloco do topo (§8.4). */
+    val nota: EstadoNotaDetalhe = EstadoNotaDetalhe.Carregando,
     /** O diálogo "Apagar este gasto?" está aberto. */
     val confirmandoApagar: Boolean = false,
+    /** O diálogo "Descartar a nota?" está aberto. */
+    val confirmandoDescarte: Boolean = false,
     val apagando: Boolean = false,
-    /** Falha ao apagar: diálogo "Não deu certo" (o alerta próprio da tela no iOS). */
+    /** Falha ao apagar, anexar, remover ou descartar: diálogo "Não deu certo" (o alerta próprio da tela no iOS). */
     val erro: MensagemDeErro? = null,
     /** Apagou: a tela volta. */
     val concluido: Boolean = false,
 )
 
 /**
- * O ViewModel do Detalhe do gasto (`DetalheGastoView.swift` do iOS, sem a
- * parte do comprovante, que é da fase 5). Observa o gasto no Room: apagado no
- * sync enquanto a tela está aberta vira "Gasto não encontrado".
+ * O ViewModel do Detalhe do gasto (`DetalheGastoView.swift` do iOS). Observa o
+ * gasto no Room: apagado no sync enquanto a tela está aberta vira "Gasto não
+ * encontrado". A cada emissão relê a nota cifrada (o ponteiro pode ter mudado
+ * sem nada visível na linha); a foto do servidor baixa uma vez por URL e fica
+ * só em memória.
  */
 class DetalheGastoViewModel(
     private val repositorio: Repositorio,
     salvo: SavedStateHandle,
+    /** Abre a nota cifrada do gasto (`Repositorio.lerComprovante`, fora da thread principal). `null` = sem nota local. */
+    private val lerNotaSalva: suspend (UUID) -> ResultadoLeitura? = { null },
+    /** Abre o arquivo escolhido em "Fotos"/"Arquivos" (`NotaFiscal.abrir` pelo `ContentResolver`, fora da thread principal). */
+    private val abrirArquivo: suspend (Uri) -> NotaFiscal.Arquivo = { NotaFiscal.Arquivo.Erro(NotaFiscal.ERRO_LER) },
+    /** Decodifica bytes de imagem (`NotaFiscal.decodificar`); roda no [trabalho]. */
+    private val decodificar: (ByteArray) -> Bitmap? = { NotaFiscal.decodificar(it) },
+    /**
+     * Baixa a foto do servidor pela URL com o cliente OkHttp comum, **sem**
+     * autorização (o `AsyncImage` do iOS também não manda token). `null` = falhou.
+     */
+    private val baixarFoto: suspend (String) -> ByteArray? = { null },
+    /** Codifica a foto em JPEG (≤ 9 MB) na hora de anexar. */
+    private val codificar: (Bitmap) -> ByteArray? = { NotaFiscal.codificar(it) },
+    /** Onde roda o que é pesado (decodificar, codificar, cifrar e gravar a nota). */
+    private val trabalho: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
 
     private val gastoId: UUID? = salvo.get<String>(ARG_GASTO_ID)?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+
+    /** A nota local lida por último (deduplica decodificação entre emissões do mesmo gasto). */
+    private var bytesLidos: ByteArray? = null
+    private var imagemLida: Bitmap? = null
+
+    /** A foto do servidor já baixada — o "cache só em memória" (§8.4). */
+    private var urlBaixada: String? = null
+    private var imagemBaixada: Bitmap? = null
+    private var urlFalhou: String? = null
+    private var download: Job? = null
+    private var urlEmDownload: String? = null
+
+    /** Anexar/remover/descartar em andamento. */
+    private var operacao: Job? = null
 
     private val _estado = MutableStateFlow(EstadoDetalheGasto(carregando = gastoId != null))
     val estado: StateFlow<EstadoDetalheGasto> = _estado.asStateFlow()
@@ -49,11 +132,172 @@ class DetalheGastoViewModel(
         if (id != null) {
             viewModelScope.launch {
                 repositorio.observarGasto(id).collect { atual ->
-                    _estado.update { it.copy(gasto = atual, carregando = false) }
+                    val (nota, urlPendente) = if (atual == null) {
+                        EstadoNotaDetalhe.Carregando to null
+                    } else {
+                        notaPara(atual.gasto)
+                    }
+                    _estado.update { it.copy(gasto = atual, carregando = false, nota = nota) }
+                    urlPendente?.let(::iniciarDownload)
                 }
             }
         }
     }
+
+    // MARK: Nota (§8.4)
+
+    /**
+     * O estado da nota para a emissão atual; devolve junto a URL para baixar,
+     * se a foto do servidor ainda não está na memória.
+     */
+    private suspend fun notaPara(gasto: Gasto): Pair<EstadoNotaDetalhe, String?> {
+        if (!gasto.comprovanteAnexado) return EstadoNotaDetalhe.SemComprovante to null
+        val leitura = lerNotaSalva(gasto.id)
+        when (leitura) {
+            is ResultadoLeitura.NaoAbre -> return EstadoNotaDetalhe.Ilegivel to null
+            is ResultadoLeitura.Indisponivel -> return EstadoNotaDetalhe.Indisponivel to null
+            else -> {}
+        }
+        if (gasto.comprovantePdf) return EstadoNotaDetalhe.Pdf to null
+        val imagem = (leitura as? ResultadoLeitura.Aberta)?.let { bitmapDe(it.bytes) }
+        if (imagem != null) return EstadoNotaDetalhe.FotoLocal(imagem) to null
+        val url = gasto.comprovanteUrl ?: return EstadoNotaDetalhe.SemImagem to null
+        return fotoServidor(url)
+    }
+
+    /** Decodifica a nota aberta uma vez por conteúdo (o ponteiro pode mudar sem mudar os bytes). */
+    private suspend fun bitmapDe(bytes: ByteArray): Bitmap? {
+        val lidos = bytesLidos
+        if (lidos != null && lidos.contentEquals(bytes)) return imagemLida
+        val imagem = withContext(trabalho) { decodificar(bytes) }
+        bytesLidos = bytes
+        imagemLida = imagem
+        return imagem
+    }
+
+    private fun fotoServidor(url: String): Pair<EstadoNotaDetalhe, String?> = when {
+        url == urlBaixada && imagemBaixada != null -> EstadoNotaDetalhe.FotoServidor(url, imagem = imagemBaixada) to null
+        url == urlFalhou -> EstadoNotaDetalhe.FotoServidor(url, falhou = true) to null
+        else -> EstadoNotaDetalhe.FotoServidor(url) to url
+    }
+
+    private fun iniciarDownload(url: String) {
+        if (download?.isActive == true && urlEmDownload == url) return
+        download?.cancel()
+        urlEmDownload = url
+        download = viewModelScope.launch {
+            val imagem = try {
+                baixarFoto(url)?.let { bytes -> withContext(trabalho) { decodificar(bytes) } }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            if (imagem != null) {
+                urlBaixada = url
+                imagemBaixada = imagem
+            } else {
+                urlFalhou = url
+            }
+            _estado.update { e ->
+                val n = e.nota
+                if (n is EstadoNotaDetalhe.FotoServidor && n.url == url && n.imagem == null && !n.falhou) {
+                    e.copy(nota = EstadoNotaDetalhe.FotoServidor(url, imagem = imagem, falhou = imagem == null))
+                } else {
+                    e
+                }
+            }
+        }
+    }
+
+    // MARK: Anexar / trocar / remover (o `anexar` do iOS: só codifica e guarda — não lê por IA)
+
+    /**
+     * O que os seletores devolveram ("Adicionar comprovante" ou "Trocar
+     * comprovante" — a troca é o mesmo anexo: o repositório substitui a nota).
+     */
+    fun receberComprovante(resultado: ResultadoComprovante) {
+        val id = gastoId ?: return
+        operacao = viewModelScope.launch {
+            val frase = tentarAnexar(id, resultado)
+            if (frase != null) _estado.update { it.copy(erro = MensagemDeErro(titulo = "Não deu certo", mensagem = frase)) }
+        }
+    }
+
+    private suspend fun tentarAnexar(id: UUID, resultado: ResultadoComprovante): String? {
+        val (bytes, mime) = when (resultado) {
+            is ResultadoComprovante.Foto ->
+                (withContext(trabalho) { codificar(resultado.imagem) } ?: return ERRO_LER_IMAGEM) to NotaFiscal.MIME_JPEG
+            is ResultadoComprovante.Arquivo -> when (val arquivo = abrirSeguro(resultado.uri)) {
+                is NotaFiscal.Arquivo.Erro -> return arquivo.frase
+                is NotaFiscal.Arquivo.Pdf -> arquivo.bytes to NotaFiscal.MIME_PDF
+                is NotaFiscal.Arquivo.Imagem ->
+                    (withContext(trabalho) { codificar(arquivo.bitmap) } ?: return ERRO_LER_IMAGEM) to NotaFiscal.MIME_JPEG
+            }
+            ResultadoComprovante.SemFoto -> return null
+        }
+        return try {
+            withContext(trabalho) { repositorio.anexarComprovante(id, bytes, mime) }
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ErroSemEspaco) {
+            // O ErroSemEspaco já traz a frase exata do motivo (o `localizedDescription` do iOS).
+            e.message.orEmpty()
+        } catch (e: Exception) {
+            ERRO_AO_ANEXAR
+        }
+    }
+
+    private suspend fun abrirSeguro(uri: Uri): NotaFiscal.Arquivo = try {
+        abrirArquivo(uri)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        NotaFiscal.Arquivo.Erro(NotaFiscal.ERRO_LER)
+    }
+
+    /** "Remover comprovante" do diálogo "Comprovante" (sem confirmação, como no Confirmar). */
+    fun removerComprovante() {
+        remover(ERRO_AO_REMOVER)
+    }
+
+    /** "Descartar nota" (nota que não abre): pede confirmação antes. */
+    fun pedirDescarte() {
+        if (_estado.value.gasto == null) return
+        _estado.update { it.copy(confirmandoDescarte = true) }
+    }
+
+    fun cancelarDescarte() {
+        _estado.update { it.copy(confirmandoDescarte = false) }
+    }
+
+    /**
+     * "Descartar nota" do diálogo: a mesma remoção do comprovante — limpa os
+     * bytes que não abrem e marca a remoção para subir (o DELETE do servidor
+     * vale mesmo quando a nota nunca chegou lá: o 404 é tratado como removido).
+     */
+    fun confirmarDescarte() {
+        _estado.update { it.copy(confirmandoDescarte = false) }
+        remover(ERRO_AO_DESCARTAR)
+    }
+
+    private fun remover(frase: String) {
+        val id = gastoId ?: return
+        operacao = viewModelScope.launch {
+            val erro = try {
+                withContext(trabalho) { repositorio.removerComprovante(id) }
+                null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                MensagemDeErro(titulo = "Não deu certo", mensagem = frase)
+            }
+            if (erro != null) _estado.update { it.copy(erro = erro) }
+        }
+    }
+
+    // MARK: Apagar gasto
 
     /** "Apagar gasto": pede confirmação antes. */
     fun pedirApagar() {
@@ -95,5 +339,10 @@ class DetalheGastoViewModel(
             titulo = "Não deu certo",
             mensagem = "Não foi possível apagar o gasto. Tente novamente.",
         )
+
+        const val ERRO_LER_IMAGEM = "Não foi possível ler a imagem do comprovante."
+        const val ERRO_AO_ANEXAR = "Não foi possível anexar o comprovante. Tente novamente."
+        const val ERRO_AO_DESCARTAR = "Não foi possível descartar a nota. Tente novamente."
+        const val ERRO_AO_REMOVER = "Não foi possível remover o comprovante. Tente novamente."
     }
 }

@@ -1,16 +1,19 @@
 package br.com.softspend.app.scenes
 
+import android.graphics.Bitmap
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -20,12 +23,14 @@ import androidx.lifecycle.SavedStateHandle
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.services.FakeRepositorioViagens
+import br.com.softspend.app.services.ResultadoLeitura
 import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
 import br.com.softspend.app.tema.SoftSpendTema
 import br.com.softspend.app.viewmodels.DetalheGastoViewModel
 import java.math.BigDecimal
 import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -35,9 +40,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * §9.10–§9.12 de `docs/telas-android.md` para o Detalhe do gasto: os textos
- * do §7.6 (linhas, confirmação de apagar, "Gasto não encontrado", "Não deu
- * certo"), a fonte em 200% e a semântica (nome como cabeçalho, linhas num nó).
+ * §9.10–§9.12 de `docs/telas-android.md` e §12.7 de `docs/comprovante-android.md`
+ * para o Detalhe do gasto: os textos do §7.6, a fonte em 200%, a semântica e o
+ * bloco da nota nos quatro casos (foto que abre, PDF, nota que não abre com
+ * "Descartar nota", sem comprovante com "Adicionar comprovante").
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -46,11 +52,19 @@ class DetalheGastoViewTest {
 
     private fun d(n: Int) = LocalDate.of(2026, 7, n)
 
-    private fun viagem(comFoto: Boolean = true, status: SyncStatus = SyncStatus.SYNCED): Viagem {
+    private val bitmap = Bitmap.createBitmap(40, 60, Bitmap.Config.ARGB_8888)
+
+    private fun viagem(
+        comFoto: Boolean = true,
+        comprovantePdf: Boolean = false,
+        comprovanteUrl: String? = null,
+        status: SyncStatus = SyncStatus.SYNCED,
+    ): Viagem {
         val base = viagemDeTeste(ida = d(1), volta = d(3))
         val gasto = gastoDeTeste(
             titulo = "Almoço", valor = BigDecimal("80"), diaId = base.dias[1].id,
-            comComprovante = comFoto, syncStatus = status,
+            comComprovante = comFoto, comprovantePdf = comprovantePdf, comprovanteUrl = comprovanteUrl,
+            syncStatus = status,
         )
         return base.copy(dias = base.dias.map { if (it.id == gasto.diaId) it.copy(gastos = listOf(gasto)) else it })
     }
@@ -61,10 +75,18 @@ class DetalheGastoViewTest {
         repo: FakeRepositorioViagens,
         gastoId: String,
         fontScale: Float = 1f,
+        baixarFoto: suspend (String) -> ByteArray? = { null },
         aoVoltar: () -> Unit = {},
         irPara: (String) -> Unit = {},
     ): DetalheGastoViewModel {
-        val vm = DetalheGastoViewModel(repo, SavedStateHandle(mapOf(DetalheGastoViewModel.ARG_GASTO_ID to gastoId)))
+        val vm = DetalheGastoViewModel(
+            repo,
+            SavedStateHandle(mapOf(DetalheGastoViewModel.ARG_GASTO_ID to gastoId)),
+            lerNotaSalva = { repo.lerComprovante(it) },
+            decodificar = { bitmap },
+            baixarFoto = baixarFoto,
+            trabalho = Dispatchers.Unconfined,
+        )
         regra.setContent {
             SoftSpendTema {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
@@ -95,14 +117,104 @@ class DetalheGastoViewTest {
         regra.onNodeWithText("Editar").assertIsDisplayed()
     }
 
-    @Test fun semFotoEAguardandoEnvio() {
+    // MARK: §12.7 — os quatro casos do bloco da nota
+
+    @Test fun notaQueAbreMostraFotoComAmpliar() {
+        val repo = FakeRepositorioViagens()
+        val v = viagem()
+        repo.viagens.value = listOf(v)
+        repo.leituraDoComprovante = ResultadoLeitura.Aberta(byteArrayOf(1, 2, 3))
+        desenhar(repo, v.gasto().id.toString())
+
+        regra.onNode(hasContentDescription("Foto do comprovante. Ampliar")).assertIsDisplayed()
+        regra.onNode(hasText("Comprovante") and hasText("anexado")).performScrollTo().assertIsDisplayed()
+
+        // "Ampliar" abre a foto em tela cheia, o "Fechar" a sai.
+        regra.onNode(hasContentDescription("Foto do comprovante. Ampliar")).performClick()
+        regra.onNodeWithText("Fechar").assertDoesNotExist()
+        regra.onNode(hasContentDescription("Fechar")).assertIsDisplayed()
+        regra.onNode(hasContentDescription("Fechar")).performClick()
+        regra.onNode(hasContentDescription("Fechar")).assertDoesNotExist()
+    }
+
+    @Test fun notaPdfMostraPdfAnexado() {
+        val repo = FakeRepositorioViagens()
+        val v = viagem(comprovantePdf = true)
+        repo.viagens.value = listOf(v)
+        repo.leituraDoComprovante = ResultadoLeitura.Aberta(byteArrayOf(1, 2, 3))
+        desenhar(repo, v.gasto().id.toString())
+
+        regra.onNode(hasContentDescription("Comprovante em PDF")).assertIsDisplayed()
+        regra.onNode(hasText("PDF anexado")).assertIsDisplayed()
+        // A caixa PDF não amplia nem oferece "Descartar".
+        assertTrue(regra.onAllNodesWithText("Ampliar").fetchSemanticsNodes().isEmpty())
+        assertTrue(regra.onAllNodesWithText("Descartar nota").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test fun notaQueNaoAbreMostraAvisoEDescartar() {
+        val repo = FakeRepositorioViagens()
+        val v = viagem()
+        repo.viagens.value = listOf(v)
+        repo.leituraDoComprovante = ResultadoLeitura.NaoAbre
+        desenhar(repo, v.gasto().id.toString())
+
+        regra.onNodeWithText("A nota não abre neste aparelho").assertIsDisplayed()
+        regra.onNode(hasText("Comprovante") and hasText("não abre")).performScrollTo().assertIsDisplayed()
+
+        regra.onNodeWithText("Descartar nota").performClick()
+        regra.onNodeWithText("Descartar a nota?").assertIsDisplayed()
+        regra.onNodeWithText("A nota guardada não abre neste aparelho e sai do gasto. Não tem desfazer.").assertIsDisplayed()
+
+        // O botão do diálogo é o último "Descartar nota" da árvore.
+        regra.onAllNodesWithText("Descartar nota").let { it[it.fetchSemanticsNodes().size - 1] }.performClick()
+        regra.waitUntil(5_000) { repo.comprovantesRemovidos.isNotEmpty() }
+        assertEquals(listOf(v.gasto().id), repo.comprovantesRemovidos)
+    }
+
+    @Test fun semComprovanteMostraAdicionarNaCaixaENaLinha() {
         val repo = FakeRepositorioViagens()
         val v = viagem(comFoto = false, status = SyncStatus.PENDING)
         repo.viagens.value = listOf(v)
         desenhar(repo, v.gasto().id.toString())
-        regra.onNode(hasText("Comprovante") and hasText("sem foto")).performScrollTo().assertIsDisplayed()
+
+        // A caixa tracejada e o botão da linha.
+        regra.onAllNodesWithText("Adicionar comprovante").assertCountEquals(2)
         regra.onNode(hasText("Envio") and hasText("Aguardando envio")).performScrollTo().assertIsDisplayed()
+
+        regra.onAllNodesWithText("Adicionar comprovante").onFirst().performClick()
+        regra.onNodeWithText("Tirar foto").assertIsDisplayed()
+        regra.onNodeWithText("Escolher das fotos").assertIsDisplayed()
+        regra.onNodeWithText("Escolher arquivo").assertIsDisplayed()
+        regra.onNodeWithText("Cancelar").performClick()
+        regra.onNodeWithText("Tirar foto").assertDoesNotExist()
     }
+
+    @Test fun fotoSoNoServidorBaixaSemNotaLocal() {
+        val repo = FakeRepositorioViagens()
+        val v = viagem(comprovanteUrl = "https://x/comprovantes/1.jpg")
+        repo.viagens.value = listOf(v)
+        repo.leituraDoComprovante = null // a nota saiu do aparelho; só resta a foto do servidor
+        desenhar(repo, v.gasto().id.toString(), baixarFoto = { byteArrayOf(4, 5, 6) })
+
+        regra.onNode(hasContentDescription("Foto do comprovante. Ampliar")).assertIsDisplayed()
+    }
+
+    @Test fun linhaComprovanteAbreTrocarRemover() {
+        val repo = FakeRepositorioViagens()
+        val v = viagem()
+        repo.viagens.value = listOf(v)
+        repo.leituraDoComprovante = ResultadoLeitura.Aberta(byteArrayOf(1, 2, 3))
+        desenhar(repo, v.gasto().id.toString())
+
+        regra.onNode(hasText("Comprovante") and hasText("anexado") and hasClickAction())
+            .performScrollTo().performClick()
+        regra.onNodeWithText("Trocar comprovante").assertIsDisplayed()
+        regra.onNodeWithText("Remover comprovante").performClick()
+        regra.waitUntil(5_000) { repo.comprovantesRemovidos.isNotEmpty() }
+        assertEquals(listOf(v.gasto().id), repo.comprovantesRemovidos)
+    }
+
+    // MARK: O resto da tela (§7.6 / §9.10–§9.12)
 
     @Test fun editarAbreOLancarDoGasto() {
         val repo = FakeRepositorioViagens()

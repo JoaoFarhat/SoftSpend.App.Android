@@ -76,7 +76,8 @@ class NotaFiscalTest {
     // region codificar
 
     @Test fun imagemQueCabeSaiComQualidade95SemReduzir() {
-        val imagem = ImagemFalsa(1000, 1000)
+        // 1000 × 1000 com divisor 11: ~8,6 MB em q95 — cabe nos 9 MiB de uma vez.
+        val imagem = ImagemFalsa(1000, 1000, divisor = 11)
 
         val dados = NotaFiscal.codificar(imagem)
 
