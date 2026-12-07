@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import br.com.softspend.app.models.MensagemDeErro
 import br.com.softspend.app.services.AuthService
+import br.com.softspend.app.services.AvisosDeDiaria
 import br.com.softspend.app.services.EstadoAutenticacao
 import br.com.softspend.app.services.GuardaTema
 import br.com.softspend.app.tema.PreferenciaTema
@@ -24,6 +25,12 @@ data class EstadoPerfil(
     val carregando: Boolean = false,
     /** A exclusão falhou: o alerta "Erro ao excluir conta". */
     val erro: MensagemDeErro? = null,
+    /** A linha "Avisos de diária" existe (fase 6a; `false` nos testes sem avisos). */
+    val temAvisos: Boolean = false,
+    /** O interruptor "Avisos de diária" (ausente = ligado). */
+    val avisosAtivos: Boolean = true,
+    /** Ligado, mas as notificações do app estão desligadas no Android: "Abrir configurações". */
+    val notificacoesDesligadas: Boolean = false,
 )
 
 /**
@@ -35,17 +42,36 @@ data class EstadoPerfil(
 class PerfilViewModel(
     private val authService: AuthService,
     private val guardaTema: GuardaTema,
+    /** O aviso de diária (fase 6a); `null` esconde a linha. */
+    private val avisos: AvisosDeDiaria? = null,
 ) : ViewModel() {
 
     private val confirmando = MutableStateFlow(false)
 
+    /** As notificações do app estão ligadas no Android (relido ao voltar das configurações). */
+    private val permitidas = MutableStateFlow(avisos?.permissao?.permitida() ?: true)
+    private val ativos: StateFlow<Boolean> = avisos?.guarda?.ativos ?: MutableStateFlow(true)
+
     val estado: StateFlow<EstadoPerfil> =
-        combine(authService.estado, guardaTema.tema, confirmando) { sessao, tema, aberto -> montar(sessao, tema, aberto) }
+        combine(authService.estado, guardaTema.tema, confirmando, ativos, permitidas) { sessao, tema, aberto, ligados, ok ->
+            montar(sessao, tema, aberto, ligados, ok)
+        }
             .stateIn(
                 viewModelScope,
                 SharingStarted.Eagerly,
-                montar(authService.estado.value, guardaTema.tema.value, confirmando.value),
+                montar(authService.estado.value, guardaTema.tema.value, confirmando.value, ativos.value, permitidas.value),
             )
+
+    /** O interruptor "Avisos de diária". */
+    fun mudarAvisos(ligados: Boolean) {
+        avisos?.guarda?.gravarAtivos(ligados)
+        reconferirNotificacoes()
+    }
+
+    /** A tela voltou (talvez das configurações do Android): relê se as notificações estão ligadas. */
+    fun reconferirNotificacoes() {
+        avisos?.let { permitidas.value = it.permissao.permitida() }
+    }
 
     /** "Sair da conta": desligado enquanto a exclusão está em andamento. */
     fun sair() {
@@ -77,13 +103,22 @@ class PerfilViewModel(
         authService.limparErro()
     }
 
-    private fun montar(sessao: EstadoAutenticacao, tema: PreferenciaTema, confirmandoExclusao: Boolean) = EstadoPerfil(
+    private fun montar(
+        sessao: EstadoAutenticacao,
+        tema: PreferenciaTema,
+        confirmandoExclusao: Boolean,
+        avisosAtivos: Boolean,
+        notificacoesPermitidas: Boolean,
+    ) = EstadoPerfil(
         nome = sessao.usuarioAtual?.nome.orEmpty(),
         email = sessao.usuarioAtual?.email.orEmpty(),
         tema = tema,
         confirmandoExclusao = confirmandoExclusao,
         carregando = sessao.carregando,
         erro = sessao.mensagemDeErro?.let { MensagemDeErro(titulo = TITULO_ERRO_EXCLUSAO, mensagem = it) },
+        temAvisos = avisos != null,
+        avisosAtivos = avisosAtivos,
+        notificacoesDesligadas = avisos != null && avisosAtivos && !notificacoesPermitidas,
     )
 
     companion object {

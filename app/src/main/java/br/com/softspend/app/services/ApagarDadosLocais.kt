@@ -35,7 +35,8 @@ object ApagarDadosLocais {
      *   a limpeza por `userId` não tocaria o `softspend.db` do disco — onde os
      *   dados da conta excluída ficariam gravados — então o arquivo sai com o
      *   `-wal` e o `-shm`;
-     * - as SharedPreferences do app (`usuario`, com o `user_data`, e o tema);
+     * - as SharedPreferences do app (`usuario`, com o `user_data`, o tema e as
+     *   chaves dos avisos de diária; só a escolha "Avisos de diária" fica);
      * - todos os segredos do [cofre] (hoje os dois tokens da sessão);
      * - os relatórios exportados no Fechar viagem (`cacheDir/relatorios/`,
      *   fase 4e): têm dado financeiro e só existem enquanto a folha de
@@ -94,14 +95,26 @@ object ApagarDadosLocais {
     }
 
     /** Todas as SharedPreferences do app, em commit síncrono: exclusão de
-     *  conta não pode ficar valendo a batida do `apply`. */
+     *  conta não pode ficar valendo a batida do `apply`. Exceção: a escolha
+     *  "Avisos de diária" (fase 6a) fica; as chaves dos avisos já enviados e a
+     *  marca de "permissão já pedida" saem com o resto. */
     private fun apagarPreferencias(contexto: Context) {
         File(contexto.applicationInfo.dataDir, "shared_prefs")
             .listFiles()
             ?.filter { it.isFile && it.extension == "xml" }
             ?.forEach { arquivo ->
-                contexto.getSharedPreferences(arquivo.nameWithoutExtension, Context.MODE_PRIVATE)
-                    .edit(commit = true) { clear() }
+                val preferencias = contexto.getSharedPreferences(arquivo.nameWithoutExtension, Context.MODE_PRIVATE)
+                val avisosAtivos = if (arquivo.nameWithoutExtension == AvisosSalvos.ARQUIVO &&
+                    preferencias.contains(AvisoDiaria.CHAVE_ATIVOS)
+                ) {
+                    preferencias.getBoolean(AvisoDiaria.CHAVE_ATIVOS, true)
+                } else {
+                    null
+                }
+                preferencias.edit(commit = true) {
+                    clear()
+                    avisosAtivos?.let { putBoolean(AvisoDiaria.CHAVE_ATIVOS, it) }
+                }
             }
     }
 

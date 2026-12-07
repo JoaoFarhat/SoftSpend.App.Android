@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ícone do atalho e do bloco "Registrar gasto" (fase 6b): a cédula do
+     ícone do app com um "+" no canto, monocromática (no bloco das
+     Configurações rápidas o sistema pinta; só o alfa conta). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M4,6 L16,6 A2.5,2.5 0 0 1 18.5,8.5 L18.5,11 L16.5,11 L16.5,8.5 A0.5,0.5 0 0 0 16,8 L4,8 A0.5,0.5 0 0 0 3.5,8.5 L3.5,15.5 A0.5,0.5 0 0 0 4,16 L13,16 L13,18 L4,18 A2.5,2.5 0 0 1 1.5,15.5 L1.5,8.5 A2.5,2.5 0 0 1 4,6 Z M10,9.5 A2.5,2.5 0 1 1 10,14.5 A2.5,2.5 0 1 1 10,9.5 Z M18,12.5 L20,12.5 L20,15.5 L23,15.5 L23,17.5 L20,17.5 L20,20.5 L18,20.5 L18,17.5 L15,17.5 L15,15.5 L18,15.5 Z" />
+</vector>

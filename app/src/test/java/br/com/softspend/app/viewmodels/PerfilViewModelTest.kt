@@ -8,7 +8,9 @@ import br.com.softspend.app.network.APIError
 import br.com.softspend.app.network.CofreDeTokensFalso
 import br.com.softspend.app.network.FakeRedefinicaoSenhaAPI
 import br.com.softspend.app.services.AuthService
+import br.com.softspend.app.services.BancadaDeAvisos
 import br.com.softspend.app.services.GuardaUsuarioEmMemoria
+import br.com.softspend.app.services.PermissaoFalsa
 import br.com.softspend.app.services.TemaEmMemoria
 import br.com.softspend.app.tema.PreferenciaTema
 import kotlinx.coroutines.CompletableDeferred
@@ -54,8 +56,13 @@ class PerfilViewModelTest {
         val dadosApagados = mutableListOf<String>()
         var exclusoes = 0
         var relatoriosApagados = 0
+        var notificacoesCanceladas = 0
         var deletarConta: suspend () -> Unit = {}
         val tema = TemaEmMemoria()
+        val avisos = BancadaDeAvisos(
+            CoroutineScope(StandardTestDispatcher(scheduler)),
+            permissao = PermissaoFalsa(permitidaAgora = true),
+        )
 
         val auth = AuthService(
             usuario = GuardaUsuarioEmMemoria(),
@@ -72,6 +79,7 @@ class PerfilViewModelTest {
             // O escopo do serviço: o mesmo relógio do teste, mas não o da tela.
             escopo = CoroutineScope(StandardTestDispatcher(scheduler)),
             apagarRelatorios = { relatoriosApagados++ },
+            cancelarNotificacoes = { notificacoesCanceladas++ },
         ).also { runBlocking { it.login("u1@x.com", "senha") } }
 
         /** O ViewModel dentro de um `ViewModelStore`, como a entrada da pilha de navegação. */
@@ -80,7 +88,7 @@ class PerfilViewModelTest {
             store,
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
-                override fun <T : ViewModel> create(modelClass: Class<T>): T = PerfilViewModel(auth, tema) as T
+                override fun <T : ViewModel> create(modelClass: Class<T>): T = PerfilViewModel(auth, tema, avisos.avisos) as T
             },
         )[PerfilViewModel::class.java]
     }
@@ -152,6 +160,51 @@ class PerfilViewModelTest {
         assertFalse(b.auth.autenticado)
         assertEquals(listOf("refresh-teste"), b.revogadas)
         assertEquals(1, b.relatoriosApagados)
+    }
+
+    /** Fase 6a: valor de gasto não fica na bandeja de quem saiu. */
+    @Test fun sairCancelaAsNotificacoes() {
+        val b = Bancada()
+        b.vm.sair()
+        assertEquals(1, b.notificacoesCanceladas)
+    }
+
+    @Test fun excluirContaCancelaAsNotificacoes() {
+        val b = Bancada()
+        b.vm.confirmarExclusao()
+        scheduler.advanceUntilIdle()
+        assertFalse(b.auth.autenticado)
+        assertEquals(1, b.notificacoesCanceladas)
+    }
+
+    @Test fun interruptorDosAvisosGravaEValeNaHora() {
+        val b = Bancada()
+        scheduler.advanceUntilIdle()
+        assertTrue(b.vm.estado.value.temAvisos)
+        assertTrue("ausente = ligado", b.vm.estado.value.avisosAtivos)
+
+        b.vm.mudarAvisos(false)
+        scheduler.advanceUntilIdle()
+
+        assertFalse(b.avisos.guarda.ativos.value)
+        assertFalse(b.vm.estado.value.avisosAtivos)
+    }
+
+    @Test fun notificacoesDesligadasNoAndroidMostramOAviso() {
+        val b = Bancada()
+        scheduler.advanceUntilIdle()
+        assertFalse(b.vm.estado.value.notificacoesDesligadas)
+
+        // A pessoa desligou nas configurações e voltou ao Perfil.
+        b.avisos.permissao.permitidaAgora = false
+        b.vm.reconferirNotificacoes()
+        scheduler.advanceUntilIdle()
+        assertTrue(b.vm.estado.value.notificacoesDesligadas)
+
+        // Com os avisos desligados no app, não há o que avisar.
+        b.vm.mudarAvisos(false)
+        scheduler.advanceUntilIdle()
+        assertFalse(b.vm.estado.value.notificacoesDesligadas)
     }
 
     @Test fun confirmacaoAbreECancela() {
