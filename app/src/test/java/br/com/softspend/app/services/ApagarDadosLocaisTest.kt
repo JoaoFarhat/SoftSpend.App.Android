@@ -1,0 +1,178 @@
+package br.com.softspend.app.services
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import br.com.softspend.app.models.BancoLocal
+import br.com.softspend.app.models.SyncStatus
+import br.com.softspend.app.models.bancoEmMemoria
+import br.com.softspend.app.models.contar
+import br.com.softspend.app.models.semearViagem
+import br.com.softspend.app.network.CofreEmMemoria
+import java.io.File
+import java.time.Instant
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * `ApagarDadosLocaisTests.swift` do iOS (docs/sync-android.md §8.2): o ponto
+ * único apaga do banco as viagens, dias e gastos **só** do `userId` (os de
+ * outra conta do aparelho ficam), e limpa as SharedPreferences do app e
+ * todos os segredos do cofre.
+ */
+@RunWith(RobolectricTestRunner::class)
+// O build roda em Java 17; o SDK 36 do targetSdk pediria Java 21 no Robolectric.
+@Config(sdk = [34])
+class ApagarDadosLocaisTest {
+
+    private val contexto: Context = ApplicationProvider.getApplicationContext()
+    private val banco = bancoEmMemoria(contexto)
+
+    @After fun fechar() = banco.close()
+
+    /** O banco de teste como uma abertura normal (de verdade, com disco). */
+    private fun aberturaNoArquivo() =
+        BancoLocal.Abertura(banco, semEspacoNoDisco = false, pastaDeBackup = null)
+
+    @Test fun apagaCiclosDiasGastosUsuarioEMantemOutro() = runTest {
+        val minha = banco.semearViagem("u1")
+        banco.semearViagem("u1")
+        val outra = banco.semearViagem("u2")
+
+        ApagarDadosLocais.apagar("u1", contexto, CofreEmMemoria()) { aberturaNoArquivo() }
+
+        // Tudo que sobrou no banco é do outro usuário, com o dia e o gasto dele.
+        assertEquals(1, banco.contar("ciclo"))
+        assertEquals(1, banco.contar("dia"))
+        assertEquals(1, banco.contar("gasto"))
+        assertEquals(listOf(outra.ciclo), banco.cicloDao().listar("u2"))
+        assertEquals(listOf(outra.dia), banco.diaDao().listarDaViagem(outra.ciclo.id, "u2"))
+        assertEquals(listOf(outra.gasto), banco.gastoDao().listarDoDia(outra.dia.id, "u2"))
+        assertEquals(emptyList<Any>(), banco.cicloDao().listar("u1"))
+        assertNull(banco.gastoDao().buscar(minha.gasto.id, "u1"))
+    }
+
+    /**
+     * Pendente, com falha ou marcado como apagado: sai também (a conta não
+     * existe mais no servidor e o sync nunca mais roda para ela). O pendente
+     * do outro usuário fica intacto.
+     */
+    @Test fun apagaPendentesEApagadosDoUsuarioEMantemPendentesDoOutro() = runTest {
+        val minha = banco.semearViagem("u1")
+        val agora = Instant.parse("2026-12-07T05:06:06Z")
+        check(banco.cicloDao().atualizar(minha.ciclo.copy(syncStatusRaw = SyncStatus.FAILED.valor, tentativas = 3), "u1"))
+        check(banco.diaDao().atualizar(minha.dia.copy(deletadoEm = agora), "u1"))
+        check(banco.gastoDao().atualizar(minha.gasto.copy(deletadoEm = agora, syncError = "erro"), "u1"))
+        val outra = banco.semearViagem("u2")
+
+        ApagarDadosLocais.apagar("u1", contexto, CofreEmMemoria()) { aberturaNoArquivo() }
+
+        assertEquals(1, banco.contar("ciclo"))
+        assertEquals(1, banco.contar("dia"))
+        assertEquals(1, banco.contar("gasto"))
+        assertEquals(SyncStatus.PENDING, banco.gastoDao().buscar(outra.gasto.id, "u2")!!.syncStatus)
+        assertEquals(outra.gasto, banco.gastoDao().buscar(outra.gasto.id, "u2"))
+    }
+
+    @Test fun apagaAsPreferenciasEOsSegredosDoCofre() = runTest {
+        val cofre = CofreEmMemoria()
+        cofre.gravar("refresh_token", "r".encodeToByteArray())
+        cofre.gravar("access_token", "a".encodeToByteArray())
+        contexto.getSharedPreferences("usuario", Context.MODE_PRIVATE)
+            .edit().putString(GuardaUsuarioSalvo.CHAVE, """{"id":"u1"}""").commit()
+        // Uma preferência qualquer, de outra tela: sai junto.
+        contexto.getSharedPreferences("avisos", Context.MODE_PRIVATE)
+            .edit().putBoolean("ativos", true).commit()
+
+        ApagarDadosLocais.apagar("u1", contexto, cofre) { aberturaNoArquivo() }
+
+        assertNull(
+            contexto.getSharedPreferences("usuario", Context.MODE_PRIVATE)
+                .getString(GuardaUsuarioSalvo.CHAVE, null),
+        )
+        assertEquals(
+            emptyMap<String, Any>(),
+            contexto.getSharedPreferences("avisos", Context.MODE_PRIVATE).all,
+        )
+        assertEquals(emptyList<String>(), cofre.nomes())
+    }
+
+    /** Correção (3) da revisão da 2c: os relatórios exportados (dado financeiro) saem junto (§7.4). */
+    @Test fun apagaOsRelatoriosExportados() = runTest {
+        val relatorio = PastaDeRelatorios.gravar(contexto.cacheDir, "relatorio_Cuiaba.pdf", byteArrayOf(1, 2, 3))
+        val outroCache = java.io.File(contexto.cacheDir, "outro.tmp").apply { writeText("fica") }
+
+        ApagarDadosLocais.apagar("u1", contexto, CofreEmMemoria()) { aberturaNoArquivo() }
+
+        assertFalse(relatorio.exists())
+        assertFalse(PastaDeRelatorios.pasta(contexto.cacheDir).exists())
+        assertTrue(outroCache.exists())
+    }
+
+    /**
+     * Fase 5a: as notas cifradas do usuário (`noBackupFilesDir/comprovantes/<userId>/`)
+     * e a pasta da câmera do sistema saem; as notas de outra conta do aparelho ficam.
+     */
+    @Test fun apagaAsNotasDoUsuarioEMantemAsDoOutro() = runTest {
+        val notas = NotasCifradas(contexto.noBackupFilesDir, ComprovanteCrypto(ArmazemDeChaveEmMemoria(), registrar = {}), registrar = {})
+        notas.gravar("u1", byteArrayOf(1, 2, 3))
+        notas.gravar("u1", byteArrayOf(4))
+        val deOutro = notas.gravar("u2", byteArrayOf(5))
+        val camera = File(contexto.cacheDir, "camera").apply { mkdirs() }
+        File(camera, "foto.jpg").writeBytes(byteArrayOf(9))
+
+        ApagarDadosLocais.apagar("u1", contexto, CofreEmMemoria()) { aberturaNoArquivo() }
+
+        assertFalse(notas.pasta("u1").exists())
+        assertTrue(notas.ler("u2", deOutro) is ResultadoLeitura.Aberta)
+        assertFalse(camera.exists())
+    }
+
+    /** O banco não abriu: as preferências e o cofre saem do mesmo jeito, e o erro sobe no fim. */
+    @Test fun falhaNoBancoNaoImpedePreferenciasECofre() = runTest {
+        val cofre = CofreEmMemoria()
+        cofre.gravar("refresh_token", "r".encodeToByteArray())
+        contexto.getSharedPreferences("usuario", Context.MODE_PRIVATE)
+            .edit().putString(GuardaUsuarioSalvo.CHAVE, """{"id":"u1"}""").commit()
+
+        try {
+            ApagarDadosLocais.apagar("u1", contexto, cofre) { throw IllegalStateException("banco") }
+            fail("devia repassar o erro do banco")
+        } catch (e: IllegalStateException) {
+            assertEquals("banco", e.message)
+        }
+
+        assertNull(
+            contexto.getSharedPreferences("usuario", Context.MODE_PRIVATE)
+                .getString(GuardaUsuarioSalvo.CHAVE, null),
+        )
+        assertEquals(emptyList<String>(), cofre.nomes())
+    }
+
+    /**
+     * O banco abriu só em memória por falta de espaço: a limpeza por `userId`
+     * não alcançaria o `softspend.db` do disco, então a conta excluída apaga o
+     * arquivo com o `-wal` e o `-shm` — e não toca arquivos de outro nome.
+     */
+    @Test fun bancoSoEmMemoriaApagaOsArquivosDoBancoNoDisco() = runTest {
+        val arquivo = contexto.getDatabasePath(BancoLocal.NOME_ARQUIVO)
+        arquivo.parentFile!!.mkdirs()
+        val doBanco = listOf("", "-wal", "-shm")
+            .map { File(arquivo.parentFile, BancoLocal.NOME_ARQUIVO + it).apply { writeText("dados") } }
+        val outro = File(arquivo.parentFile, "outro.db").apply { writeText("fica") }
+        val abertura = BancoLocal.Abertura(banco, semEspacoNoDisco = true, pastaDeBackup = null)
+
+        ApagarDadosLocais.apagar("u1", contexto, CofreEmMemoria()) { abertura }
+
+        doBanco.forEach { assertFalse(it.exists()) }
+        assertTrue(outro.exists())
+    }
+}

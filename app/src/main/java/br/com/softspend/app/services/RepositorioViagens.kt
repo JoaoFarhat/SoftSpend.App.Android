@@ -1,0 +1,839 @@
+package br.com.softspend.app.services
+
+import androidx.room.withTransaction
+import br.com.softspend.app.models.Categoria
+import br.com.softspend.app.models.CicloComDias
+import br.com.softspend.app.models.CicloResponse
+import br.com.softspend.app.models.CicloSoftex
+import br.com.softspend.app.models.ComprovanteCifrado
+import br.com.softspend.app.models.Dia
+import br.com.softspend.app.models.DiaSoftex
+import br.com.softspend.app.models.DiaSoftexResponse
+import br.com.softspend.app.models.EstadoDaLeitura
+import br.com.softspend.app.models.Gasto
+import br.com.softspend.app.models.GastoComViagem
+import br.com.softspend.app.models.GastosDia
+import br.com.softspend.app.models.GastosDiaResponse
+import br.com.softspend.app.models.SoftSpendDatabase
+import br.com.softspend.app.models.SyncStatus
+import br.com.softspend.app.models.ValoresViagem
+import br.com.softspend.app.models.Viagem
+import br.com.softspend.app.models.copiarOpenFinance
+import br.com.softspend.app.models.temAlteracaoLocal
+import br.com.softspend.app.models.temComprovanteValido
+import br.com.softspend.app.network.APIError
+import br.com.softspend.app.network.ListasAPI
+import java.math.BigDecimal
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
+import java.util.Locale
+import java.util.UUID
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * O que as telas precisam do repositório (docs/telas-android.md §9 — nos
+ * testes é o `FakeRepositorioViagens` em memória). A implementação real é
+ * [RepositorioViagens].
+ */
+interface Repositorio {
+    val estadoDaLeitura: StateFlow<EstadoDaLeitura>
+    fun observarViagens(): Flow<List<Viagem>>
+    fun observarViagem(cicloId: UUID): Flow<Viagem?>
+    fun observarGasto(gastoId: UUID): Flow<GastoComViagem?>
+    /**
+     * Lê o resumo do servidor. Na primeira vez da sessão sempre lê; depois só
+     * relê com [forcar] (o puxar-para-atualizar).
+     */
+    suspend fun atualizar(forcar: Boolean = false)
+    suspend fun carregarMaisViagens()
+    suspend fun abrirViagem(cicloId: UUID)
+    suspend fun criarViagem(destino: String, ida: LocalDate, volta: LocalDate, total: BigDecimal)
+    suspend fun editarViagem(cicloId: UUID, destino: String, ida: LocalDate, volta: LocalDate, total: BigDecimal)
+    suspend fun apagarViagem(cicloId: UUID)
+
+    /**
+     * Cria o gasto e, com [comprovante], a nota junto: se a nota não deu para
+     * proteger, **nenhum** gasto é salvo (lança [ErroDeComprovante.FalhaAoProteger]).
+     */
+    suspend fun criarGasto(
+        diaId: UUID,
+        titulo: String,
+        valor: BigDecimal,
+        categoria: Categoria,
+        comprovante: ComprovanteParaGravar? = null,
+    )
+    suspend fun editarGasto(gastoId: UUID, diaId: UUID, titulo: String, valor: BigDecimal, categoria: Categoria)
+    suspend fun apagarGasto(gastoId: UUID)
+    suspend fun contarAlteracoesDaViagem(cicloId: UUID): Int
+
+    /** Anexa (ou troca) a nota do gasto: arquivo cifrado novo, `pending`, e pede o envio. */
+    suspend fun anexarComprovante(gastoId: UUID, bytes: ByteArray, mime: String)
+
+    /** "Remover comprovante" e "Descartar nota": sem nota, remoção pendente, `pending`, e pede o envio. */
+    suspend fun removerComprovante(gastoId: UUID)
+
+    /** Abre a nota guardada no aparelho; `null` se o gasto não tem nota local. */
+    suspend fun lerComprovante(gastoId: UUID): ResultadoLeitura?
+}
+
+/**
+ * A nota que a pessoa anexou, ainda em texto puro: só em memória, até virar
+ * arquivo cifrado. Nunca vai para log nem estado salvo.
+ */
+class ComprovanteParaGravar(val bytes: ByteArray, val mime: String = GastosDia.MIME_PADRAO) {
+    override fun toString(): String = "ComprovanteParaGravar(***)"
+}
+
+/**
+ * A edição do gasto foi salva, mas anexar ou remover a nota falhou (o
+ * `FalhaComprovante` do iOS). A frase é a da tela.
+ */
+class FalhaComprovante(causa: Throwable) : Exception(MENSAGEM, causa) {
+    companion object {
+        const val MENSAGEM = "O gasto foi salvo, mas o comprovante não. Tente anexar de novo."
+    }
+}
+
+/**
+ * Salva a edição do gasto e depois a nota (o `salvar` do `RascunhoGasto` do
+ * iOS na edição): o gasto fica salvo mesmo se a nota falhar, e aí sobe
+ * [FalhaComprovante]. [anexar] vale antes de [remover].
+ */
+suspend fun Repositorio.editarGastoComComprovante(
+    gastoId: UUID,
+    diaId: UUID,
+    titulo: String,
+    valor: BigDecimal,
+    categoria: Categoria,
+    anexar: ComprovanteParaGravar?,
+    remover: Boolean,
+) {
+    editarGasto(gastoId, diaId, titulo, valor, categoria)
+    try {
+        if (anexar != null) {
+            anexarComprovante(gastoId, anexar.bytes, anexar.mime)
+        } else if (remover) {
+            removerComprovante(gastoId)
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        throw FalhaComprovante(e)
+    }
+}
+
+/**
+ * O repositório das telas (fase 3d, `docs/sync-android.md` §6 e
+ * `docs/telas-android.md` §3): a parte de dados do `CiclosViewModel` do iOS.
+ *
+ * O Room é a fonte: as telas observam [observarViagens] / [observarViagem] /
+ * [observarGasto]; [atualizar] e [abrirViagem] leem o servidor e reconciliam
+ * (nunca sobrescreve alteração local, deduplica por `clientId`/`backendId`,
+ * tira o que sumiu do servidor só com a lista completa). As escritas mudam o
+ * banco primeiro e pedem o envio depois, sem esperar.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class RepositorioViagens(
+    private val banco: SoftSpendDatabase,
+    private val api: ListasAPI,
+    /** O usuário logado agora (`AuthService.usuarioAtual?.id`): todo pedido é dele. */
+    private val usuarioAtual: suspend () -> String?,
+    private val estaConectado: () -> Boolean,
+    /** `true` quando o banco abriu só em memória por falta de espaço (`BancoLocal.semEspacoNoDisco`). */
+    private val semEspaco: () -> Boolean,
+    private val relogio: Clock = Clock.systemUTC(),
+    private val fuso: ZoneId = ZoneId.systemDefault(),
+    /** Pedido de envio depois de cada alteração local (produção: `SyncManager.pedirSync()`). */
+    private val pedirEnvio: () -> Unit = {},
+    /** As notas cifradas no aparelho (fase 5a); `null` nos testes que não mexem em nota. */
+    private val notas: NotasCifradas? = null,
+) : Repositorio {
+    private val cicloDao get() = banco.cicloDao()
+    private val diaDao get() = banco.diaDao()
+    private val gastoDao get() = banco.gastoDao()
+
+    private val _estadoDaLeitura = MutableStateFlow(EstadoDaLeitura())
+    override val estadoDaLeitura: StateFlow<EstadoDaLeitura> = _estadoDaLeitura.asStateFlow()
+
+    /** `antes_de` da próxima página do resumo (o menor `backendId` da anterior). */
+    private var proximoAntesDe: Long? = null
+    private var hasLoadedOnce = false
+    private val travaLeitura = Mutex()
+
+    /** Leitura das páginas do resumo desde a primeira, sem buraco (o T5 do iOS). */
+    private class LeituraDeCiclos(val candidatos: Set<Long>, val vistos: MutableSet<Long> = mutableSetOf(), var antesDe: Long? = null)
+    private var leituraDeCiclos: LeituraDeCiclos? = null
+
+    // MARK: Leitura (fluxos)
+
+    /** Viagens vivas, `criadoEm` decrescente, com dias e gastos vivos. */
+    override fun observarViagens(): Flow<List<Viagem>> = fluxoDoUsuario { userId ->
+        cicloDao.observarViagens(userId).map { lista -> lista.map { it.paraViagem() } }
+    }
+
+    /** Uma viagem com dias e gastos; `null` = apagada (ou com exclusão pendente). */
+    override fun observarViagem(cicloId: UUID): Flow<Viagem?> = fluxoDoUsuario { userId ->
+        cicloDao.observarViagem(cicloId, userId).map { c -> c?.takeIf { it.ciclo.deletadoEm == null }?.paraViagem() }
+    }
+
+    /** O gasto vivo com o dia e a viagem dele; `null` = apagado. */
+    override fun observarGasto(gastoId: UUID): Flow<GastoComViagem?> = fluxoDoUsuario { userId ->
+        gastoDao.observar(gastoId, userId).flatMapLatest { gasto ->
+            if (gasto == null) return@flatMapLatest flow<GastoComViagem?> { emit(null) }
+            diaDao.observar(gasto.diaId, userId).flatMapLatest { dia ->
+                if (dia == null) return@flatMapLatest flow<GastoComViagem?> { emit(null) }
+                cicloDao.observarViagem(dia.cicloId, userId).map { comDias ->
+                    val viagem = comDias?.takeIf { it.ciclo.deletadoEm == null }?.paraViagem() ?: return@map null
+                    val d = viagem.dias.firstOrNull { it.id == dia.id } ?: return@map null
+                    val g = d.gastos.firstOrNull { it.id == gasto.id }
+                        // A viagem já filtrou apagados; se o gasto tem exclusão pendente não chega aqui.
+                        ?: return@map null
+                    GastoComViagem(g, d, viagem)
+                }
+            }
+        }
+    }
+
+    private fun <T> fluxoDoUsuario(transform: (String) -> Flow<T>): Flow<T> =
+        flow { emit(usuarioAtual()) }.flatMapLatest { id ->
+            if (id == null) flow { emit(null as T) } else transform(id)
+        }
+
+    private fun CicloComDias.paraViagem(): Viagem {
+        val erroCiclo = ciclo.syncError
+        val dias = this.dias.filter { it.dia.deletadoEm == null }
+            .sortedWith(compareBy({ it.dia.data }, { it.dia.id }))
+            .map { d ->
+                Dia(
+                    id = d.dia.id,
+                    backendId = d.dia.backendId,
+                    data = d.dia.data.atZone(fuso).toLocalDate(),
+                    saldo = d.dia.saldo,
+                    gastos = d.gastos.filter { it.deletadoEm == null }
+                        .sortedWith(compareBy({ it.criadoEm }, { it.id }))
+                        .map { g -> g.paraGasto(erroCiclo, d.dia.id) },
+                )
+            }
+        return Viagem(
+            id = ciclo.id, backendId = ciclo.backendId, titulo = ciclo.titulo,
+            valorTotal = ciclo.valorTotal, gastoTotal = ciclo.gastoTotal, diaria = ciclo.diaria,
+            periodo = ciclo.periodo, criadoEm = ciclo.criadoEm, syncStatus = ciclo.syncStatus,
+            syncError = erroCiclo,
+            podeTerSidoCriadoNoServidor = ciclo.podeTerSidoCriadoNoServidor,
+            dias = dias,
+        )
+    }
+
+    private fun GastosDia.paraGasto(erroDaViagem: String?, diaId: UUID) = Gasto(
+        id = id, backendId = backendId, diaId = diaId, titulo = titulo, valor = valor,
+        categoria = categoria, criadoEm = criadoEm, syncStatus = syncStatus, syncError = syncError,
+        comprovanteAnexado = temComprovanteValido, syncErrorDaViagem = erroDaViagem,
+        comprovantePdf = comprovanteMime == NotaFiscal.MIME_PDF ||
+            (comprovanteDataCriptografado == null && comprovanteUrl?.contains(".pdf") == true),
+    )
+
+    // MARK: Atualizar (leitura do resumo)
+
+    /**
+     * Lê o servidor desde a primeira página; só roda se ainda não leu nesta
+     * sessão — e a sessão só conta como lida quando a leitura deu certo, então
+     * quem abre o app sem rede lê ao voltar a conexão. Com [forcar] (o
+     * puxar-para-atualizar) relê sempre; com leitura no ar, a trava serializa.
+     */
+    override suspend fun atualizar(forcar: Boolean) {
+        if (hasLoadedOnce && !forcar) return
+        carregarPagina(append = false, forcar = forcar)
+    }
+
+    /** A próxima página do resumo (`antes_de` = menor `backendId` da anterior). */
+    override suspend fun carregarMaisViagens() {
+        if (!_estadoDaLeitura.value.temMaisPaginas || _estadoDaLeitura.value.carregando) return
+        carregarPagina(append = true)
+    }
+
+    private suspend fun carregarPagina(append: Boolean, forcar: Boolean = true) {
+        val userId = usuarioAtual() ?: run { _estadoDaLeitura.value = EstadoDaLeitura(carregando = false); return }
+        // Offline não marca como lida nem perde o cursor de página: a próxima
+        // chamada (volta da rede, puxar, rolar de novo) tenta de novo.
+        if (!estaConectado()) { _estadoDaLeitura.value = _estadoDaLeitura.value.copy(carregando = false); return }
+        travaLeitura.withLock {
+            // Duas chamadas juntas de `atualizar` passam na checagem de fora:
+            // dentro da trava, a segunda vê a leitura da primeira e sai sem reler.
+            if (!append && !forcar && hasLoadedOnce) return@withLock
+            _estadoDaLeitura.value = _estadoDaLeitura.value.copy(carregando = true)
+            val antesDe = if (append) proximoAntesDe else null
+            try {
+                if (!append) {
+                    proximoAntesDe = null
+                    banco.withTransaction {
+                        deduplicarCiclosLocais(userId)
+                        iniciarLeituraDeCiclos(userId)
+                    }
+                }
+                val pagina = api.getCiclosResumo(antesDe = antesDe, skip = 0, limit = LIMITE_VIAGENS)
+                _estadoDaLeitura.value = _estadoDaLeitura.value.copy(temMaisPaginas = pagina.size == LIMITE_VIAGENS)
+                pagina.mapNotNull { it.id }.minOrNull()?.let { proximoAntesDe = it }
+                banco.withTransaction { registrarPaginaDeCiclos(pagina, antesDe, userId) }
+                hasLoadedOnce = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Leitura falha não conta: o próximo `atualizar` (ou puxar) tenta de novo.
+                leituraDeCiclos = null
+            } finally {
+                _estadoDaLeitura.value = _estadoDaLeitura.value.copy(carregando = false)
+            }
+        }
+    }
+
+    // MARK: Viagem aberta (dias do servidor)
+
+    /**
+     * Lê os dias e gastos da viagem no servidor página a página e reconcilia
+     * (o `carregarDiasDoServidor` do iOS, T5): upsert por `backendId`/
+     * `clientId`; com a lista completa, tira o que estava sincronizado e
+     * sumiu de lá — menos o que tem alteração local.
+     */
+    override suspend fun abrirViagem(cicloId: UUID) {
+        val userId = usuarioAtual() ?: return
+        val ciclo = cicloDao.buscar(cicloId, userId) ?: return
+        if (!estaConectado()) {
+            // Sem rede: com dias no aparelho eles aparecem; sem nenhum, a tela
+            // ficaria vazia e muda — o erro sobe para o diálogo das telas.
+            if (ciclo.backendId != null && semDiaLocal(cicloId, userId)) throw ErroLeituraDaViagem()
+            return
+        }
+        val cicloBackendId = ciclo.backendId ?: return
+        val diasAntes = diaDao.listarDaViagem(cicloId, userId)
+        val diasSincronizadosAntes = diasAntes.filter { it.syncStatus == SyncStatus.SYNCED }.mapNotNull { it.backendId }.toSet()
+        val gastosSincronizadosAntes = diasAntes.flatMap { gastoDao.listarDoDia(it.id, userId) }
+            .filter { it.syncStatus == SyncStatus.SYNCED && it.deletadoEm == null }
+            .mapNotNull { it.backendId }.toSet()
+
+        var skip = 0
+        var completa = false
+        val diasNoServidor = HashSet<Long>()
+        val gastosNoServidor = HashSet<Long>()
+        try {
+            // Teto de páginas: protege contra um servidor que ignore o `skip`.
+            for (paginas in 0 until 100) {
+                val pagina = api.getDias(cicloBackendId, skip = skip, limit = LIMITE_DIAS)
+                banco.withTransaction {
+                    for (resp in pagina) {
+                        resp.id?.let { diasNoServidor.add(it) }
+                        resp.gastos?.mapNotNull { it.id }?.let { gastosNoServidor.addAll(it) }
+                        salvarOuAtualizarDia(resp, ciclo, userId)
+                    }
+                }
+                skip += pagina.size
+                if (pagina.size < LIMITE_DIAS) { completa = true; break }
+            }
+            if (!completa) return
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Com dias locais na tela, falha de rede não interrompe (offline-first);
+            // sem nenhum, a tela ficaria vazia sem aviso.
+            if (semDiaLocal(cicloId, userId)) throw ErroLeituraDaViagem(e)
+            return
+        }
+        banco.withTransaction {
+            removerSumidos(ciclo, userId, diasSincronizadosAntes, diasNoServidor, gastosSincronizadosAntes, gastosNoServidor)
+        }
+    }
+
+    /** Dia com exclusão pendente não aparece na tela: só contam os vivos. */
+    private suspend fun semDiaLocal(cicloId: UUID, userId: String): Boolean =
+        diaDao.listarDaViagem(cicloId, userId).none { it.deletadoEm == null }
+
+    /** Com a lista completa: o sincronizado antes que não veio foi apagado no servidor (T5). */
+    private suspend fun removerSumidos(
+        ciclo: CicloSoftex, userId: String,
+        diasAntes: Set<Long>, diasNoServidor: Set<Long>,
+        gastosAntes: Set<Long>, gastosNoServidor: Set<Long>,
+    ) {
+        val dias = diaDao.listarDaViagem(ciclo.id, userId)
+        val todosGastos = dias.flatMap { gastoDao.listarDoDia(it.id, userId) }
+        fun sumiu(backendId: Long?, antes: Set<Long>, noServidor: Set<Long>, status: SyncStatus, deletadoEm: Instant?) =
+            backendId != null && backendId in antes && backendId !in noServidor && !temAlteracaoLocal(status, deletadoEm)
+
+        val gastosSumidos = todosGastos.filter { sumiu(it.backendId, gastosAntes, gastosNoServidor, it.syncStatus, it.deletadoEm) }
+        val idsGastosSumidos = gastosSumidos.map { it.id }.toSet()
+        val gastosPorDia = dias.associate { it.id to todosGastos.filter { g -> g.diaId == it.id } }
+        val diasSumidos = dias.filter {
+            sumiu(it.backendId, diasAntes, diasNoServidor, it.syncStatus, it.deletadoEm) &&
+                (gastosPorDia[it.id] ?: emptyList()).all { g -> g.id in idsGastosSumidos }
+        }
+        if (gastosSumidos.isEmpty() && diasSumidos.isEmpty()) return
+        val idsDiasSumidos = diasSumidos.map { it.id }.toSet()
+        for (g in gastosSumidos) if (g.diaId !in idsDiasSumidos) gastoDao.apagar(g.id, userId)
+        for (d in diasSumidos) diaDao.apagar(d.id, userId)
+    }
+
+    // MARK: Leitura de páginas e exclusão no servidor (T5)
+
+    private suspend fun iniciarLeituraDeCiclos(userId: String) {
+        val candidatos = cicloDao.listar(userId)
+            .filter { it.deletadoEm == null && it.syncStatus == SyncStatus.SYNCED }
+            .mapNotNull { it.backendId }.toSet()
+        leituraDeCiclos = LeituraDeCiclos(candidatos)
+    }
+
+    /** Grava uma página e, se foi a última de uma leitura sem buraco, apaga os sumidos. */
+    private suspend fun registrarPaginaDeCiclos(pagina: List<CicloResponse>, antesDe: Long?, userId: String) {
+        val ids = pagina.mapNotNull { it.id }
+        for (resp in pagina) salvarOuAtualizarCiclo(resp, userId)
+        val leitura = leituraDeCiclos
+        if (leitura == null || leitura.antesDe != antesDe) { leituraDeCiclos = null; return }
+        leitura.vistos.addAll(ids)
+        leitura.antesDe = ids.minOrNull()
+        if (pagina.size >= LIMITE_VIAGENS) return
+        leituraDeCiclos = null
+        removerCiclosSumidos(leitura.candidatos, leitura.vistos, userId)
+    }
+
+    private suspend fun removerCiclosSumidos(candidatos: Set<Long>, vistos: Set<Long>, userId: String) {
+        val sumidos = cicloDao.listar(userId).filter { ciclo ->
+            val id = ciclo.backendId ?: return@filter false
+            id in candidatos && id !in vistos &&
+                !temAlteracaoLocal(ciclo.syncStatus, ciclo.deletadoEm) &&
+                cicloDao.contarAlteracoesNaViagem(ciclo.id, userId) == 0
+        }
+        for (c in sumidos) cicloDao.apagar(c.id, userId)
+    }
+
+    private suspend fun deduplicarCiclosLocais(userId: String) {
+        val todos = cicloDao.listar(userId).filter { it.deletadoEm == null }
+        val porBackend = HashMap<Long, CicloSoftex>()
+        val porClient = HashMap<String, CicloSoftex>()
+        val duplicatas = ArrayList<CicloSoftex>()
+        for (c in todos) {
+            val bid = c.backendId
+            if (bid != null) {
+                if (porBackend.putIfAbsent(bid, c) != null) duplicatas.add(c)
+            } else if (porClient.putIfAbsent(c.clientId, c) != null) duplicatas.add(c)
+        }
+        for (dup in duplicatas) {
+            val original = (dup.backendId?.let { porBackend[it] } ?: porClient[dup.clientId]) ?: continue
+            if (original.id == dup.id) continue
+            for (dia in diaDao.listarDaViagem(dup.id, userId)) {
+                diaDao.atualizar(dia.copy(cicloId = original.id), userId)
+            }
+            cicloDao.apagar(dup.id, userId)
+        }
+    }
+
+    // MARK: Upserts do servidor
+
+    private suspend fun salvarOuAtualizarCiclo(resp: CicloResponse, userId: String): CicloSoftex {
+        val existente = resp.id?.let { cicloDao.buscarPorBackendId(it, userId) }
+            ?: resp.clientId?.let { cicloDao.buscarPorClientId(it, userId) }
+        if (existente != null) {
+            if (temAlteracaoLocal(existente.syncStatus, existente.deletadoEm)) {
+                // Alteração local ainda não enviada vence a versão do servidor; só completa o backendId.
+                if (existente.backendId == null && resp.id != null) {
+                    cicloDao.atualizar(existente.copy(backendId = resp.id), userId)
+                }
+                return existente
+            }
+            val comAlteracaoNaViagem = cicloDao.contarAlteracoesNaViagem(existente.id, userId) > 0
+            cicloDao.atualizar(
+                existente.copy(
+                    titulo = resp.titulo, valorTotal = resp.valorTotal,
+                    // Gasto/dia local ainda não enviado: o total do servidor não o conta.
+                    gastoTotal = if (comAlteracaoNaViagem) existente.gastoTotal else resp.gastoTotal,
+                    periodo = resp.periodo, diaria = resp.diaria,
+                    backendId = resp.id ?: existente.backendId,
+                    syncStatusRaw = SyncStatus.SYNCED.valor, syncError = null,
+                ),
+                userId,
+            )
+            return existente
+        }
+        val novo = CicloSoftex(
+            clientId = resp.clientId ?: UUID.randomUUID().toString(),
+            backendId = resp.id, userId = userId, valorTotal = resp.valorTotal,
+            gastoTotal = resp.gastoTotal, diaria = resp.diaria, periodo = resp.periodo,
+            titulo = resp.titulo, syncStatusRaw = SyncStatus.SYNCED.valor,
+        )
+        cicloDao.inserir(novo, userId)
+        return novo
+    }
+
+    private suspend fun salvarOuAtualizarDia(resp: DiaSoftexResponse, ciclo: CicloSoftex, userId: String) {
+        val existente = resp.id?.let { diaDao.buscarPorBackendId(it, userId) }
+            ?: resp.clientId?.let { diaDao.listarPorClientId(it, userId).firstOrNull() }
+        if (existente != null) {
+            if (temAlteracaoLocal(existente.syncStatus, existente.deletadoEm)) {
+                if (existente.backendId == null && resp.id != null) {
+                    diaDao.atualizar(existente.copy(backendId = resp.id), userId)
+                }
+                // Dia com exclusão pendente: nada do servidor entra nele (não revive).
+                if (existente.deletadoEm == null) {
+                    for (g in resp.gastos.orEmpty()) salvarOuAtualizarGasto(g, existente, userId)
+                    absorverDuplicatasDeGasto(existente, userId)
+                }
+                return
+            }
+            diaDao.atualizar(
+                existente.copy(
+                    backendId = resp.id ?: existente.backendId,
+                    data = resp.dataNoAparelho(fuso), saldo = resp.saldo,
+                    cicloId = ciclo.id, syncStatusRaw = SyncStatus.SYNCED.valor, syncError = null,
+                ),
+                userId,
+            )
+            for (g in resp.gastos.orEmpty()) salvarOuAtualizarGasto(g, existente, userId)
+            absorverDuplicatasDeDia(existente, userId)
+            absorverDuplicatasDeGasto(existente, userId)
+            return
+        }
+        val dia = DiaSoftex(
+            cicloId = ciclo.id, clientId = resp.clientId ?: UUID.randomUUID().toString(),
+            backendId = resp.id, data = resp.dataNoAparelho(fuso), saldo = resp.saldo,
+            syncStatusRaw = SyncStatus.SYNCED.valor,
+        )
+        diaDao.inserir(dia, userId)
+        for (g in resp.gastos.orEmpty()) salvarOuAtualizarGasto(g, dia, userId)
+    }
+
+    /** Duplicatas de dia que ficaram (mesmo `clientId`, outro registro): os gastos migram e elas saem. */
+    private suspend fun absorverDuplicatasDeDia(dia: DiaSoftex, userId: String) {
+        for (outro in diaDao.listarPorClientId(dia.clientId, userId)) {
+            if (outro.id == dia.id) continue
+            for (g in gastoDao.listarDoDia(outro.id, userId)) gastoDao.atualizar(g.copy(diaId = dia.id), userId)
+            diaDao.apagar(outro.id, userId)
+        }
+    }
+
+    /**
+     * Duplicatas de gasto do dia (mesmo `backendId`, T6): fica a cópia com
+     * alteração local; entre elas, a de comprovante guardado, senão a mais
+     * antiga. A nota da que sai migra para a que fica antes do delete
+     * (docs/comprovante-android.md §5.5): **copiando o arquivo cifrado para um
+     * ponteiro novo**, sem decifrar, com o mime. Se a cópia falhar, o ponteiro
+     * passa para a que fica — a doadora sai nesta mesma transação, então ele
+     * nunca fica dividido entre duas linhas. Os arquivos das que saem ficam
+     * para a varredura de órfãos.
+     */
+    private suspend fun absorverDuplicatasDeGasto(dia: DiaSoftex, userId: String) {
+        for (backendId in gastoDao.listarDoDia(dia.id, userId).mapNotNull { it.backendId }.toSet()) {
+            val iguais = gastoDao.listarPorBackendId(backendId, userId)
+            if (iguais.size <= 1) continue
+            val comAlteracao = iguais.filter { temAlteracaoLocal(it.syncStatus, it.deletadoEm) }
+            val candidatos = comAlteracao.ifEmpty { iguais }
+            val fica = candidatos.firstOrNull { it.comprovanteDataCriptografado != null }
+                ?: candidatos.minByOrNull { it.criadoEm } ?: continue
+            var ficaFinal = fica
+            if (fica.comprovanteDataCriptografado == null && !fica.comprovanteParaRemover) {
+                iguais.firstOrNull { it.id != fica.id && it.comprovanteDataCriptografado != null }?.let { doadora ->
+                    val ponteiroDoador = checkNotNull(doadora.comprovanteDataCriptografado)
+                    val herdado = notas?.copiar(userId, ponteiroDoador) ?: ponteiroDoador
+                    ficaFinal = fica.copy(comprovanteDataCriptografado = herdado, comprovanteMime = doadora.comprovanteMime)
+                    gastoDao.atualizar(ficaFinal, userId)
+                }
+            }
+            for (outro in iguais) if (outro.id != ficaFinal.id) gastoDao.apagar(outro.id, userId)
+        }
+    }
+
+    private suspend fun salvarOuAtualizarGasto(resp: GastosDiaResponse, dia: DiaSoftex, userId: String) {
+        val existente = resp.id?.let { gastoDao.listarPorBackendId(it, userId).firstOrNull() }
+            ?: resp.clientId?.let { gastoDao.listarPorClientId(it, dia.id, userId).firstOrNull() }
+        if (existente != null) {
+            if (temAlteracaoLocal(existente.syncStatus, existente.deletadoEm)) {
+                if (existente.backendId == null && resp.id != null) {
+                    gastoDao.atualizar(existente.copy(backendId = resp.id), userId)
+                }
+                return
+            }
+            gastoDao.atualizar(
+                existente.copy(
+                    backendId = resp.id ?: existente.backendId,
+                    titulo = resp.titulo, valor = resp.valor, categoriaRaw = resp.categoria,
+                    comprovanteUrl = resp.comprovanteUrl, diaId = dia.id,
+                    syncStatusRaw = SyncStatus.SYNCED.valor, syncError = null,
+                ).copiarOpenFinance(resp),
+                userId,
+            )
+            return
+        }
+        gastoDao.inserir(
+            GastosDia(
+                diaId = dia.id, clientId = resp.clientId ?: UUID.randomUUID().toString(),
+                backendId = resp.id, valor = resp.valor, titulo = resp.titulo,
+                categoriaRaw = resp.categoria, comprovanteUrl = resp.comprovanteUrl,
+                syncStatusRaw = SyncStatus.SYNCED.valor,
+            ).copiarOpenFinance(resp),
+            userId,
+        )
+    }
+
+    // MARK: Escritas locais
+
+    /** Porta das escritas: sem espaço no aparelho **e** sem internet, gravar perderia o dado. */
+    private fun garantirGravavel() {
+        if (semEspaco() && !estaConectado()) throw ErroSemEspaco()
+    }
+
+    private fun periodoDe(ida: LocalDate, volta: LocalDate): String {
+        val f = DateTimeFormatter.ofPattern("dd/MM", Locale.ROOT)
+        return "${ida.format(f)} - ${volta.format(f)}"
+    }
+
+    override suspend fun criarViagem(destino: String, ida: LocalDate, volta: LocalDate, total: BigDecimal) {
+        garantirGravavel()
+        val userId = usuarioAtual() ?: throw APIError.ServerError("Usuario nao esta logado", "-", 401)
+        val dias = maxOf(ChronoUnit.DAYS.between(ida, volta).toInt() + 1, 1)
+        val saldo = ValoresViagem.diaria(total, dias)
+        val ciclo = CicloSoftex(
+            userId = userId, valorTotal = total, gastoTotal = BigDecimal.ZERO,
+            diaria = saldo, periodo = periodoDe(ida, volta), titulo = LimiteTexto.titulo(destino),
+        )
+        banco.withTransaction {
+            check(cicloDao.inserir(ciclo, userId))
+            repeat(dias) { i ->
+                diaDao.inserir(
+                    DiaSoftex(cicloId = ciclo.id, data = ida.plusDays(i.toLong()).atStartOfDay(fuso).toInstant(), saldo = saldo),
+                    userId,
+                )
+            }
+        }
+        pedirEnvio()
+    }
+
+    override suspend fun editarViagem(cicloId: UUID, destino: String, ida: LocalDate, volta: LocalDate, total: BigDecimal) {
+        garantirGravavel()
+        val userId = usuarioAtual() ?: throw APIError.ServerError("Usuario nao esta logado", "-", 401)
+        val dias = maxOf(ChronoUnit.DAYS.between(ida, volta).toInt() + 1, 1)
+        val saldo = ValoresViagem.diaria(total, dias)
+        val datasNovas = (0 until dias).map { ida.plusDays(it.toLong()) }.toSet()
+        banco.withTransaction {
+            val ciclo = cicloDao.buscar(cicloId, userId) ?: return@withTransaction
+            var gastoTotal = ciclo.gastoTotal
+            val existentes = diaDao.listarDaViagem(cicloId, userId)
+            val agora = Instant.now(relogio)
+            for (dia in existentes.filter { it.deletadoEm == null }) {
+                if (dia.data.atZone(fuso).toLocalDate() !in datasNovas) {
+                    // Marca mesmo sem backendId (T7): o syncDeletions decide o que enviar.
+                    diaDao.atualizar(dia.copy(deletadoEm = agora, syncStatusRaw = SyncStatus.PENDING.valor), userId)
+                    for (g in gastoDao.listarDoDia(dia.id, userId).filter { it.deletadoEm == null }) {
+                        gastoDao.atualizar(g.copy(deletadoEm = agora, syncStatusRaw = SyncStatus.PENDING.valor), userId)
+                        gastoTotal = gastoTotal.subtract(g.valor)
+                    }
+                }
+            }
+            val vivas = existentes.filter { it.deletadoEm == null }.map { it.data.atZone(fuso).toLocalDate() }.toSet()
+            for (nova in datasNovas - vivas) {
+                diaDao.inserir(
+                    DiaSoftex(cicloId = cicloId, data = nova.atStartOfDay(fuso).toInstant(), saldo = saldo),
+                    userId,
+                )
+            }
+            cicloDao.atualizar(
+                ciclo.copy(
+                    titulo = LimiteTexto.titulo(destino), valorTotal = total, diaria = saldo,
+                    periodo = periodoDe(ida, volta), gastoTotal = gastoTotal,
+                    syncStatusRaw = SyncStatus.PENDING.valor, syncError = null,
+                ),
+                userId,
+            )
+        }
+        pedirEnvio()
+    }
+
+    override suspend fun apagarViagem(cicloId: UUID) {
+        val userId = usuarioAtual() ?: return
+        banco.withTransaction {
+            val ciclo = cicloDao.buscar(cicloId, userId) ?: return@withTransaction
+            if (ciclo.backendId != null || ciclo.podeTerSidoCriadoNoServidor) {
+                // T7: pode já existir no servidor (resposta do POST perdida); o DELETE sobe depois.
+                cicloDao.atualizar(
+                    ciclo.copy(deletadoEm = Instant.now(relogio), syncStatusRaw = SyncStatus.PENDING.valor),
+                    userId,
+                )
+            } else {
+                cicloDao.apagar(cicloId, userId)
+            }
+        }
+        pedirEnvio()
+    }
+
+    override suspend fun criarGasto(
+        diaId: UUID,
+        titulo: String,
+        valor: BigDecimal,
+        categoria: Categoria,
+        comprovante: ComprovanteParaGravar?,
+    ) {
+        garantirGravavel()
+        val userId = usuarioAtual() ?: throw APIError.ServerError("Usuario nao esta logado", "-", 401)
+        // A nota primeiro (arquivo cifrado): se não deu para proteger, nenhum
+        // gasto é salvo sem a nota que a pessoa anexou (como o iOS).
+        val ponteiro = comprovante?.let { exigirNotas().gravar(userId, it.bytes) }
+        var gravou = false
+        try {
+            banco.withTransaction {
+                val dia = diaDao.buscar(diaId, userId)
+                    ?: throw APIError.ServerError("Dia selecionado não encontrado no ciclo atual", "-", 404)
+                val ciclo = cicloDao.buscar(dia.cicloId, userId) ?: return@withTransaction
+                val gasto = GastosDia(diaId = diaId, valor = valor, titulo = LimiteTexto.titulo(titulo), categoria = categoria)
+                    .copy(
+                        comprovanteDataCriptografado = ponteiro,
+                        comprovanteMime = comprovante?.mime ?: GastosDia.MIME_PADRAO,
+                    )
+                if (!gastoDao.inserir(gasto, userId)) return@withTransaction
+                cicloDao.atualizar(ciclo.copy(gastoTotal = ciclo.gastoTotal.add(valor)), userId)
+                gravou = true
+            }
+        } catch (e: Throwable) {
+            // A linha não foi gravada: o arquivo não pode ficar sem dono.
+            ponteiro?.let { notas?.apagar(userId, it) }
+            throw e
+        }
+        if (!gravou) ponteiro?.let { notas?.apagar(userId, it) }
+        pedirEnvio()
+    }
+
+    override suspend fun anexarComprovante(gastoId: UUID, bytes: ByteArray, mime: String) {
+        garantirGravavel()
+        val userId = usuarioAtual() ?: throw APIError.ServerError("Usuario nao esta logado", "-", 401)
+        val notas = exigirNotas()
+        val novo = notas.gravar(userId, bytes)
+        var anterior: ComprovanteCifrado? = null
+        try {
+            banco.withTransaction {
+                val gasto = gastoDao.buscar(gastoId, userId)
+                    ?: throw APIError.ServerError("Gasto não encontrado", "-", 404)
+                anterior = gasto.comprovanteDataCriptografado
+                val atualizado = gasto.copy(
+                    comprovanteDataCriptografado = novo,
+                    comprovanteMime = mime,
+                    comprovanteParaRemover = false,
+                    syncStatusRaw = SyncStatus.PENDING.valor,
+                )
+                if (!gastoDao.atualizar(atualizado, userId)) throw APIError.ServerError("Gasto não encontrado", "-", 404)
+            }
+        } catch (e: Throwable) {
+            notas.apagar(userId, novo)
+            throw e
+        }
+        // A nota anterior ainda não enviada sai só depois de a linha apontar para a nova.
+        anterior?.let { notas.apagar(userId, it) }
+        pedirEnvio()
+    }
+
+    override suspend fun removerComprovante(gastoId: UUID) {
+        val userId = usuarioAtual() ?: throw APIError.ServerError("Usuario nao esta logado", "-", 401)
+        var anterior: ComprovanteCifrado? = null
+        banco.withTransaction {
+            val gasto = gastoDao.buscar(gastoId, userId)
+                ?: throw APIError.ServerError("Gasto não encontrado", "-", 404)
+            anterior = gasto.comprovanteDataCriptografado
+            val atualizado = gasto.copy(
+                comprovanteDataCriptografado = null,
+                comprovanteParaRemover = true,
+                syncStatusRaw = SyncStatus.PENDING.valor,
+            )
+            if (!gastoDao.atualizar(atualizado, userId)) throw APIError.ServerError("Gasto não encontrado", "-", 404)
+        }
+        anterior?.let { ponteiro -> notas?.apagar(userId, ponteiro) }
+        pedirEnvio()
+    }
+
+    override suspend fun lerComprovante(gastoId: UUID): ResultadoLeitura? {
+        val userId = usuarioAtual() ?: return null
+        val ponteiro = gastoDao.buscar(gastoId, userId)?.comprovanteDataCriptografado ?: return null
+        return exigirNotas().ler(userId, ponteiro)
+    }
+
+    private fun exigirNotas(): NotasCifradas =
+        notas ?: throw ErroDeComprovante.FalhaAoProteger(IllegalStateException("notas não configuradas"))
+
+    override suspend fun editarGasto(gastoId: UUID, diaId: UUID, titulo: String, valor: BigDecimal, categoria: Categoria) {
+        garantirGravavel()
+        val userId = usuarioAtual() ?: throw APIError.ServerError("Usuario nao esta logado", "-", 401)
+        banco.withTransaction {
+            val gasto = gastoDao.buscar(gastoId, userId)
+                ?: throw APIError.ServerError("Gasto não encontrado", "-", 404)
+            val diaAntigo = diaDao.buscar(gasto.diaId, userId)
+            val diaNovo = diaDao.buscar(diaId, userId)
+                ?: throw APIError.ServerError("Dia de destino não encontrado", "-", 404)
+            val ciclo = cicloDao.buscar(diaNovo.cicloId, userId) ?: return@withTransaction
+            val diferenca = valor.subtract(gasto.valor)
+            gastoDao.atualizar(
+                gasto.copy(
+                    titulo = LimiteTexto.titulo(titulo), valor = valor, categoriaRaw = categoria.valorServidor,
+                    diaId = diaId, syncStatusRaw = SyncStatus.PENDING.valor, syncError = null,
+                ),
+                userId,
+            )
+            if (diaAntigo?.id == diaNovo.id) {
+                diaDao.atualizar(diaNovo.copy(saldo = diaNovo.saldo.subtract(diferenca)), userId)
+            } else {
+                diaAntigo?.let { diaDao.atualizar(it.copy(saldo = it.saldo.add(gasto.valor)), userId) }
+                diaDao.atualizar(diaNovo.copy(saldo = diaNovo.saldo.subtract(valor)), userId)
+            }
+            cicloDao.atualizar(ciclo.copy(gastoTotal = ciclo.gastoTotal.add(diferenca)), userId)
+        }
+        pedirEnvio()
+    }
+
+    override suspend fun apagarGasto(gastoId: UUID) {
+        val userId = usuarioAtual() ?: return
+        banco.withTransaction {
+            val gasto = gastoDao.buscar(gastoId, userId) ?: return@withTransaction
+            val dia = diaDao.buscar(gasto.diaId, userId)
+            val ciclo = dia?.let { cicloDao.buscar(it.cicloId, userId) }
+            if (ciclo != null) cicloDao.atualizar(ciclo.copy(gastoTotal = ciclo.gastoTotal.subtract(gasto.valor)), userId)
+            // Sempre marca (com ou sem backendId, T7): o syncDeletions decide.
+            gastoDao.atualizar(
+                gasto.copy(deletadoEm = Instant.now(relogio), syncStatusRaw = SyncStatus.PENDING.valor),
+                userId,
+            )
+        }
+        pedirEnvio()
+    }
+
+    /** `alteracoesNaoEnviadas` do iOS (só o Fechar viagem usa). */
+    override suspend fun contarAlteracoesDaViagem(cicloId: UUID): Int {
+        val userId = usuarioAtual() ?: return 0
+        return cicloDao.contarAlteracoesNaViagem(cicloId, userId)
+    }
+
+    private companion object {
+        const val LIMITE_VIAGENS = 5
+        /** Teto do `limit` de `GET /ciclos/{id}/dias` (`le=100` no servidor). */
+        const val LIMITE_DIAS = 100
+    }
+}
+
+/**
+ * Sem espaço no celular (`BancoLocal.semEspacoNoDisco`) e sem internet: gravar
+ * agora mostraria o item como salvo e ele sumiria ao fechar o app. O
+ * `localizedDescription` do `ErroSemEspaco` do iOS, com "iPhone" → "celular".
+ */
+class ErroSemEspaco : Exception(
+    "Sem espaço no celular e sem internet: o gasto se perderia ao fechar o app. Libere espaço ou conecte à internet.",
+)
+
+/**
+ * `abrirViagem` não conseguiu ler os dias (sem rede ou falha) e a viagem não
+ * tem nenhum dia no aparelho: sem este erro a tela ficaria vazia e muda. A
+ * frase é a de rede que as telas já usam (`AuthService.SEM_CONEXAO`).
+ */
+class ErroLeituraDaViagem(causa: Throwable? = null) : Exception(AuthService.SEM_CONEXAO, causa)

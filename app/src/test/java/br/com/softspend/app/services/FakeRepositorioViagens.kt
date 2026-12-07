@@ -1,0 +1,166 @@
+package br.com.softspend.app.services
+
+import br.com.softspend.app.models.Categoria
+import br.com.softspend.app.models.EstadoDaLeitura
+import br.com.softspend.app.models.GastoComViagem
+import br.com.softspend.app.models.SyncStatus
+import br.com.softspend.app.models.Viagem
+import java.math.BigDecimal
+import java.time.Instant
+import java.time.LocalDate
+import java.util.UUID
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+
+// O `FakeRepositorioViagens` em memória dos testes de ViewModel
+// (docs/telas-android.md §9): emite a lista de viagens da mão do teste e
+// conta as chamadas de leitura; `erro` faz a próxima escrita falhar.
+internal class FakeRepositorioViagens : Repositorio {
+    val viagens = MutableStateFlow<List<Viagem>>(emptyList())
+    private val leitura = MutableStateFlow(EstadoDaLeitura(carregando = false, temMaisPaginas = true))
+    override val estadoDaLeitura get() = leitura
+
+    var chamadasAtualizar = 0
+    var chamadasAtualizarForcado = 0
+    var chamadasCarregarMais = 0
+    val viagensAbertas = mutableListOf<UUID>()
+    var erroNaProximaEscrita: Exception? = null
+
+    override fun observarViagens(): Flow<List<Viagem>> = viagens
+    override fun observarViagem(cicloId: UUID): Flow<Viagem?> =
+        viagens.map { lista -> lista.firstOrNull { it.id == cicloId } }
+    override fun observarGasto(gastoId: UUID): Flow<GastoComViagem?> =
+        viagens.map { lista ->
+            lista.firstNotNullOfOrNull { v ->
+                v.dias.firstNotNullOfOrNull { d -> d.gastos.firstOrNull { it.id == gastoId }?.let { GastoComViagem(it, d, v) } }
+            }
+        }
+
+    override suspend fun atualizar(forcar: Boolean) {
+        chamadasAtualizar++
+        if (forcar) chamadasAtualizarForcado++
+    }
+    override suspend fun carregarMaisViagens() { chamadasCarregarMais++ }
+
+    /** Com valor, a próxima `abrirViagem` falha com ele (o `ErroLeituraDaViagem` de "sem dias locais"). */
+    var erroNaAbertura: Exception? = null
+    override suspend fun abrirViagem(cicloId: UUID) {
+        erroNaAbertura?.let { erroNaAbertura = null; throw it }
+        viagensAbertas += cicloId
+    }
+
+    /** Uma chamada de `criarViagem`/`editarViagem` que chegou a gravar (`cicloId` nulo = criar). */
+    data class ViagemGravada(val cicloId: UUID?, val destino: String, val ida: LocalDate, val volta: LocalDate, val total: BigDecimal)
+    val viagensGravadas = mutableListOf<ViagemGravada>()
+
+    override suspend fun criarViagem(destino: String, ida: LocalDate, volta: LocalDate, total: BigDecimal) {
+        falharSePreciso()
+        viagensGravadas += ViagemGravada(null, destino, ida, volta, total)
+    }
+    override suspend fun editarViagem(cicloId: UUID, destino: String, ida: LocalDate, volta: LocalDate, total: BigDecimal) {
+        falharSePreciso()
+        viagensGravadas += ViagemGravada(cicloId, destino, ida, volta, total)
+    }
+    override suspend fun apagarViagem(cicloId: UUID) {
+        falharSePreciso()
+        viagens.value = viagens.value.filter { it.id != cicloId }
+    }
+    /** Uma chamada de `criarGasto`/`editarGasto` que chegou a gravar (`gastoId` nulo = criar). */
+    data class GastoGravado(val gastoId: UUID?, val diaId: UUID, val titulo: String, val valor: BigDecimal, val categoria: Categoria)
+    val gastosGravados = mutableListOf<GastoGravado>()
+    val gastosApagados = mutableListOf<UUID>()
+
+    /** Com valor, a próxima escrita de gasto espera ele completar (para testar o "salvando"/"apagando"). */
+    var segurarEscrita: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+
+    override suspend fun criarGasto(
+        diaId: UUID,
+        titulo: String,
+        valor: BigDecimal,
+        categoria: Categoria,
+        comprovante: ComprovanteParaGravar?,
+    ) {
+        segurarEscrita?.await()
+        falharSePreciso()
+        gastosGravados += GastoGravado(null, diaId, titulo, valor, categoria)
+        if (comprovante != null) comprovantesAnexados += gastosGravados.size.toString() to comprovante.mime
+    }
+
+    /** Notas anexadas (id do gasto ou a posição do gasto criado, mime) e removidas. */
+    val comprovantesAnexados = mutableListOf<Pair<String, String>>()
+    val comprovantesRemovidos = mutableListOf<UUID>()
+
+    /** O que [lerComprovante] devolve (a fase 5c troca). */
+    var leituraDoComprovante: ResultadoLeitura? = null
+
+    /** Com valor, o próximo `anexarComprovante` falha com ele (a edição já gravou: `FalhaComprovante`). */
+    var erroAoAnexar: Exception? = null
+
+    override suspend fun anexarComprovante(gastoId: UUID, bytes: ByteArray, mime: String) {
+        erroAoAnexar?.let { erroAoAnexar = null; throw it }
+        falharSePreciso()
+        comprovantesAnexados += gastoId.toString() to mime
+    }
+
+    override suspend fun removerComprovante(gastoId: UUID) {
+        falharSePreciso()
+        comprovantesRemovidos += gastoId
+    }
+
+    override suspend fun lerComprovante(gastoId: UUID): ResultadoLeitura? = leituraDoComprovante
+    override suspend fun editarGasto(gastoId: UUID, diaId: UUID, titulo: String, valor: BigDecimal, categoria: Categoria) {
+        segurarEscrita?.await()
+        falharSePreciso()
+        gastosGravados += GastoGravado(gastoId, diaId, titulo, valor, categoria)
+    }
+    override suspend fun apagarGasto(gastoId: UUID) {
+        segurarEscrita?.await()
+        falharSePreciso()
+        gastosApagados += gastoId
+        viagens.value = viagens.value.map { v ->
+            v.copy(dias = v.dias.map { d -> d.copy(gastos = d.gastos.filter { it.id != gastoId }) })
+        }
+    }
+    /** Alterações não enviadas por viagem (o Fechar viagem lê); o teste troca para simular o sync. */
+    var alteracoesNaoEnviadas: (UUID) -> Int = { 0 }
+    override suspend fun contarAlteracoesDaViagem(cicloId: UUID): Int = alteracoesNaoEnviadas(cicloId)
+
+    private fun falharSePreciso() {
+        erroNaProximaEscrita?.let { erroNaProximaEscrita = null; throw it }
+    }
+}
+
+// Fábricas de domínio dos testes (datas de calendário, BigDecimal).
+
+internal fun viagemDeTeste(
+    titulo: String = "Cuiabá, MT",
+    ida: LocalDate,
+    volta: LocalDate,
+    total: BigDecimal = BigDecimal("2700"),
+    diaria: BigDecimal = BigDecimal("450"),
+    criadoEm: Instant = Instant.parse("2026-01-01T12:00:00Z"),
+): Viagem {
+    val dias = generateSequence(ida) { it.plusDays(1) }
+        .takeWhile { !it.isAfter(volta) }
+        .map { data -> br.com.softspend.app.models.Dia(id = UUID.randomUUID(), backendId = null, data = data, saldo = diaria, gastos = emptyList()) }
+        .toList()
+    return Viagem(
+        id = UUID.randomUUID(), backendId = null, titulo = titulo, valorTotal = total,
+        gastoTotal = BigDecimal.ZERO, diaria = diaria, periodo = "", criadoEm = criadoEm,
+        syncStatus = SyncStatus.SYNCED, syncError = null, podeTerSidoCriadoNoServidor = false, dias = dias,
+    )
+}
+
+internal fun gastoDeTeste(
+    titulo: String = "Padaria",
+    valor: BigDecimal = BigDecimal("30"),
+    diaId: UUID,
+    criadoEm: Instant = Instant.parse("2026-07-21T16:42:00Z"),
+    comComprovante: Boolean = true,
+    syncStatus: SyncStatus = SyncStatus.SYNCED,
+) = br.com.softspend.app.models.Gasto(
+    id = UUID.randomUUID(), backendId = null, diaId = diaId, titulo = titulo, valor = valor,
+    categoria = Categoria.ALIMENTACAO, criadoEm = criadoEm, syncStatus = syncStatus, syncError = null,
+    comprovanteAnexado = comComprovante, syncErrorDaViagem = null,
+)

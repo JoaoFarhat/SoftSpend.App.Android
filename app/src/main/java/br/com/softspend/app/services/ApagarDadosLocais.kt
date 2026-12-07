@@ -1,0 +1,123 @@
+package br.com.softspend.app.services
+
+import android.content.Context
+import androidx.core.content.edit
+import br.com.softspend.app.models.BancoLocal
+import br.com.softspend.app.network.Cofre
+import java.io.File
+import kotlin.coroutines.cancellation.CancellationException
+
+// Espelho de `Services/ApagarDadosLocais.swift` do iOS. Limpeza local ao
+// excluir a conta (a §2 de `docs/publicacao.md` de lá, "Exclusão de conta
+// pelo app" — a Play Store tem a mesma exigência): depois do
+// `DELETE /auth/conta` dar certo, o aparelho não pode continuar guardando
+// os dados dela.
+
+/**
+ * O ponto único que apaga os dados locais de um `userId`. Chamado pelo
+ * `AuthService.deleteAccount` só depois do `DELETE /auth/conta` dar certo —
+ * falhou no servidor, nada local sai.
+ *
+ * O banco guarda várias contas, então a limpeza dele é por `userId` (os
+ * dados dos outros usuários do aparelho ficam); as SharedPreferences e o
+ * cofre só guardam a conta logada, então a limpeza deles é por arquivo.
+ */
+object ApagarDadosLocais {
+
+    /**
+     * Tira do aparelho tudo que é do [userId]:
+     *
+     * - no banco, as viagens dele — a cascata leva os dias e os gastos (e os
+     *   ponteiros das notas, que moram na linha do gasto). Itens `pending` ou
+     *   com `deletadoEm` saem também: a conta não existe mais no servidor e o
+     *   sync nunca mais vai rodar para ela. Exceção: quando o banco abriu só
+     *   em memória por falta de espaço ([BancoLocal.Abertura.semEspacoNoDisco]),
+     *   a limpeza por `userId` não tocaria o `softspend.db` do disco — onde os
+     *   dados da conta excluída ficariam gravados — então o arquivo sai com o
+     *   `-wal` e o `-shm`;
+     * - as SharedPreferences do app (`usuario`, com o `user_data`, e o tema);
+     * - todos os segredos do [cofre] (hoje os dois tokens da sessão);
+     * - os relatórios exportados no Fechar viagem (`cacheDir/relatorios/`,
+     *   fase 4e): têm dado financeiro e só existem enquanto a folha de
+     *   compartilhar precisa deles;
+     * - as notas cifradas dele (`noBackupFilesDir/comprovantes/<userId>/`) e a
+     *   pasta `cacheDir/camera/` (fase 5a). A chave do Keystore fica.
+     *
+     * [banco] é preguiçoso: abrir o banco não é motivo para deixar as
+     * preferências e o cofre para trás. Falha numa parte não impede as
+     * outras; a falha do banco sobe no fim para o chamador (no
+     * `deleteAccount` ela só sai no log, porque a conta já não existe no
+     * servidor e não há o que desfazer).
+     */
+    suspend fun apagar(
+        userId: String,
+        contexto: Context,
+        cofre: Cofre,
+        banco: suspend () -> BancoLocal.Abertura,
+    ) {
+        val falhaNoBanco = try {
+            val abertura = banco()
+            if (abertura.semEspacoNoDisco) {
+                apagarArquivosDoBanco(contexto)
+            } else {
+                abertura.banco.cicloDao().apagarDoUsuario(userId)
+            }
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            e
+        }
+        apagarPreferencias(contexto)
+        apagarCofre(cofre)
+        PastaDeRelatorios.apagarTodos(contexto.cacheDir)
+        apagarNotas(contexto, userId)
+        falhaNoBanco?.let { throw it }
+    }
+
+    /** Pasta das fotos da câmera do sistema (docs/comprovante-android.md §7.4): texto puro, só de passagem. */
+    const val PASTA_CAMERA = "camera"
+
+    /**
+     * As notas cifradas do [userId] (`noBackupFilesDir/comprovantes/<userId>/`,
+     * fase 5a) e a pasta `cacheDir/camera/`. A pasta de notas de outra conta do
+     * aparelho fica, e a chave do Keystore também (outra conta pode ter notas).
+     */
+    private fun apagarNotas(contexto: Context, userId: String) {
+        runCatching { NotasCifradas.apagarDoUsuario(contexto.noBackupFilesDir, userId) }
+        runCatching { File(contexto.cacheDir, PASTA_CAMERA).deleteRecursively() }
+    }
+
+    /** Todas as SharedPreferences do app, em commit síncrono: exclusão de
+     *  conta não pode ficar valendo a batida do `apply`. */
+    private fun apagarPreferencias(contexto: Context) {
+        File(contexto.applicationInfo.dataDir, "shared_prefs")
+            .listFiles()
+            ?.filter { it.isFile && it.extension == "xml" }
+            ?.forEach { arquivo ->
+                contexto.getSharedPreferences(arquivo.nameWithoutExtension, Context.MODE_PRIVATE)
+                    .edit(commit = true) { clear() }
+            }
+    }
+
+    /** Todo segredo do cofre, um `apagar` por nome (o `nomes()` existe para
+     *  isto: segredos que entrarem depois saem junto, sem editar aqui). */
+    private fun apagarCofre(cofre: Cofre) {
+        cofre.nomes().forEach { nome -> runCatching { cofre.apagar(nome) } }
+    }
+
+    /** O `softspend.db` do disco com o `-wal` e o `-shm` — só eles: outros
+     *  arquivos da pasta de bancos não são do banco. Um arquivo que não sai
+     *  conta como falha do banco e sobe no fim do [apagar]. */
+    private fun apagarArquivosDoBanco(contexto: Context) {
+        val arquivo = contexto.getDatabasePath(BancoLocal.NOME_ARQUIVO)
+        val restantes = listOf("", "-wal", "-shm")
+            .map { File(arquivo.parentFile, arquivo.name + it) }
+            .filter { it.exists() && !it.delete() }
+        if (restantes.isNotEmpty()) {
+            throw IllegalStateException(
+                "Arquivos do banco que não saíram: ${restantes.joinToString { it.name }}",
+            )
+        }
+    }
+}

@@ -1,0 +1,112 @@
+package br.com.softspend.app.app
+
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.w3c.dom.Element
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/**
+ * O manifesto final só pode pedir INTERNET, ACCESS_NETWORK_STATE (a consulta
+ * de conectividade do `MonitorDeRede`, fase 3c) e CAMERA (o comprovante, fase
+ * 5b — com a câmera opcional), e fica com o backup desligado
+ * (`allowBackup="false"` + regras de extração vazias). O manifesto lido aqui é
+ * o mesclado: o CameraX e o ML Kit não podem trazer permissão nenhuma.
+ */
+@RunWith(RobolectricTestRunner::class)
+// O build roda em Java 17; o SDK 36 do targetSdk pediria Java 21 no Robolectric.
+@Config(sdk = [34])
+class ManifestTest {
+    @Test fun soPedeInternetRedeECamera() {
+        val contexto = RuntimeEnvironment.getApplication()
+        val pacote = contexto.packageManager.getPackageInfo(
+            contexto.packageName, PackageManager.GET_PERMISSIONS,
+        )
+
+        // O merge de manifesto do AGP injeta a permissão de assinatura
+        // `${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` em todo
+        // app; ela não é um pedido real de permissão e entra de fora da conta.
+        val pedidas = (pacote.requestedPermissions ?: emptyArray())
+            .filterNot { it.endsWith(".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION") }
+            .toSet()
+
+        assertEquals(
+            setOf(
+                "android.permission.INTERNET",
+                "android.permission.ACCESS_NETWORK_STATE",
+                "android.permission.CAMERA",
+            ),
+            pedidas,
+        )
+        // Nenhuma de mídia, armazenamento, microfone ou localização (D5): fotos e arquivos vêm dos seletores do sistema.
+        val proibidas = listOf("STORAGE", "MEDIA", "RECORD_AUDIO", "LOCATION")
+        assertTrue(pedidas.none { p -> proibidas.any { p.contains(it) } })
+    }
+
+    /**
+     * A câmera é opcional (§7.1): `uses-feature` da câmera e do foco automático
+     * com `required="false"`, para celular sem câmera e Chromebook instalarem.
+     * Lido do `AndroidManifest.xml` do código (as bibliotecas não declaram `uses-feature`).
+     */
+    @Test fun cameraEOpcional() {
+        val documento = DocumentBuilderFactory.newInstance()
+            .apply { isNamespaceAware = true }
+            .newDocumentBuilder()
+            .parse(File("src/main/AndroidManifest.xml"))
+        val android = "http://schemas.android.com/apk/res/android"
+        val recursos = documento.getElementsByTagName("uses-feature").let { nos ->
+            (0 until nos.length).map { nos.item(it) as Element }
+        }.associate { it.getAttributeNS(android, "name") to it.getAttributeNS(android, "required") }
+
+        assertEquals("false", recursos["android.hardware.camera"])
+        assertEquals("false", recursos["android.hardware.camera.autofocus"])
+    }
+
+    @Test fun backupDesligado() {
+        val flags = RuntimeEnvironment.getApplication().applicationInfo.flags
+        assertEquals(0, flags and ApplicationInfo.FLAG_ALLOW_BACKUP)
+    }
+
+    /**
+     * O `FileProvider` do relatório (fase 4e, docs/telas-android.md §7.4):
+     * não exportado, com a leitura liberada só por pedido, na autoridade
+     * `${applicationId}.arquivos`. Não é permissão: o [soPedeInternet] continua.
+     */
+    @Test fun fileProviderDoRelatorioNaoExportado() {
+        val contexto = RuntimeEnvironment.getApplication()
+        val provedores = contexto.packageManager
+            .getPackageInfo(contexto.packageName, PackageManager.GET_PROVIDERS)
+            .providers
+            .orEmpty()
+            .filter { it.name == "androidx.core.content.FileProvider" }
+
+        assertEquals(1, provedores.size)
+        val provedor = provedores.single()
+        assertEquals("${contexto.packageName}.arquivos", provedor.authority)
+        assertFalse(provedor.exported)
+        assertTrue(provedor.grantUriPermissions)
+    }
+
+    /**
+     * O que o `FileProvider` entrega: só `cacheDir/relatorios/` e `cacheDir/camera/`
+     * (a câmera do sistema, §7.4) — nada de `files/`, `no_backup/`, banco ou outro canto.
+     */
+    @Test fun fileProviderSoEntregaRelatoriosECameraDoCache() {
+        val xml = File("src/main/res/xml/arquivos_compartilhados.xml")
+        val documento = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(xml)
+        val caminhos = documento.documentElement.childNodes.let { nos ->
+            (0 until nos.length).map { nos.item(it) }.filterIsInstance<Element>()
+        }
+
+        assertEquals(listOf("cache-path", "cache-path"), caminhos.map { it.tagName })
+        assertEquals(setOf("relatorios/", "camera/"), caminhos.map { it.getAttribute("path") }.toSet())
+    }
+}
