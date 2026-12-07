@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -99,8 +100,9 @@ fun RegisterView(
 
     var nome by rememberSaveable { mutableStateOf(nomeInicial) }
     var email by rememberSaveable { mutableStateOf(emailInicial) }
-    var senha by rememberSaveable { mutableStateOf(senhaInicial) }
-    var confirmarSenha by rememberSaveable { mutableStateOf(senhaInicial) }
+    // Senhas são segredo: `rememberSaveable` as serializaria para o sistema.
+    var senha by remember { mutableStateOf(senhaInicial) }
+    var confirmarSenha by remember { mutableStateOf(senhaInicial) }
 
     val regra = RegraSenha(senha)
     val emailAparado = email.trim()

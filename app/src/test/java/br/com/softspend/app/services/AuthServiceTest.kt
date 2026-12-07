@@ -10,7 +10,11 @@ import br.com.softspend.app.network.FakeRedefinicaoSenhaAPI
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -120,6 +124,36 @@ class AuthServiceTest {
 
         assertFalse(auth.autenticado)
         assertEquals(AuthService.SEM_CONEXAO, auth.mensagemDeErro)
+    }
+
+    @Test fun cancelamentoNoMeioDoLoginNaoViraMensagemDeErro() = runBlocking {
+        val b = bancada()
+        b.entrar = { awaitCancellation() }   // o pedido trava como uma rede lenta
+        val auth = b.servico()
+
+        val trabalho = launch { auth.login("u1@x.com", "senha") }
+        yield()                            // deixa o login chegar ao "servidor"
+        trabalho.cancelAndJoin()           // a tela morreu no meio do pedido
+
+        // O cancelamento não é erro de formulário: nada de mensagem na tela.
+        assertNull(auth.mensagemDeErro)
+        assertFalse(auth.carregando)
+        assertFalse(auth.autenticado)
+    }
+
+    @Test fun cancelamentoNoMeioDoCadastroNaoViraMensagemDeErro() = runBlocking {
+        val b = bancada()
+        b.registrar = { awaitCancellation() }
+        val auth = b.servico()
+
+        val trabalho = launch { auth.register("Teste", "u1", "u1@x.com", "senha") }
+        yield()
+        trabalho.cancelAndJoin()
+
+        assertNull(auth.mensagemDeErro)
+        assertFalse(auth.emailJaCadastrado)
+        assertFalse(auth.carregando)
+        assertFalse(auth.autenticado)
     }
 
     @Test fun cadastroComEmailJaUsadoLigaAMarca() = runBlocking {

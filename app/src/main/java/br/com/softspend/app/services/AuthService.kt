@@ -16,6 +16,7 @@ import br.com.softspend.app.network.ResultadoGravacaoToken
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -117,12 +118,16 @@ class AuthService(
             val dados = LoginRequest.de(email, senha)
             val resposta = entrarNoServidor(dados)
             guardarUsuario(resposta, MENSAGEM_SE_NAO_GRAVAR_LOGIN)
+        } catch (e: CancellationException) {
+            // O escopo da tela morreu (girou o aparelho, por exemplo): não é
+            // erro de formulário — repassa para a corrotina morrer direito.
+            throw e
         } catch (erro: Throwable) {
             // Só no formulário (a tela de login mostra `mensagemDeErro`): sem alerta em dobro.
             definirErro(mensagemDeErroDeEntrada(erro))
+        } finally {
+            _estado.update { it.copy(carregando = false) }
         }
-
-        _estado.update { it.copy(carregando = false) }
     }
 
     suspend fun register(nome: String, username: String, email: String, senha: String) {
@@ -133,6 +138,9 @@ class AuthService(
             val dados = RegisterRequest.de(nome, username, email, senha)
             val resposta = registrarNoServidor(dados)
             guardarUsuario(resposta, MENSAGEM_SE_NAO_GRAVAR_CADASTRO)
+        } catch (e: CancellationException) {
+            // Idem ao `login`: cancelamento não é erro de formulário.
+            throw e
         } catch (erro: Throwable) {
             val jaCadastrado = (erro as? APIError)?.emailJaCadastrado == true
             _estado.update {
@@ -142,9 +150,9 @@ class AuthService(
                     emailJaCadastrado = jaCadastrado,
                 )
             }
+        } finally {
+            _estado.update { it.copy(carregando = false) }
         }
-
-        _estado.update { it.copy(carregando = false) }
     }
 
     /**

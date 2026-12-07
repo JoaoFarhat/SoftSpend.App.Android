@@ -70,7 +70,8 @@ fun LoginView(
     val foco = LocalFocusManager.current
 
     var email by rememberSaveable { mutableStateOf(emailInicial) }
-    var senha by rememberSaveable { mutableStateOf(senhaInicial) }
+    // Senha é segredo: `rememberSaveable` a serializaria para o sistema.
+    var senha by remember { mutableStateOf(senhaInicial) }
 
     // O e-mail que o cadastro devolveu ("Entrar com este e-mail" /
     // "Esqueci minha senha" com conta): preenche e limpa a senha, uma vez.
