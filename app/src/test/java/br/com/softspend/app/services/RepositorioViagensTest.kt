@@ -1,0 +1,589 @@
+package br.com.softspend.app.services
+
+import br.com.softspend.app.models.Categoria
+import br.com.softspend.app.models.CicloResponse
+import br.com.softspend.app.models.CicloSoftex
+import br.com.softspend.app.models.DiaSoftex
+import br.com.softspend.app.models.DiaSoftexResponse
+import br.com.softspend.app.models.GastosDia
+import br.com.softspend.app.models.GastosDiaResponse
+import br.com.softspend.app.models.SyncStatus
+import br.com.softspend.app.models.contar
+import br.com.softspend.app.network.FakeListasAPI
+import java.math.BigDecimal
+import java.time.Instant
+import java.time.LocalDate
+import java.util.UUID
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * Os §8.11–8.13 de `docs/sync-android.md` (`RefreshTests`, `GastoDuplicadoTests`,
+ * `ExclusaoNoServidorTests` e os totais/escritas do iOS) sobre o
+ * [RepositorioViagens] real com Room em memória e a [FakeListasAPI].
+ *
+ * Nomes equivalentes aos testes do iOS: a alteração local vence o que veio do
+ * servidor; o que sumiu do servidor só é apagado com a lista completa; e as
+ * escritas locais mexem primeiro no banco e pedem o envio depois.
+ */
+@RunWith(RobolectricTestRunner::class)
+// O build roda em Java 17; o SDK 36 do targetSdk pediria Java 21 no Robolectric.
+@Config(sdk = [34])
+class RepositorioViagensTest {
+
+    /** Banco em memória + API falsa + repositório real, como o `CenarioDeSync` dos testes do motor. */
+    private class Cenario : AutoCloseable {
+        val s = CenarioDeSync()
+        val api = FakeListasAPI()
+        var conectado = true
+        var semEspaco = false
+        var envios = 0
+        val repo = RepositorioViagens(
+            banco = s.banco,
+            api = api,
+            usuarioAtual = { s.usuario.id },
+            estaConectado = { conectado },
+            semEspaco = { semEspaco },
+            relogio = s.relogio,
+            pedirEnvio = { envios++ },
+        )
+
+        override fun close() = s.close()
+    }
+
+    private lateinit var c: Cenario
+    @After fun fechar() { if (::c.isInitialized) c.close() }
+
+    // region Montagem: entidades locais já sincronizadas (com backendId) e respostas do servidor
+
+    private suspend fun cicloServidor(s: CenarioDeSync, backendId: Long, clientId: String = "c-$backendId", titulo: String = "Cuiabá, MT"): CicloSoftex =
+        s.inserirCiclo(titulo = titulo).also {
+            s.alterarCiclo(it.id) { x -> x.copy(backendId = backendId, clientId = clientId, syncStatusRaw = SyncStatus.SYNCED.valor) }
+        }
+
+    private suspend fun diaServidor(s: CenarioDeSync, cicloId: UUID, backendId: Long, clientId: String = "d-$backendId", data: Instant = s.hoje()): DiaSoftex =
+        s.inserirDia(cicloId, data = data).also {
+            s.alterarDia(it.id) { x -> x.copy(backendId = backendId, clientId = clientId, syncStatusRaw = SyncStatus.SYNCED.valor) }
+        }
+
+    private suspend fun gastoServidor(
+        s: CenarioDeSync, diaId: UUID, backendId: Long, clientId: String = "g-$backendId",
+        valor: BigDecimal = BigDecimal("25"), titulo: String = "Almoço",
+    ): GastosDia =
+        s.inserirGasto(diaId, valor = valor, titulo = titulo).also {
+            s.alterarGasto(it.id) { x -> x.copy(backendId = backendId, clientId = clientId, syncStatusRaw = SyncStatus.SYNCED.valor) }
+        }
+
+    private fun cicloResp(id: Long, clientId: String? = null, titulo: String = "Do servidor", gastoTotal: String = "0"): CicloResponse =
+        CicloResponse(
+            id = id, clientId = clientId, valorTotal = BigDecimal("300"), gastoTotal = BigDecimal(gastoTotal),
+            periodo = "01/09 - 03/09", diaria = BigDecimal("100"), titulo = titulo,
+        )
+
+    private fun diaResp(id: Long, clientId: String? = null, data: Instant, saldo: String = "100", gastos: List<GastosDiaResponse>? = null): DiaSoftexResponse =
+        DiaSoftexResponse(id = id, clientId = clientId, data = data, saldo = BigDecimal(saldo), gastos = gastos)
+
+    private fun gastoResp(id: Long?, clientId: String? = null, valor: String = "25", titulo: String = "Do servidor", diaId: Long? = null): GastosDiaResponse =
+        GastosDiaResponse(id = id, clientId = clientId, diaId = diaId, valor = BigDecimal(valor), titulo = titulo, categoria = "ALIMENTACAO")
+
+    // endregion
+
+    // region Leitura e reconexão
+
+    @Test fun offlineNaoMarcaComoLidoETentaDeNovo() = runTest {
+        c = Cenario().apply { conectado = false }
+        c.repo.atualizar()
+        assertTrue(c.api.chamadasResumo.isEmpty())
+        c.conectado = true
+        c.api.paginasDeResumo = listOf(listOf(cicloResp(50)))
+        c.repo.atualizar()
+        assertEquals(1, c.api.chamadasResumo.size)
+        assertEquals(1, c.s.ciclos().size)
+    }
+
+    @Test fun leituraComErroNaoMarcaComoLidoETentaDeNovo() = runTest {
+        c = Cenario()
+        c.api.erroNaChamadaResumo = 1
+        c.repo.atualizar()
+        assertEquals(1, c.api.chamadasResumo.size)
+        c.api.erroNaChamadaResumo = null
+        c.api.paginasDeResumo = listOf(listOf(cicloResp(50)))
+        c.repo.atualizar()
+        assertEquals(2, c.api.chamadasResumo.size)
+        assertEquals(1, c.s.ciclos().size)
+    }
+
+    @Test fun puxarParaAtualizarReleOServidor() = runTest {
+        c = Cenario()
+        c.api.paginasDeResumo = listOf(listOf(cicloResp(50)))
+        c.repo.atualizar()
+        c.repo.atualizar()
+        assertEquals(1, c.api.chamadasResumo.size) // já lida nesta sessão não relê
+        c.repo.atualizar(forcar = true)
+        assertEquals(2, c.api.chamadasResumo.size)
+    }
+
+    // endregion
+
+    // region §8.11: a alteração local vence o servidor
+
+    @Test fun edicaoDeViagemPendenteSobreviveAoRefresh() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 50)
+        c.s.editarCiclo(ciclo.id) { it.copy(titulo = "Local") }
+        c.api.paginasDeResumo = listOf(listOf(cicloResp(50, titulo = "Servidor")))
+        c.repo.atualizar()
+        val atual = c.s.ciclo(ciclo.id)!!
+        assertEquals("Local", atual.titulo)
+        assertEquals(SyncStatus.PENDING, atual.syncStatus)
+    }
+
+    @Test fun viagemPendenteSemBackendIdSoRecebeOId() = runTest {
+        c = Cenario()
+        val ciclo = c.s.inserirCiclo(titulo = "Local")
+        c.s.alterarCiclo(ciclo.id) { it.copy(clientId = "x1") }
+        c.api.paginasDeResumo = listOf(listOf(cicloResp(50, clientId = "x1", titulo = "Servidor")))
+        c.repo.atualizar()
+        val atual = c.s.ciclo(ciclo.id)!!
+        assertEquals(50L, atual.backendId)
+        assertEquals("Local", atual.titulo)
+        assertEquals(SyncStatus.PENDING, atual.syncStatus)
+        assertEquals(1, c.s.banco.contar("ciclo"))
+    }
+
+    @Test fun exclusaoPendenteDeViagemNaoRevive() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 50)
+        c.s.editarCiclo(ciclo.id) { it.copy(deletadoEm = c.s.agora) }
+        c.api.paginasDeResumo = listOf(listOf(cicloResp(50, titulo = "Servidor")))
+        c.repo.atualizar()
+        val atual = c.s.ciclo(ciclo.id)!!
+        assertNotNull(atual.deletadoEm)
+        assertEquals(SyncStatus.PENDING, atual.syncStatus)
+    }
+
+    @Test fun edicaoDeGastoPendenteSobreviveAoRefresh() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        val gasto = gastoServidor(c.s, dia.id, 1000)
+        c.s.editarGasto(gasto.id) { it.copy(titulo = "Local", valor = BigDecimal("30")) }
+        c.api.diasPorCiclo = mapOf(10L to listOf(listOf(
+            diaResp(100, data = dia.data, gastos = listOf(gastoResp(1000, valor = "25", titulo = "Servidor"))),
+        )))
+        c.repo.abrirViagem(ciclo.id)
+        val atual = c.s.gasto(gasto.id)!!
+        assertEquals("Local", atual.titulo)
+        assertValor("30", atual.valor)
+        assertEquals(SyncStatus.PENDING, atual.syncStatus)
+    }
+
+    @Test fun exclusaoPendenteDeGastoNaoRevive() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        val gasto = gastoServidor(c.s, dia.id, 1000)
+        c.s.editarGasto(gasto.id) { it.copy(deletadoEm = c.s.agora) }
+        c.api.diasPorCiclo = mapOf(10L to listOf(listOf(
+            diaResp(100, data = dia.data, gastos = listOf(gastoResp(1000, titulo = "Servidor"))),
+        )))
+        c.repo.abrirViagem(ciclo.id)
+        val atual = c.s.gasto(gasto.id)!!
+        assertNotNull(atual.deletadoEm)
+        assertEquals(SyncStatus.PENDING, atual.syncStatus)
+    }
+
+    @Test fun refreshComPostEmVooNaoDuplicaGasto() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        // POST em voo: gasto pendente sem backendId, clientId igual ao que o servidor devolve.
+        val gasto = c.s.inserirGasto(dia.id, titulo = "Local")
+        c.s.alterarGasto(gasto.id) { it.copy(clientId = "g1") }
+        c.api.diasPorCiclo = mapOf(10L to listOf(listOf(
+            diaResp(100, data = dia.data, gastos = listOf(gastoResp(1000, clientId = "g1", titulo = "Servidor"))),
+        )))
+        c.repo.abrirViagem(ciclo.id)
+        val unicos = c.s.gastos()
+        assertEquals(1, unicos.size)
+        assertEquals(1000L, unicos[0].backendId)
+        assertEquals("Local", unicos[0].titulo)
+        assertEquals(SyncStatus.PENDING, unicos[0].syncStatus)
+    }
+
+    @Test fun diaApagadoPendenteNaoReviveESoRecebeOId() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = c.s.inserirDia(ciclo.id)
+        c.s.alterarDia(dia.id) { it.copy(clientId = "d1", deletadoEm = c.s.agora, syncStatusRaw = SyncStatus.PENDING.valor) }
+        c.api.diasPorCiclo = mapOf(10L to listOf(listOf(
+            diaResp(100, clientId = "d1", data = dia.data, gastos = listOf(gastoResp(1000))),
+        )))
+        c.repo.abrirViagem(ciclo.id)
+        val atual = c.s.dia(dia.id)!!
+        assertEquals(100L, atual.backendId)
+        assertNotNull(atual.deletadoEm)
+        assertEquals(SyncStatus.PENDING, atual.syncStatus)
+        // Nada do servidor entra num dia com exclusão pendente — nem o gasto dele.
+        assertTrue(c.s.gastos().isEmpty())
+    }
+
+    @Test fun registroSincronizadoEAtualizadoPeloServidor() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        val gasto = gastoServidor(c.s, dia.id, 1000)
+        c.api.diasPorCiclo = mapOf(10L to listOf(listOf(
+            diaResp(100, data = dia.data, saldo = "77", gastos = listOf(gastoResp(1000, valor = "40", titulo = "Servidor"))),
+        )))
+        c.repo.abrirViagem(ciclo.id)
+        val atual = c.s.gasto(gasto.id)!!
+        assertEquals("Servidor", atual.titulo)
+        assertValor("40", atual.valor)
+        assertEquals(SyncStatus.SYNCED, atual.syncStatus)
+        assertValor("77", c.s.dia(dia.id)!!.saldo)
+    }
+
+    // endregion
+
+    // region §8.11: duplicatas absorvidas
+
+    @Test fun duplicataExistenteEhAbsorvidaESobraUmSo() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        gastoServidor(c.s, dia.id, 1000)
+        gastoServidor(c.s, dia.id, 1000, clientId = "g-outra")
+        c.api.diasPorCiclo = mapOf(10L to listOf(listOf(
+            diaResp(100, data = dia.data, gastos = listOf(gastoResp(1000))),
+        )))
+        c.repo.abrirViagem(ciclo.id)
+        assertEquals(1, c.s.gastos().size)
+    }
+
+    @Test fun duplicataComEdicaoPendenteFicaAEditada() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        gastoServidor(c.s, dia.id, 1000)
+        val editada = gastoServidor(c.s, dia.id, 1000, clientId = "g-outra")
+        c.s.editarGasto(editada.id) { it.copy(titulo = "Editada") }
+        c.api.diasPorCiclo = mapOf(10L to listOf(listOf(
+            diaResp(100, data = dia.data, gastos = listOf(gastoResp(1000))),
+        )))
+        c.repo.abrirViagem(ciclo.id)
+        val unicas = c.s.gastos()
+        assertEquals(listOf(editada.id), unicas.map { it.id })
+        assertEquals("Editada", unicas[0].titulo)
+        assertEquals(SyncStatus.PENDING, unicas[0].syncStatus)
+    }
+
+    @Test fun duplicataComExclusaoPendenteFicaAApagada() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        gastoServidor(c.s, dia.id, 1000)
+        val apagada = gastoServidor(c.s, dia.id, 1000, clientId = "g-outra")
+        c.s.editarGasto(apagada.id) { it.copy(deletadoEm = c.s.agora) }
+        c.api.diasPorCiclo = mapOf(10L to listOf(listOf(
+            diaResp(100, data = dia.data, gastos = listOf(gastoResp(1000))),
+        )))
+        c.repo.abrirViagem(ciclo.id)
+        val unicas = c.s.gastos()
+        assertEquals(listOf(apagada.id), unicas.map { it.id })
+        assertNotNull(unicas[0].deletadoEm)
+    }
+
+    @Test fun duplicataSemComprovanteFicaAMaisAntiga() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        val antiga = gastoServidor(c.s, dia.id, 1000) // inserir* sobe o criadoEm de 1s em 1s
+        gastoServidor(c.s, dia.id, 1000, clientId = "g-outra")
+        c.api.diasPorCiclo = mapOf(10L to listOf(listOf(
+            diaResp(100, data = dia.data, gastos = listOf(gastoResp(1000))),
+        )))
+        c.repo.abrirViagem(ciclo.id)
+        assertEquals(listOf(antiga.id), c.s.gastos().map { it.id })
+    }
+
+    // endregion
+
+    // region §8.12: o que sumiu do servidor só sai com a lista completa
+
+    @Test fun gastoApagadoNoServidorSome() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        gastoServidor(c.s, dia.id, 1000)
+        c.api.diasPorCiclo = mapOf(10L to listOf(listOf(
+            diaResp(100, data = dia.data, gastos = emptyList()),
+        )))
+        c.repo.abrirViagem(ciclo.id)
+        assertTrue(c.s.gastos().isEmpty())
+        assertNotNull(c.s.dia(dia.id))
+    }
+
+    @Test fun gastoComAlteracaoLocalEhPreservadoMesmoSumido() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        val gasto = gastoServidor(c.s, dia.id, 1000)
+        c.s.editarGasto(gasto.id) { it.copy(titulo = "Local") }
+        c.api.diasPorCiclo = mapOf(10L to listOf(listOf(
+            diaResp(100, data = dia.data, gastos = emptyList()),
+        )))
+        c.repo.abrirViagem(ciclo.id)
+        assertNotNull(c.s.gasto(gasto.id))
+    }
+
+    @Test fun gastoMovidoDeDiaFica() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia1 = diaServidor(c.s, ciclo.id, 100)
+        val dia2 = diaServidor(c.s, ciclo.id, 101, data = c.s.hoje(1))
+        val gasto = gastoServidor(c.s, dia1.id, 1000)
+        c.api.diasPorCiclo = mapOf(10L to listOf(listOf(
+            diaResp(100, data = dia1.data, gastos = emptyList()),
+            diaResp(101, data = dia2.data, gastos = listOf(gastoResp(1000))),
+        )))
+        c.repo.abrirViagem(ciclo.id)
+        assertEquals(dia2.id, c.s.gasto(gasto.id)!!.diaId)
+    }
+
+    @Test fun diaApagadoNoServidorSaiComOsGastos() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        gastoServidor(c.s, dia.id, 1000)
+        c.api.diasPorCiclo = mapOf(10L to listOf(emptyList()))
+        c.repo.abrirViagem(ciclo.id)
+        assertTrue(c.s.dias().isEmpty())
+        assertTrue(c.s.gastos().isEmpty()) // FK cascade
+    }
+
+    @Test fun falhaNaBuscaNaoApaga() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        gastoServidor(c.s, dia.id, 1000)
+        c.api.erroNaChamadaDias = 1
+        c.repo.abrirViagem(ciclo.id)
+        assertNotNull(c.s.dia(dia.id))
+        assertEquals(1, c.s.gastos().size)
+    }
+
+    @Test fun listaDeDiasIncompletaNaoApaga() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        gastoServidor(c.s, dia.id, 1000)
+        // Página cheia de 100 dias (sem o dia local) e a segunda falha: a lista não chegou inteira.
+        c.api.diasPorCiclo = mapOf(10L to listOf(
+            (0 until 100).map { diaResp(500L + it, data = c.s.hoje(it.toLong())) },
+        ))
+        c.api.erroNaChamadaDias = 2
+        c.repo.abrirViagem(ciclo.id)
+        assertNotNull(c.s.dia(dia.id))
+        assertEquals(1, c.s.gastos().size)
+    }
+
+    @Test fun viagemApagadaNoServidorSome() = runTest {
+        c = Cenario()
+        cicloServidor(c.s, 50)
+        c.api.paginasDeResumo = listOf(listOf(cicloResp(51), cicloResp(52)))
+        c.repo.atualizar()
+        assertEquals(listOf(51L, 52L), c.s.ciclos().mapNotNull { it.backendId }.sorted())
+    }
+
+    @Test fun viagemComAlteracaoLocalEhPreservadaMesmoSumida() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 50)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        gastoServidor(c.s, dia.id, 1000)
+        c.s.editarGasto(c.s.gastos().single().id) { it.copy(titulo = "Local") } // alteração de filho conta
+        c.api.paginasDeResumo = listOf(listOf(cicloResp(51)))
+        c.repo.atualizar()
+        assertNotNull(c.s.ciclo(ciclo.id))
+    }
+
+    @Test fun viagemSomeDepoisDeVariasPaginas() = runTest {
+        c = Cenario()
+        cicloServidor(c.s, 50)
+        c.api.paginasDeResumo = listOf(
+            (10L until 15L).map { cicloResp(it) }, // página cheia de 5
+            listOf(cicloResp(60)),                  // última, curta: a lista veio completa
+        )
+        c.repo.atualizar()
+        c.repo.carregarMaisViagens()
+        assertTrue(c.s.ciclos().none { it.backendId == 50L })
+        assertEquals(6, c.s.ciclos().size)
+    }
+
+    @Test fun aProximaPaginaUsaOMenorIdDaAnterior() = runTest {
+        c = Cenario()
+        c.api.paginasDeResumo = listOf(
+            (10L until 15L).map { cicloResp(it) },
+            listOf(cicloResp(9)),
+        )
+        c.repo.atualizar()
+        c.repo.carregarMaisViagens()
+        assertEquals(2, c.api.chamadasResumo.size)
+        assertEquals(10L, c.api.chamadasResumo[1].first)
+    }
+
+    @Test fun paginaSemLeituraIniciadaNaoApaga() = runTest {
+        c = Cenario()
+        cicloServidor(c.s, 50)
+        c.api.paginasDeResumo = listOf(
+            (10L until 15L).map { cicloResp(it) }, // página cheia: a leitura continua
+            listOf(cicloResp(60)),
+        )
+        c.repo.atualizar()
+        // A segunda página falha: a leitura morre no meio e o `antes_de` fica velho.
+        c.api.erroNaChamadaResumo = 2
+        c.repo.carregarMaisViagens()
+        c.api.erroNaChamadaResumo = null
+        // A página que chega depois não é de uma leitura íntegra: só atualiza, não apaga.
+        c.repo.carregarMaisViagens()
+        assertTrue(c.s.ciclos().any { it.backendId == 50L })
+        assertTrue(c.s.ciclos().any { it.backendId == 60L })
+    }
+
+    @Test fun viagemSincronizadaDuranteALeituraFica() = runTest {
+        c = Cenario()
+        // Pendente com backendId não é candidata ao varredura; ganha o synced no meio da leitura.
+        val ciclo = cicloServidor(c.s, 50)
+        c.s.alterarCiclo(ciclo.id) { it.copy(syncStatusRaw = SyncStatus.PENDING.valor) }
+        c.api.paginasDeResumo = listOf(listOf(cicloResp(51)))
+        c.api.duranteResumo = {
+            c.s.alterarCiclo(ciclo.id) { it.copy(syncStatusRaw = SyncStatus.SYNCED.valor) }
+        }
+        c.repo.atualizar()
+        assertNotNull(c.s.ciclo(ciclo.id))
+    }
+
+    // endregion
+
+    // region §8.13: totais e escritas locais
+
+    @Test fun gastoTotalDoServidorEntraSemAlteracaoLocalNaViagem() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 50)
+        c.s.alterarCiclo(ciclo.id) { it.copy(gastoTotal = BigDecimal("10")) }
+        c.api.paginasDeResumo = listOf(listOf(cicloResp(50, gastoTotal = "999")))
+        c.repo.atualizar()
+        assertValor("999", c.s.ciclo(ciclo.id)!!.gastoTotal)
+    }
+
+    @Test fun gastoTotalLocalVenceComAlteracaoPendenteNaViagem() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 50)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        gastoServidor(c.s, dia.id, 1000)
+        c.s.somarAoTotal(ciclo.id, BigDecimal("10"))
+        c.s.editarGasto(c.s.gastos().single().id) { it.copy(titulo = "Local") }
+        c.api.paginasDeResumo = listOf(listOf(cicloResp(50, gastoTotal = "999")))
+        c.repo.atualizar()
+        assertValor("10", c.s.ciclo(ciclo.id)!!.gastoTotal)
+    }
+
+    @Test fun lancarGastoAtualizaTotalDaViagemAtomicamente() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        c.repo.criarGasto(dia.id, "Café", BigDecimal("12.50"), Categoria.ALIMENTACAO)
+        assertValor("12.50", c.s.ciclo(ciclo.id)!!.gastoTotal)
+        assertEquals(1, c.s.gastos().size)
+        assertEquals(1, c.envios)
+    }
+
+    @Test fun editarGastoAjustaSaldoDoDiaETotal() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        c.s.somarAoTotal(ciclo.id, BigDecimal("25"))
+        val gasto = gastoServidor(c.s, dia.id, 1000)
+        c.repo.editarGasto(gasto.id, dia.id, "Jantar", BigDecimal("40"), Categoria.ALIMENTACAO)
+        assertValor("85", c.s.dia(dia.id)!!.saldo) // 100 - (40 - 25)
+        assertValor("40", c.s.ciclo(ciclo.id)!!.gastoTotal)
+        assertEquals(SyncStatus.PENDING, c.s.gasto(gasto.id)!!.syncStatus)
+    }
+
+    @Test fun encurtarViagemMarcaOsDiasQueSaem() = runTest {
+        c = Cenario()
+        c.repo.criarViagem("Cuiabá, MT", LocalDate.of(2026, 9, 1), LocalDate.of(2026, 9, 5), BigDecimal("500"))
+        val ciclo = c.s.ciclo()
+        val ultimo = c.s.dias().last()
+        c.repo.criarGasto(ultimo.id, "Almoço", BigDecimal("25"), Categoria.ALIMENTACAO)
+        c.repo.editarViagem(ciclo.id, "Cuiabá, MT", LocalDate.of(2026, 9, 1), LocalDate.of(2026, 9, 3), BigDecimal("300"))
+        val dias = c.s.dias()
+        assertEquals(3, dias.count { it.deletadoEm == null })
+        val marcados = dias.filter { it.deletadoEm != null }
+        assertEquals(2, marcados.size)
+        assertTrue(marcados.all { it.syncStatus == SyncStatus.PENDING })
+        // O gasto do dia que saiu foi marcado junto e saiu do total.
+        val gasto = c.s.gastos().single()
+        assertNotNull(gasto.deletadoEm)
+        assertEquals(SyncStatus.PENDING, gasto.syncStatus)
+        assertValor("0", c.s.ciclo(ciclo.id)!!.gastoTotal)
+    }
+
+    @Test fun semEspacoESemInternetRecusaEscritas() = runTest {
+        c = Cenario().apply { conectado = false }
+        c.semEspaco = true
+        assertThrowsErroSemEspaco { c.repo.criarViagem("X", LocalDate.of(2026, 9, 1), LocalDate.of(2026, 9, 2), BigDecimal("10")) }
+        val ciclo = c.s.inserirCiclo()
+        val dia = c.s.inserirDia(ciclo.id)
+        val gasto = c.s.inserirGasto(dia.id)
+        assertThrowsErroSemEspaco { c.repo.editarViagem(ciclo.id, "X", LocalDate.of(2026, 9, 1), LocalDate.of(2026, 9, 2), BigDecimal("10")) }
+        assertThrowsErroSemEspaco { c.repo.criarGasto(dia.id, "X", BigDecimal("1"), Categoria.OUTROS) }
+        assertThrowsErroSemEspaco { c.repo.editarGasto(gasto.id, dia.id, "X", BigDecimal("1"), Categoria.OUTROS) }
+        // Apagar fica de fora (iOS): no pior caso o item reaparece, nada se perde.
+        c.repo.apagarGasto(gasto.id)
+        assertNotNull(c.s.gasto(gasto.id)!!.deletadoEm)
+    }
+
+    @Test fun semEspacoComInternetGravaESemInternetComEspacoGrava() = runTest {
+        c = Cenario() // com internet: o envio sobe o item e ele não se perde
+        c.semEspaco = true
+        c.repo.criarViagem("X", LocalDate.of(2026, 9, 1), LocalDate.of(2026, 9, 2), BigDecimal("10"))
+        assertEquals(1, c.s.ciclos().size)
+
+        val c2 = Cenario().apply { conectado = false } // sem internet mas com espaço: o dado fica e sobe depois
+        c2.use {
+            it.repo.criarViagem("X", LocalDate.of(2026, 9, 1), LocalDate.of(2026, 9, 2), BigDecimal("10"))
+            assertEquals(1, it.s.ciclos().size)
+        }
+    }
+
+    @Test fun limiteDeTituloDe100CaracteresNaGravacao() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        c.repo.criarGasto(dia.id, "A".repeat(150), BigDecimal("1"), Categoria.OUTROS)
+        assertEquals(100, c.s.gastos().single().titulo.length)
+        c.repo.criarViagem("B".repeat(120), LocalDate.of(2026, 9, 1), LocalDate.of(2026, 9, 2), BigDecimal("10"))
+        assertEquals(100, c.s.ciclos().first { it.titulo.startsWith("B") }.titulo.length)
+    }
+
+    // endregion
+
+    private suspend fun assertThrowsErroSemEspaco(bloco: suspend () -> Unit) {
+        try {
+            bloco()
+            fail("esperava ErroSemEspaco")
+        } catch (e: ErroSemEspaco) {
+            // esperado
+        }
+    }
+}
