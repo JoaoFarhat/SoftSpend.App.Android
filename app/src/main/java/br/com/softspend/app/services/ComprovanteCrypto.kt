@@ -2,6 +2,7 @@ package br.com.softspend.app.services
 
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.util.Log
+import java.io.ByteArrayOutputStream
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
@@ -63,7 +64,7 @@ class ComprovanteCrypto(
             cifra.init(Cipher.ENCRYPT_MODE, chave)
             val nonce = cifra.iv
             if (nonce == null || nonce.size != NONCE) throw IllegalStateException("nonce inesperado")
-            nonce + cifra.doFinal(dados)
+            nonce + cifra.executarEmPedacos(dados, 0, dados.size)
         } catch (e: KeyPermanentlyInvalidatedException) {
             registrar("criptografar: chave inutilizável (${e::class.simpleName})")
             throw ErroDeComprovante.FalhaAoProteger(ErroDeComprovante.ChaveInutilizavel(e))
@@ -98,7 +99,7 @@ class ComprovanteCrypto(
         return try {
             val cifra = Cipher.getInstance(TRANSFORMACAO)
             cifra.init(Cipher.DECRYPT_MODE, chave, GCMParameterSpec(TAG * 8, cifrado, 0, NONCE))
-            ResultadoLeitura.Aberta(cifra.doFinal(cifrado, NONCE, cifrado.size - NONCE))
+            ResultadoLeitura.Aberta(cifra.executarEmPedacos(cifrado, NONCE, cifrado.size - NONCE))
         } catch (e: AEADBadTagException) {
             ResultadoLeitura.NaoAbre
         } catch (e: KeyPermanentlyInvalidatedException) {
@@ -134,9 +135,32 @@ class ComprovanteCrypto(
         }
     }
 
+    /**
+     * Roda a cifra alimentando a entrada em pedaços via `update`. Na API 26 o
+     * `doFinal` de uma vez com chave do AndroidKeyStore trunca entradas
+     * grandes (> 128 KiB) e ainda assim devolve um GCM **válido** só do
+     * começo: a nota ia para o disco cortada sem erro nenhum. A saída é byte
+     * a byte a mesma — o streamer do próprio Keystore já fala em pedaços com
+     * o Keymaster.
+     */
+    private fun Cipher.executarEmPedacos(dados: ByteArray, inicio: Int, tamanho: Int): ByteArray {
+        val saida = ByteArrayOutputStream(tamanho + TAG)
+        var pos = inicio
+        val fim = inicio + tamanho
+        while (fim - pos > PEDACO) {
+            update(dados, pos, PEDACO)?.let { saida.write(it) }
+            pos += PEDACO
+        }
+        saida.write(doFinal(dados, pos, fim - pos))
+        return saida.toByteArray()
+    }
+
     companion object {
         private const val LOG_TAG = "ComprovanteCrypto"
         private const val TRANSFORMACAO = "AES/GCM/NoPadding"
+
+        /** Bytes por chamada de `update`, sempre abaixo do limite que trunca na API 26. */
+        private const val PEDACO = 16 * 1024
 
         /** Bytes do nonce do GCM. */
         const val NONCE = 12

@@ -92,6 +92,25 @@ class ArmazemDeChaveKeystoreTest {
         assertFalse(a.contentEquals(b))
     }
 
+    /**
+     * Regressão do Android 8 (API 26): o `doFinal` de uma vez do Keystore
+     * trunca entradas acima de 128 KiB e devolve um GCM válido só do pedaço —
+     * a nota ia para o disco cortada sem erro. Pelo caminho de verdade
+     * (`NotasCifradas` no arquivo), 200 KiB têm que abrir por inteiro.
+     */
+    @Test fun notaAcimaDe128KbGravadaNoArquivoAbreInteira() {
+        val imagem = ByteArray(200 * 1024).also { SecureRandom().nextBytes(it) }
+        val notas = NotasCifradas(raiz, ComprovanteCrypto(armazem, registrar = {}), registrar = {})
+        val ponteiro = notas.gravar("u1", imagem)
+
+        val arquivo = File(notas.pasta("u1"), NotasCifradas.uuidDoPonteiro(ponteiro).toString() + ".enc")
+        assertEquals(imagem.size + ComprovanteCrypto.NONCE + ComprovanteCrypto.TAG, arquivo.length().toInt())
+
+        val aberta = notas.ler("u1", ponteiro) as? ResultadoLeitura.Aberta
+            ?: throw AssertionError("a nota devia abrir")
+        assertArrayEquals(imagem, aberta.bytes)
+    }
+
     @Test fun arquivoDaNotaNaoGuardaOTextoClaro() {
         val notas = NotasCifradas(raiz, ComprovanteCrypto(armazem, registrar = {}), registrar = {})
         val ponteiro = notas.gravar("u1", "segredo de teste".encodeToByteArray())
