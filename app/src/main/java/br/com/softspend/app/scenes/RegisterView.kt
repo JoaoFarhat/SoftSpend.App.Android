@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -113,7 +114,7 @@ fun RegisterView(
     Column(modifier = Modifier.fillMaxSize().background(coresTema.fundo)) {
         // O "< Entrar" do topo (toolbar de navigation bar do iOS).
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = aoVoltar) {
+            TextButton(onClick = aoVoltar, modifier = Modifier.heightIn(min = 48.dp)) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                     contentDescription = null,
@@ -196,13 +197,19 @@ fun RegisterView(
 
                 if (estado.emailJaCadastrado) {
                     Row(horizontalArrangement = Arrangement.spacedBy(Espaco.g)) {
-                        TextButton(onClick = {
-                            if (aoEntrarComEmail != null) aoEntrarComEmail(emailAparado) else aoVoltar()
-                        }) {
+                        TextButton(
+                            onClick = {
+                                if (aoEntrarComEmail != null) aoEntrarComEmail(emailAparado) else aoVoltar()
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
                             Text("Entrar com este e-mail", fontWeight = FontWeight.SemiBold)
                         }
                         if (aoEsqueciSenha != null) {
-                            TextButton(onClick = { aoEsqueciSenha(emailAparado) }) {
+                            TextButton(
+                                onClick = { aoEsqueciSenha(emailAparado) },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
                                 Text("Esqueci minha senha", fontWeight = FontWeight.SemiBold)
                             }
                         }
