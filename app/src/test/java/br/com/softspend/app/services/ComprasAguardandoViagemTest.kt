@@ -19,6 +19,9 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Collections
 import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -455,6 +458,50 @@ class ComprasAguardandoViagemTest {
             fail("segundo lancar da compra presa tinha que avisar")
         } catch (e: ErroCompraSemViagem.CompraPresaNaFila) { /* esperado */ }
         assertEquals(1, banco().contar("gasto"))
+    }
+
+    /**
+     * Dois "Lançar" na mesma compra com a gravação ainda em voo: o 1º cria o
+     * gasto e o 2º é no-op **silencioso** (nada de aviso falso de "compra
+     * presa") — como o toque duplo já era tratado.
+     */
+    @Test fun doisLancarJuntosCriaUmaVezSemErro() = runTest {
+        val item = compra()
+        fila.adicionar(item)
+        val chegouNoCriar = CompletableDeferred<Unit>()
+        val liberarCriar = CompletableDeferred<Unit>()
+        var gastosCriados = 0
+        val repo = object : Repositorio by FakeRepositorioViagens() {
+            override suspend fun criarGasto(
+                diaId: UUID,
+                titulo: String,
+                valor: BigDecimal,
+                categoria: Categoria,
+                comprovante: ComprovanteParaGravar?,
+                criadoEm: Instant?,
+            ) {
+                chegouNoCriar.complete(Unit)
+                liberarCriar.await()
+                gastosCriados++
+            }
+        }
+        val dia = Dia(
+            id = UUID.randomUUID(), backendId = null,
+            data = item.recebidaEm.comoLocalDate(fuso),
+            saldo = BigDecimal.ZERO, gastos = emptyList(),
+        )
+
+        val primeiro = async(Dispatchers.Default) {
+            ViagemDoDia.lancar(item, dia, repo, fila) { false }
+        }
+        // O 1º está dentro do criarGasto; o 2º toque chega agora: no-op, sem erro.
+        chegouNoCriar.await()
+        ViagemDoDia.lancar(item, dia, repo, fila) { false }
+        liberarCriar.complete(Unit)
+        primeiro.await()
+
+        assertEquals(1, gastosCriados)
+        assertTrue(fila.ler(userId).isEmpty())
     }
 
     /** Sem espaço (banco só em memória): recusa **antes** de gravar e sem tirar da fila. */

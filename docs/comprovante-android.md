@@ -519,9 +519,9 @@ estabelecimento: String, cartao: String?, categoria: Categoria, recebidaEm: Inst
   **ainda está na fila** (a lista da folha é uma cópia: um toque duplo não lança duas vezes; vira no-op); grava o gasto pelo
   `RepositorioViagens` com `criadoEm = recebidaEm` (a data em que a compra aconteceu, não a de hoje), título
   `TituloDoGasto.formatar`, soma no total da viagem, `pending`; **só depois de gravar** tira da fila (se a gravação falha, o
-  item fica); a fila não gravando a remoção, avisa "O gasto foi lançado, mas a compra continua na lista; descarte-a."
-  (`CompraPresaNaFila`) e um segundo "Lançar" da mesma compra não cria outro gasto (o `id` fica marcado); pede
-  `sync(forcar = true)`.
+  item fica); um "Lançar" em voo na mesma compra faz o 2º toque virar no-op silencioso; a fila não gravando a remoção, avisa
+  "O gasto foi lançado, mas a compra continua na lista; descarte-a." (`CompraPresaNaFila`) e um "Lançar" depois dessa falha
+  repete o aviso sem criar outro gasto (o `id` fica marcado só nesse caso); pede `sync(forcar = true)`.
 - A fase 5 **não** cria a fila de produção sozinha: nenhum caminho da fase 5 chama `adicionar`. Os testes e uma tela de
   teste de UI povoam a fila direto.
 
