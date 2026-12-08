@@ -6,6 +6,7 @@ import androidx.core.app.NotificationManagerCompat
 import br.com.softspend.app.models.AuthResponse
 import br.com.softspend.app.models.BancoLocal
 import br.com.softspend.app.models.LoginRequest
+import br.com.softspend.app.models.PainelHoje
 import br.com.softspend.app.models.RegisterRequest
 import br.com.softspend.app.models.UserDTO
 import br.com.softspend.app.models.UserModel
@@ -126,6 +127,12 @@ class AuthService(
     val apiDeFatura: br.com.softspend.app.network.FaturaApi? = null,
     /** Tira da bandeja os avisos de diária (fase 6a) — toda saída de sessão chama. */
     private val cancelarNotificacoes: () -> Unit = {},
+    /**
+     * Apaga o resumo do widget (`painel-hoje.json`) e avisa o widget (D5 de
+     * docs/paridade-android.md): sair não pode deixar o valor das viagens na
+     * tela inicial. Lança quando o arquivo não sai.
+     */
+    private val apagarResumoDoWidget: () -> Unit = {},
 ) {
     private val _estado = MutableStateFlow(EstadoAutenticacao())
     val estado: StateFlow<EstadoAutenticacao> = _estado.asStateFlow()
@@ -219,6 +226,14 @@ class AuthService(
         // Os avisos de diária têm valor de gasto: não ficam na bandeja de quem saiu.
         runCatching { cancelarNotificacoes() }
         _estado.update { it.copy(usuarioAtual = null, autenticado = false) }
+        // O resumo do widget sai depois de a sessão já estar sem usuário: um
+        // resumo que o atualizador montou antes não é regravado por cima (ele
+        // confere o usuário dentro da trava do arquivo). Sempre antes da revogação.
+        try {
+            apagarResumoDoWidget()
+        } catch (erro: Exception) {
+            registrar("Falha ao apagar o resumo do widget: ${erro::class.simpleName}")
+        }
 
         if (revogandoNoServidor && refreshToken != null) {
             revogarSessaoNoServidor(refreshToken)
@@ -383,6 +398,7 @@ class AuthService(
             val escopo = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
             val cofre = CofreKeystore(contexto)
             val tokens = CofreDeTokensNoCofre(cofre)
+            val avisadorDoWidget = AvisadorDoWidget.doAparelho(contexto)
             lateinit var auth: AuthService
             val rede = NetworkManager(
                 tokens = tokens,
@@ -399,7 +415,7 @@ class AuthService(
                 registrarNoServidor = { dados -> rede.register(dados) },
                 deletarContaNoServidor = { rede.deleteAccount() },
                 apagarDadosLocais = { userId ->
-                    ApagarDadosLocais.apagar(userId, contexto, cofre) {
+                    ApagarDadosLocais.apagar(userId, contexto, cofre, avisadorDoWidget = avisadorDoWidget) {
                         // Abrir o banco lê e grava disco: fora da thread principal.
                         withContext(Dispatchers.IO) { BancoLocal.abertura(contexto) }
                     }
@@ -415,6 +431,11 @@ class AuthService(
                 apiDeExtracao = rede,
                 apiDeFatura = rede,
                 cancelarNotificacoes = { NotificationManagerCompat.from(contexto).cancelAll() },
+                apagarResumoDoWidget = {
+                    // Um arquivo pequeno: apagar na hora, como o cofre e o usuário.
+                    PainelHoje.apagar(PainelHoje.arquivo(contexto))
+                    escopo.launch { runCatching { avisadorDoWidget.avisar() } }
+                },
             )
             return auth
         }

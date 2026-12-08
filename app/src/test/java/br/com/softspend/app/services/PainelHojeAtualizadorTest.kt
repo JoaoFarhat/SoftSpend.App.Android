@@ -1,0 +1,234 @@
+package br.com.softspend.app.services
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import br.com.softspend.app.models.Categoria
+import br.com.softspend.app.models.CicloResponse
+import br.com.softspend.app.models.CicloSoftex
+import br.com.softspend.app.models.DiaSoftex
+import br.com.softspend.app.models.PainelHoje
+import br.com.softspend.app.models.SoftSpendDatabase
+import br.com.softspend.app.models.bancoEmMemoria
+import br.com.softspend.app.network.FakeListasAPI
+import java.io.File
+import java.math.BigDecimal
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.fail
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * O [PainelHojeAtualizador] (D4 e §7.2 de docs/paridade-android.md) sobre o
+ * [RepositorioViagens] real, com Room em memória e a [FakeListasAPI]: o
+ * resumo acompanha o `observarViagens()` — lançar, ler do servidor — e a
+ * troca de conta.
+ *
+ * O atualizador roda num escopo de verdade (o Room emite das threads dele), e
+ * os testes esperam a condição com prazo, em vez de tempo virtual.
+ */
+@RunWith(RobolectricTestRunner::class)
+// O build roda em Java 17; o SDK 36 do targetSdk pediria Java 21 no Robolectric.
+@Config(sdk = [34])
+class PainelHojeAtualizadorTest {
+
+    private val fuso: ZoneId = ZoneId.of("America/Sao_Paulo")
+    private val contexto: Context = ApplicationProvider.getApplicationContext()
+    private val banco: SoftSpendDatabase = bancoEmMemoria(contexto)
+    private val arquivo = File(contexto.cacheDir, "painel-${UUID.randomUUID()}.json")
+    private val escopo = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private val usuario = MutableStateFlow<String?>("u1")
+    private val hoje = MutableStateFlow(LocalDate.of(2026, 7, 11))
+    private val api = FakeListasAPI()
+    private val avisos = AtomicInteger()
+    private val emissoes = AtomicInteger()
+
+    private val repo = RepositorioViagens(
+        banco = banco,
+        api = api,
+        usuarioAtual = { usuario.value },
+        estaConectado = { true },
+        semEspaco = { false },
+        fuso = fuso,
+    )
+
+    @After fun fechar() {
+        escopo.cancel()
+        banco.close()
+        arquivo.delete()
+    }
+
+    private fun iniciar() {
+        PainelHojeAtualizador(
+            usuario = usuario,
+            viagensDoUsuario = { _ -> repo.observarViagens().onEach { emissoes.incrementAndGet() } },
+            hoje = hoje,
+            arquivo = arquivo,
+            avisador = object : AvisadorDoWidget {
+                override suspend fun avisar() {
+                    avisos.incrementAndGet()
+                }
+            },
+            usuarioAtual = { usuario.value },
+            fuso = fuso,
+            espera = ESPERA,
+            registrar = {},
+        ).iniciar(escopo)
+    }
+
+    /** Viagem de 3 dias (10–12/07/2026), diária 180, do [dono]; devolve o dia 11. */
+    private suspend fun viagem(dono: String = "u1"): Pair<CicloSoftex, DiaSoftex> {
+        val c = CicloSoftex(
+            userId = dono,
+            valorTotal = BigDecimal("540"),
+            gastoTotal = BigDecimal.ZERO,
+            diaria = BigDecimal("180"),
+            periodo = "10/07 - 12/07",
+            titulo = "Cuiabá, MT",
+        )
+        check(banco.cicloDao().inserir(c, dono))
+        var onze: DiaSoftex? = null
+        for (n in 10..12) {
+            val dia = DiaSoftex(cicloId = c.id, data = LocalDate.of(2026, 7, n).atStartOfDay(fuso).toInstant(), saldo = BigDecimal("180"))
+            check(banco.diaDao().inserir(dia, dono))
+            if (n == 11) onze = dia
+        }
+        return c to onze!!
+    }
+
+    private fun lido(): PainelHoje? = PainelHoje.ler(arquivo)
+
+    private fun gastoDoDia11(): BigDecimal? = lido()?.dias?.firstOrNull { it.data == LocalDate.of(2026, 7, 11) }?.gasto
+
+    /** Espera [condicao] valer, com prazo (o Room e o atualizador rodam em outras threads). */
+    private fun esperarAte(descricao: String, condicao: () -> Boolean) {
+        val limite = System.currentTimeMillis() + PRAZO_MS
+        while (!condicao()) {
+            if (System.currentTimeMillis() > limite) fail("não aconteceu: $descricao")
+            Thread.sleep(10)
+        }
+    }
+
+    @Test fun lancarUmGastoRegravaOResumoComOGastoDoDia() = runBlocking {
+        val (ciclo, onze) = viagem()
+        iniciar()
+        esperarAte("resumo da viagem gravado") { lido()?.cicloId == ciclo.id }
+        assertEquals(0, gastoDoDia11()!!.compareTo(BigDecimal.ZERO))
+
+        repo.criarGasto(onze.id, "Almoço", BigDecimal("96"), Categoria.ALIMENTACAO)
+
+        esperarAte("gasto de 96 no dia 11") { gastoDoDia11()?.compareTo(BigDecimal("96")) == 0 }
+        esperarAte("widget avisado duas vezes") { avisos.get() == 2 }
+    }
+
+    @Test fun duasEmissoesIguaisGravamUmaVezSo() = runBlocking {
+        val (ciclo, _) = viagem()
+        iniciar()
+        esperarAte("resumo gravado") { lido()?.cicloId == ciclo.id }
+        esperarAte("widget avisado") { avisos.get() == 1 }
+        val antes = emissoes.get()
+
+        // Mudanças que não entram no resumo: a lista emite de novo, o resumo é o mesmo.
+        check(banco.cicloDao().atualizar(ciclo.copy(syncError = "falhou"), "u1"))
+        esperarAte("primeira emissão nova") { emissoes.get() > antes }
+        Thread.sleep(ESPERA * 3)
+        check(banco.cicloDao().atualizar(ciclo.copy(syncError = null), "u1"))
+        esperarAte("segunda emissão nova") { emissoes.get() > antes + 1 }
+        Thread.sleep(ESPERA * 3)
+
+        assertEquals(1, avisos.get())
+        assertEquals(ciclo.id, lido()?.cicloId)
+    }
+
+    @Test fun trocarDeContaApagaOResumo() = runBlocking {
+        val (ciclo, _) = viagem("u1")
+        iniciar()
+        esperarAte("resumo da u1 gravado") { lido()?.userId == "u1" && lido()?.cicloId == ciclo.id }
+
+        // A outra conta não tem viagem: o resumo da primeira não pode ficar.
+        usuario.value = "u2"
+        esperarAte("resumo apagado") { !arquivo.exists() }
+
+        // Volta para a primeira e sai: sem usuário, o arquivo sai na hora.
+        usuario.value = "u1"
+        esperarAte("resumo da u1 de novo") { lido()?.userId == "u1" }
+        usuario.value = null
+        esperarAte("resumo apagado ao sair") { !arquivo.exists() }
+        Thread.sleep(ESPERA * 3)
+        assertFalse(arquivo.exists())
+    }
+
+    /** A troca de conta grava o resumo da conta nova, nunca o da anterior. */
+    @Test fun trocarDeContaGravaOResumoDaContaNova() = runBlocking {
+        viagem("u1")
+        val (daOutra, _) = viagem("u2")
+        iniciar()
+        esperarAte("resumo da u1") { lido()?.userId == "u1" }
+
+        usuario.value = "u2"
+
+        esperarAte("resumo da u2") { lido()?.userId == "u2" }
+        assertEquals(daOutra.id, lido()?.cicloId)
+    }
+
+    /**
+     * A leitura do servidor traz uma viagem que contém hoje: ela passa a ser a
+     * do início e o resumo troca de `cicloId`. A viagem do servidor chega só
+     * com o período (sem dias), que vale no ano em que ela foi criada — o ano
+     * de agora; por isso "hoje" aqui é 11/07 do ano corrente.
+     */
+    @Test fun leituraDoServidorComViagemMaisRecenteTrocaOCicloId() = runBlocking {
+        val ano = LocalDate.now(fuso).year
+        hoje.value = LocalDate.of(ano, 7, 11)
+        // A viagem local é antiga (encerrada): sem outra, é a do início.
+        val antiga = CicloSoftex(
+            userId = "u1", valorTotal = BigDecimal("300"), gastoTotal = BigDecimal.ZERO,
+            diaria = BigDecimal("100"), periodo = "01/07 - 03/07", titulo = "Antiga",
+        )
+        check(banco.cicloDao().inserir(antiga, "u1"))
+        check(
+            banco.diaDao().inserir(
+                DiaSoftex(cicloId = antiga.id, data = LocalDate.of(ano - 1, 7, 1).atStartOfDay(fuso).toInstant(), saldo = BigDecimal("100")),
+                "u1",
+            ),
+        )
+        iniciar()
+        esperarAte("resumo da viagem antiga") { lido()?.cicloId == antiga.id }
+
+        api.paginasDeResumo = listOf(
+            listOf(
+                CicloResponse(
+                    id = 77, clientId = "c-77", valorTotal = BigDecimal("540"), gastoTotal = BigDecimal.ZERO,
+                    periodo = "10/07 - 12/07", diaria = BigDecimal("180"), titulo = "Cuiabá, MT",
+                ),
+            ),
+        )
+        repo.atualizar(forcar = true)
+
+        esperarAte("resumo trocou para a viagem do servidor") {
+            val p = lido()
+            p != null && p.cicloId != antiga.id && p.cidade == "Cuiabá, MT"
+        }
+    }
+
+    private companion object {
+        /** Espera curta nos testes: o comportamento é o mesmo dos 300 ms do app. */
+        const val ESPERA = 50L
+        const val PRAZO_MS = 5_000L
+    }
+}

@@ -9,6 +9,7 @@ import br.com.softspend.app.services.ArmazemDeChaveKeystore
 import br.com.softspend.app.services.AuthService
 import br.com.softspend.app.services.AvisosDeDiaria
 import br.com.softspend.app.services.AvisosSalvos
+import br.com.softspend.app.services.AvisadorDoWidget
 import br.com.softspend.app.services.ComprasAguardandoViagem
 import br.com.softspend.app.services.ComprovanteCrypto
 import br.com.softspend.app.services.EnvioDeComprovanteDoAparelho
@@ -106,8 +107,12 @@ class SoftSpendApp : Application() {
             notas = notas,
             filaCompras = filaCompras,
             avisos = avisosDeDiaria,
+            avisadorDoWidget = AvisadorDoWidget.doAparelho(this),
         )
     }
+
+    /** Escopo do que vive o app inteiro (o atualizador do resumo do widget). */
+    private val escopoDoApp = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     /**
      * O `MainView.onAppear` do iOS (docs/sync-android.md §5): abre o banco
@@ -124,6 +129,8 @@ class SoftSpendApp : Application() {
             syncManager.configure(banco, api, EnvioDeComprovanteDoAparelho(api, notas))
         }
         container.prepararRepositorio(banco)
+        // O resumo do widget passa a seguir as viagens (§3.2 de docs/paridade-android.md).
+        container.iniciarPainelHoje(escopoDoApp)
         syncManager.limparDadosMortos(banco, Instant.now())
         varrerNotasOrfas(banco)
     }

@@ -111,6 +111,12 @@ logado ele para e apaga o arquivo. O mesmo `observarViagens()` já emite depois 
 Também chama `atualizar` com a data de hoje quando o app volta ao primeiro plano (`ON_START`), porque a viagem do início muda sozinha
 com a virada do dia.
 
+**Como ficou na 9b:** o "hoje" vem do `RelogioDoDia` (o mesmo das telas), que já relê o relógio no `onResume` da `MainActivity` e nos
+broadcasts de data/hora/fuso; o atualizador combina esse `hoje` com as viagens, então a volta ao primeiro plano e a virada do dia
+regravam o resumo sem um observador de ciclo de vida a mais. O atualizador liga uma vez só, no `prepararSync` (quando o repositório
+fica pronto). Cada gravação confere, dentro da trava do arquivo, que o usuário logado ainda é o dono do resumo, e o `logout` apaga o
+arquivo depois de tirar o usuário da sessão: um resumo montado antes de sair não é gravado por cima da limpeza.
+
 ### 3.3 Limpeza
 
 - `ApagarDadosLocais.apagar` apaga `painel-hoje.json` (e chama `updateAll`, para o widget voltar a "Sem viagem" na hora). Falha em
