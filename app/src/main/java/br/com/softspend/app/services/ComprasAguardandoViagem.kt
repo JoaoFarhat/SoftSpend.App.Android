@@ -157,47 +157,51 @@ class ComprasAguardandoViagem(
     }
 
     /**
-     * Tira o item da fila. Falha na leitura ou na gravação só sai no log e
-     * deixa o item — o usuário pode tentar de novo; nunca some compra sem
-     * querer (nem grava uma lista "vazia" por cima de um arquivo ilegível).
+     * Tira o item da fila e devolve se saiu de verdade do arquivo. Falha na
+     * leitura ou na gravação devolve `false` (e sai no log) e deixa o item —
+     * o usuário pode tentar de novo; nunca some compra sem querer (nem grava
+     * uma lista "vazia" por cima de um arquivo ilegível). Quem precisa saber
+     * se a compra ficou para trás (o `lancar`, o `apagarDadosLocais`) olha o
+     * retorno; quem só descarta ignora.
      */
-    fun remover(id: UUID) {
-        synchronized(trava) {
-            val lista = try {
-                todasTrancado()
-            } catch (e: Exception) {
-                registrar("Não leu a fila para remover: ${e.message}")
-                return
-            }
-            val restantes = lista.filterNot { it.id == id }
-            try {
-                gravar(restantes)
-            } catch (e: Exception) {
-                registrar("Não gravou a fila depois de remover: ${e.message}")
-            }
+    fun remover(id: UUID): Boolean = synchronized(trava) {
+        val lista = try {
+            todasTrancado()
+        } catch (e: Exception) {
+            registrar("Não leu a fila para remover: ${e.message}")
+            return@synchronized false
+        }
+        val restantes = lista.filterNot { it.id == id }
+        try {
+            gravar(restantes)
+            true
+        } catch (e: Exception) {
+            registrar("Não gravou a fila depois de remover: ${e.message}")
+            false
         }
     }
 
     /**
      * Tira da fila todos os itens do [userId] — excluir a conta apaga os dados
      * locais dela (`apagarDadosLocais`). Os de outros usuários ficam. Mesmas
-     * regras de falha do [remover]: só loga e deixa o arquivo como está.
+     * regras de falha do [remover]: devolve `false` e deixa o arquivo como
+     * está (nada para tirar já conta como `true`).
      */
-    fun removerTodos(userId: String) {
-        synchronized(trava) {
-            val lista = try {
-                todasTrancado()
-            } catch (e: Exception) {
-                registrar("Não leu a fila para remover todos: ${e.message}")
-                return
-            }
-            val restantes = lista.filter { it.userId != userId }
-            if (restantes.size == lista.size) return
-            try {
-                gravar(restantes)
-            } catch (e: Exception) {
-                registrar("Não gravou a fila depois de remover todos: ${e.message}")
-            }
+    fun removerTodos(userId: String): Boolean = synchronized(trava) {
+        val lista = try {
+            todasTrancado()
+        } catch (e: Exception) {
+            registrar("Não leu a fila para remover todos: ${e.message}")
+            return@synchronized false
+        }
+        val restantes = lista.filter { it.userId != userId }
+        if (restantes.size == lista.size) return@synchronized true
+        try {
+            gravar(restantes)
+            true
+        } catch (e: Exception) {
+            registrar("Não gravou a fila depois de remover todos: ${e.message}")
+            false
         }
     }
 
@@ -256,9 +260,8 @@ class ComprasAguardandoViagem(
 
         /** `removerTodos` sem abrir a fila do usuário (o `apagarDadosLocais`,
          *  como o `NotasCifradas.apagarDoUsuario`). [raiz] é o
-         *  `noBackupFilesDir`. */
-        fun removerDoUsuario(raiz: File, userId: String) {
+         *  `noBackupFilesDir`. `false` quando a fila não leu ou não gravou. */
+        fun removerDoUsuario(raiz: File, userId: String): Boolean =
             ComprasAguardandoViagem(File(raiz, NOME_ARQUIVO)).removerTodos(userId)
-        }
     }
 }

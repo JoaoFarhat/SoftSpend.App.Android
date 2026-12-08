@@ -390,7 +390,10 @@ forma equivalente. **Cada caso abaixo é obrigatório**; o Devin pode acrescenta
 
 ### 8.2 Apagar dados locais (`ApagarDadosLocaisTests`)
 - `apagarDadosLocais(userId)` apaga viagens, dias e gastos **só** do usuário e não toca os de outro `userId`;
-- com o banco aberto só em memória (`semEspacoNoDisco`), apaga `softspend.db`, `-wal` e `-shm` sem tocar outros arquivos (`bancoSoEmMemoriaApagaOsArquivosDoBancoNoDisco`).
+- com o banco aberto só em memória (`semEspacoNoDisco`), apaga `softspend.db`, `-wal` e `-shm` sem tocar outros arquivos (`bancoSoEmMemoriaApagaOsArquivosDoBancoNoDisco`);
+- apaga também as quarentenas — `filesDir/softspend-backup-*` e `noBackupFilesDir/compras-aguardando-viagem.json.corrompido-*`
+  (misturam usuários; `apagaAQuarentenaDoBancoEOsCorrompidosDaFila`) — e a falha das notas, da fila ou dessas cópias sobe no
+  fim, como a do banco (`falhaDasNotasChegaAoFim`, `falhaDaFilaChegaAoFim`).
 
 ### 8.3 Cascata e passadas (`SyncActorTests`)
 - viagem, dia e gasto sobem em cascata numa chamada (`cicloDiaEGastoSobemEmCascata`);
