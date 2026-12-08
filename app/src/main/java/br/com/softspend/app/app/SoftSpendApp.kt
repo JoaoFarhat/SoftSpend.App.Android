@@ -18,6 +18,7 @@ import br.com.softspend.app.services.NotificacoesDoAparelho
 import br.com.softspend.app.services.PastaDeRelatorios
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.SyncManager
+import br.com.softspend.app.widget.AvisadorDoGlance
 import java.io.File
 import java.time.Instant
 import kotlin.coroutines.cancellation.CancellationException
@@ -32,7 +33,10 @@ import kotlinx.coroutines.withContext
  * — quem não precisa de sessão não toca no Keystore.
  */
 class SoftSpendApp : Application() {
-    val authService: AuthService by lazy { AuthService.doAparelho(this) }
+    /** Redesenha o widget "hoje" (fase 9c); `services` só conhece a interface. */
+    private val avisadorDoWidget: AvisadorDoWidget by lazy { AvisadorDoGlance(this) }
+
+    val authService: AuthService by lazy { AuthService.doAparelho(this, avisadorDoWidget) }
 
     override fun onCreate() {
         super.onCreate()
@@ -107,7 +111,7 @@ class SoftSpendApp : Application() {
             notas = notas,
             filaCompras = filaCompras,
             avisos = avisosDeDiaria,
-            avisadorDoWidget = AvisadorDoWidget.doAparelho(this),
+            avisadorDoWidget = avisadorDoWidget,
         )
     }
 

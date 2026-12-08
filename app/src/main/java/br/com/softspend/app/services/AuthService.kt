@@ -393,12 +393,16 @@ class AuthService(
          * (`CofreDeTokensNoCofre` + `CofreKeystore`), com os deslogares
          * apontando para cá — como manda `docs/rede-e-sessao.md`. Os
          * callbacks chegam da thread de rede: vão para a fila principal.
+         * [avisadorDoWidget] redesenha o widget "hoje" ao sair e ao apagar a
+         * conta (o app passa o do Glance).
          */
-        fun doAparelho(contexto: Context): AuthService {
+        fun doAparelho(
+            contexto: Context,
+            avisadorDoWidget: AvisadorDoWidget = AvisadorDoWidget.Nenhum,
+        ): AuthService {
             val escopo = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
             val cofre = CofreKeystore(contexto)
             val tokens = CofreDeTokensNoCofre(cofre)
-            val avisadorDoWidget = AvisadorDoWidget.doAparelho(contexto)
             lateinit var auth: AuthService
             val rede = NetworkManager(
                 tokens = tokens,

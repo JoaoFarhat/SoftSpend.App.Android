@@ -17,6 +17,21 @@
          MainActivity. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- O Glance (widget "hoje", fase 9c) traz o WorkManager, que pede estas
+         três. O widget só usa trabalho comum (agendado pelo JobScheduler, que
+         mantém o aparelho acordado por conta própria): nada de serviço em primeiro
+         plano, de reagendar na inicialização do aparelho nem de trava de
+         energia. O app não ganha permissão nova (ManifestTest). -->
+    <uses-permission
+        android:name="android.permission.WAKE_LOCK"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.RECEIVE_BOOT_COMPLETED"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE"
+        tools:node="remove" />
+
     <application
         android:name=".app.SoftSpendApp"
         android:allowBackup="false"
@@ -87,5 +102,31 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/arquivos_compartilhados" />
         </provider>
+
+        <!-- O serviço em primeiro plano do WorkManager (veio com o Glance):
+             o widget não usa, e sem a permissão FOREGROUND_SERVICE ele não
+             teria como rodar. -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            tools:node="remove" />
+
+        <!-- Widget "quanto posso gastar hoje" (fase 9c, §3.4 de
+             docs/paridade-android.md). Exportado porque o Android exige
+             para o receptor de widget; só o filtro do widget e os de
+             data/hora/fuso (virada do dia). Lê só o resumo do aparelho. -->
+        <receiver
+            android:name=".widget.SoftSpendHojeReceiver"
+            android:exported="true"
+            android:label="@string/widget_hoje_descricao">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_hoje_info" />
+        </receiver>
     </application>
 </manifest>

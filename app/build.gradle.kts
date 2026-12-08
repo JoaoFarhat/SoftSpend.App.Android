@@ -117,6 +117,10 @@ dependencies {
     implementation(libs.androidx.camera.camera2)
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
+    // Widget "hoje" (fase 9c): Glance, sobre o Compose que o app já usa.
+    implementation(libs.glance.appwidget)
+    implementation(libs.androidx.work.runtime)
+    implementation(libs.androidx.work.runtime.ktx)
     debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.junit)

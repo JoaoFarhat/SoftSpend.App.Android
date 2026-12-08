@@ -1,6 +1,5 @@
 package br.com.softspend.app.services
 
-import android.content.Context
 import br.com.softspend.app.models.DiaPainel
 import br.com.softspend.app.models.PainelHoje
 import br.com.softspend.app.models.ResumoViagem
@@ -17,21 +16,15 @@ import java.time.ZoneId
 
 /**
  * Avisa o widget de que o resumo mudou (o `updateAll` do Glance, fase 9c).
- * Até a 9c não há widget: a implementação do aparelho é [Nenhum].
+ * Os testes usam [Nenhum] ou um falso; o app, o `AvisadorDoGlance` do pacote
+ * `widget`, entregue pelo `SoftSpendApp` (este pacote não conhece o Glance).
  */
 interface AvisadorDoWidget {
     suspend fun avisar()
 
-    /** Sem widget (fase 9b): não faz nada. */
+    /** Não avisa ninguém (testes e quem não tem widget a avisar). */
     object Nenhum : AvisadorDoWidget {
         override suspend fun avisar() = Unit
-    }
-
-    companion object {
-
-        /** O avisador do app. A fase 9c troca por um que chama o `updateAll` do widget. */
-        @Suppress("UNUSED_PARAMETER")
-        fun doAparelho(contexto: Context): AvisadorDoWidget = Nenhum
     }
 }
 

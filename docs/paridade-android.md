@@ -154,6 +154,29 @@ de data/fuso abaixo. Arquivo `res/xml/widget_hoje_info.xml`: `minWidth`/`minHeig
 
 `Durante` mostra também o gasto de hoje, menor: `Gasto hoje R$ 96,00`. Singular/plural: "1 dia", "N dias".
 
+**Como ficou na 9c:**
+
+- `androidx.glance:glance-appwidget` **1.2.0** (a estável mais nova em 07/12; pede `kotlin-stdlib` 2.0.21 e Compose runtime 1.7.8,
+  abaixo do que o app já usa). O Glance traz o WorkManager 2.7.1 (compilado contra o Room 2.2); o app fixa `work-runtime` e
+  `work-runtime-ktx` em **2.10.1**, que convivem com o Room 2.7 do app.
+- No código do Glance (androidx-main), o `SessionManager` enfileira o `SessionWorker` como trabalho comum
+  (`OneTimeWorkRequest`, sem `setExpedited`), e o `SessionWorker` é um `CoroutineWorker` sem `setForeground`, sem
+  `getForegroundInfo` e sem trava de energia. Foi isso que permitiu tirar as permissões abaixo; o emulador ainda confirma.
+- O WorkManager pede `WAKE_LOCK`, `RECEIVE_BOOT_COMPLETED` e `FOREGROUND_SERVICE`; as três saem no manifesto do app
+  (`tools:node="remove"`), junto do `SystemForegroundService`. O Glance só agenda trabalho comum (JobScheduler), sem serviço em
+  primeiro plano. O `ManifestTest` trava as permissões e diz que, fora a `MainActivity` e o receptor do widget, todo componente
+  exportado (os do Glance e do WorkManager) tem uma permissão do sistema na frente.
+- Uma sessão do Glance ainda aberta só recompõe no `update`, sem chamar o `provideGlance` de novo. Por isso o widget lê o arquivo e
+  o relógio dentro da composição, a cada sinal do `SinalDoWidget` (resumo regravado, ações de data/hora/fuso e o
+  `APPWIDGET_UPDATE` dos 30 min).
+- `DATE_CHANGED` não está na lista de exceções das transmissões implícitas da API 26+ (o `TIME_SET` e o `TIMEZONE_CHANGED`
+  estão); o filtro fica no manifesto e a conferência no emulador diz se chega. Se não chegar, a virada à meia-noite espera o
+  `updatePeriodMillis` (até 30 min).
+- `textosDoWidget(situacao, cidade, formatar)` em `widget/TextosDoWidget.kt`; a frase do leitor de tela acrescenta "Gasto hoje
+  R$ 96,00." à da tabela, e no valor negativo diz "Passei R$ 20,00 da diária hoje, em Cuiabá.". O 2×1 esconde a linha do gasto de
+  hoje (aparece a partir de 100 dp de altura).
+- O toque abre o app como o ícone do launcher (se já estiver aberto, volta para a tela onde estava, sem empilhar outra).
+
 **Privacidade (para o usuário saber):** o widget mostra **valores** (quanto sobra e quanto gastou hoje) na tela inicial. Não mostra
 título de compra, estabelecimento nem lista de gastos. Em celulares com widget na tela de bloqueio (Android 16 em tablets e alguns
 fabricantes) o valor aparece sem desbloquear; o iOS tem o mesmo risco e a mesma escolha. Pergunta Q3.
