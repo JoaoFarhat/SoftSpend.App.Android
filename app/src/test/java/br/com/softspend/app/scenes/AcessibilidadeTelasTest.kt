@@ -48,6 +48,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -262,7 +263,7 @@ class AcessibilidadeTelasTest {
                 }
             }
         }
-        assert(problemas.isEmpty()) { "[$tela]\n" + problemas.joinToString("\n") }
+        assertTrue("[$tela]\n" + problemas.joinToString("\n"), problemas.isEmpty())
     }
 
     // endregion
@@ -341,7 +342,10 @@ class AcessibilidadeTelasTest {
                 cortados += "\"${no.rotuloProprio()}\" (${no.boundsInRoot})"
             }
         }
-        assert(cortados.isEmpty()) { "[$tela] texto cortado na fonte 200%:\n" + cortados.joinToString("\n") }
+        assertTrue(
+            "[$tela] texto cortado na fonte 200%:\n" + cortados.joinToString("\n"),
+            cortados.isEmpty(),
+        )
     }
 
     // endregion
