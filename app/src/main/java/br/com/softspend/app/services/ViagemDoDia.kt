@@ -6,6 +6,8 @@ import br.com.softspend.app.models.comecouAntes
 import br.com.softspend.app.models.intervaloViagem
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.Collections
+import java.util.UUID
 
 // `viagemEDia` e `lancar` do `Services/RegistroApplePay.swift` do iOS
 // (§10.2/§10.3 de docs/comprovante-android.md): a viagem do dia da compra e a
@@ -22,9 +24,27 @@ sealed class ErroCompraSemViagem(mensagem: String) : Exception(mensagem) {
      * iOS. Liberado o espaço, a compra ainda está lá para lançar.
      */
     class SemEspaco : ErroCompraSemViagem("Sem espaço no celular; libere espaço e lance de novo.")
+
+    /**
+     * O gasto foi gravado, mas a fila não conseguiu tirar a compra (falha de
+     * leitura/gravação no JSON). A compra fica na lista para a pessoa
+     * descartar — e marcada em [ViagemDoDia.lancados] para um segundo "Lançar
+     * em …" dela não criar outro gasto.
+     */
+    class CompraPresaNaFila : ErroCompraSemViagem(
+        "O gasto foi lançado, mas a compra continua na lista; descarte-a.",
+    )
 }
 
 object ViagemDoDia {
+
+    /**
+     * Ids das compras que já viraram gasto nesta sessão. Normalmente o item
+     * sai da fila e o `contem` resolve; quando a remoção **falha** (fila que
+     * não grava) o item continua nela — este conjunto é o que impede um
+     * segundo "Lançar em …" da mesma compra de criar outro gasto.
+     */
+    private val lancados = Collections.synchronizedSet(mutableSetOf<UUID>())
 
     /** Destino do "Lançar": a viagem do dia da compra e o dia vivo dela. */
     data class Destino(val viagem: Viagem, val dia: Dia)
@@ -65,6 +85,12 @@ object ViagemDoDia {
      * folha é uma cópia e um toque duplo em "Lançar" não pode criar o gasto
      * duas vezes (o segundo toque vira no-op).
      *
+     * Se a fila **não grava** a remoção depois de o gasto já existir, lança
+     * [ErroCompraSemViagem.CompraPresaNaFila]: o gasto está feito e a compra
+     * continua na lista para a pessoa descartar. O `id` fica em [lancados] —
+     * um segundo "Lançar em …" dela (o item ainda aparece) repete o aviso em
+     * vez de criar outro gasto.
+     *
      * [semEspaco] espelha `BancoLocal.Abertura.semEspacoNoDisco` e entra por
      * parâmetro para o teste: `true` recusa com [ErroCompraSemViagem.SemEspaco]
      * **antes** de gravar e sem tirar da fila — com o banco só em memória, o
@@ -79,13 +105,23 @@ object ViagemDoDia {
     ) {
         if (semEspaco()) throw ErroCompraSemViagem.SemEspaco()
         if (!fila.contem(compra.id)) return
-        repositorio.criarGasto(
-            diaId = dia.id,
-            titulo = TituloDoGasto.formatar(compra.estabelecimento),
-            valor = compra.valor,
-            categoria = compra.categoria,
-            criadoEm = compra.recebidaEm,
-        )
-        fila.remover(compra.id)
+        // Marca antes de gravar: dois "Lançar" na mesma compra (o `add`
+        // atômico pega a corrida que o `contem` deixa passar) e gasto que já
+        // existe com remoção falha não duplicam.
+        if (!lancados.add(compra.id)) throw ErroCompraSemViagem.CompraPresaNaFila()
+        try {
+            repositorio.criarGasto(
+                diaId = dia.id,
+                titulo = TituloDoGasto.formatar(compra.estabelecimento),
+                valor = compra.valor,
+                categoria = compra.categoria,
+                criadoEm = compra.recebidaEm,
+            )
+        } catch (e: Exception) {
+            // Nada foi gravado: a compra volta a poder ser lançada.
+            lancados.remove(compra.id)
+            throw e
+        }
+        if (!fila.remover(compra.id)) throw ErroCompraSemViagem.CompraPresaNaFila()
     }
 }

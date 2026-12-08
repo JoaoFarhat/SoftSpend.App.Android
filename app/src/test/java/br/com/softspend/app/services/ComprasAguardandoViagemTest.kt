@@ -226,7 +226,8 @@ class ComprasAguardandoViagemTest {
             } catch (e: Exception) { /* esperado */ }
 
             // `remover` aborta no log, sem tocar o arquivo.
-            fila.remover(UUID.randomUUID())
+            assertFalse(fila.remover(UUID.randomUUID()))
+            assertFalse(fila.removerTodos(userId))
             assertTrue(arquivo.isDirectory)
         } finally {
             check(arquivo.delete())
@@ -275,14 +276,37 @@ class ComprasAguardandoViagemTest {
         fila.adicionar(b)
         fila.adicionar(c)
 
-        fila.remover(a.id)
+        assertTrue(fila.remover(a.id))
         assertEquals(listOf(b), fila.ler("u1"))
         assertEquals(listOf(c), fila.ler("u2"))
 
-        fila.removerTodos("u1")
+        assertTrue(fila.removerTodos("u1"))
         assertTrue(fila.ler("u1").isEmpty())
         assertEquals(listOf(c), fila.ler("u2"))
         assertEquals(1, fila.todas().size)
+    }
+
+    /** `remover`/`removerTodos` devolvem `false` quando a fila não grava — e nada se perde. */
+    @Test fun removerERemoverTodosDevolvemFalsoQuandoNaoGrava() {
+        val item = compra()
+        fila.adicionar(item)
+        // Uma pasta no lugar do `.tmp` (com arquivo dentro para a limpeza do
+        // erro não removê-la): a leitura segue, a escrita atômica falha sempre.
+        val tmp = File(pasta, "${arquivo.name}.tmp")
+        check(tmp.mkdir())
+        File(tmp, "x").writeText("x")
+        try {
+            assertFalse(fila.remover(item.id))
+            assertFalse(fila.removerTodos(userId))
+        } finally {
+            File(tmp, "x").delete()
+            check(tmp.delete())
+        }
+        // O item continuou na fila: nada some sem querer.
+        assertEquals(listOf(item), fila.ler(userId))
+        // Voltou a gravar, a remoção funciona.
+        assertTrue(fila.remover(item.id))
+        assertTrue(fila.ler(userId).isEmpty())
     }
 
     // MARK: - `viagemEDia` (§10.2)
@@ -393,6 +417,44 @@ class ComprasAguardandoViagemTest {
 
         assertEquals(1, fila.ler(userId).size)
         assertEquals(0, banco().contar("gasto"))
+    }
+
+    /**
+     * A fila lê mas não grava (o `.tmp` é uma pasta): o gasto é criado **uma
+     * vez só**, a pessoa é avisada para descartar a compra e um segundo
+     * "Lançar em …" dela repete o aviso sem criar outro gasto.
+     */
+    @Test fun lancarComFilaQueNaoGravaCriaUmaVezEAvisa() = runTest {
+        viagemNoBanco()
+        val item = compra()
+        fila.adicionar(item)
+        // Uma pasta no lugar do `.tmp` (com arquivo dentro): a fila lê mas
+        // não grava — a escrita atômica falha e o `.tmp` sobrevive ao erro.
+        val tmp = File(pasta, "${arquivo.name}.tmp")
+        check(tmp.mkdir())
+        File(tmp, "x").writeText("x")
+        val repo = repositorio()
+        val destino = ViagemDoDia.viagemEDia(
+            item.recebidaEm.comoLocalDate(fuso),
+            repo.observarViagens().first(),
+            fuso,
+        )!!
+
+        try {
+            ViagemDoDia.lancar(item, destino.dia, repo, fila) { false }
+            fail("lancar com a fila sem gravar tinha que avisar")
+        } catch (e: ErroCompraSemViagem.CompraPresaNaFila) {
+            assertEquals("O gasto foi lançado, mas a compra continua na lista; descarte-a.", e.message)
+        }
+        // O gasto existe; a compra continua na fila para a pessoa descartar.
+        assertEquals(1, banco().contar("gasto"))
+        assertEquals(1, fila.ler(userId).size)
+
+        try {
+            ViagemDoDia.lancar(item, destino.dia, repo, fila) { false }
+            fail("segundo lancar da compra presa tinha que avisar")
+        } catch (e: ErroCompraSemViagem.CompraPresaNaFila) { /* esperado */ }
+        assertEquals(1, banco().contar("gasto"))
     }
 
     /** Sem espaço (banco só em memória): recusa **antes** de gravar e sem tirar da fila. */

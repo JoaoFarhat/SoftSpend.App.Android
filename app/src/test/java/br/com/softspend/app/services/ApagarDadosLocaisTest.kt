@@ -159,6 +159,84 @@ class ApagarDadosLocaisTest {
         assertEquals(1, depois.todas().size)
     }
 
+    /**
+     * As cópias de quarentena misturam usuários (o banco inteiro e a fila
+     * inteira, com estabelecimento e valor): `filesDir/softspend-backup-*` e
+     * `noBackupFilesDir/compras-aguardando-viagem.json.corrompido-*` saem
+     * todas; arquivos e pastas de outro nome ficam.
+     */
+    @Test fun apagaAQuarentenaDoBancoEOsCorrompidosDaFila() = runTest {
+        val backup = File(contexto.filesDir, "${BancoLocal.PREFIXO_BACKUP}20261201-000000").apply { mkdirs() }
+        File(backup, "softspend.db").writeText("gastos")
+        val corrompido = File(
+            contexto.noBackupFilesDir,
+            "${ComprasAguardandoViagem.NOME_ARQUIVO}.corrompido-20261201-000000-abc12345",
+        ).apply { writeText("fila") }
+        // Nomes parecidos que não são quarentena: ficam.
+        val outraPasta = File(contexto.filesDir, "softspend-outra").apply { mkdirs() }
+        val arquivoComNomeDeBackup = File(contexto.filesDir, "${BancoLocal.PREFIXO_BACKUP}20261202-000000")
+            .apply { writeText("não é pasta") }
+        val outroCorrompido = File(contexto.noBackupFilesDir, "outro.json.corrompido-1").apply { writeText("fica") }
+        val corrompidoSemCarimbo = File(
+            contexto.noBackupFilesDir,
+            "${ComprasAguardandoViagem.NOME_ARQUIVO}.corrompido",
+        ).apply { writeText("fica") }
+
+        ApagarDadosLocais.apagar("u1", contexto, CofreEmMemoria()) { aberturaNoArquivo() }
+
+        assertFalse(backup.exists())
+        assertFalse(corrompido.exists())
+        assertTrue(outraPasta.exists())
+        assertTrue(arquivoComNomeDeBackup.exists())
+        assertTrue(outroCorrompido.exists())
+        assertTrue(corrompidoSemCarimbo.exists())
+    }
+
+    /** Falha ao apagar as notas sobe no fim — depois de tudo o mais ter rodado. */
+    @Test fun falhaDasNotasChegaAoFim() = runTest {
+        val cofre = CofreEmMemoria()
+        cofre.gravar("refresh_token", "r".encodeToByteArray())
+        contexto.getSharedPreferences("usuario", Context.MODE_PRIVATE)
+            .edit().putString(GuardaUsuarioSalvo.CHAVE, """{"id":"u1"}""").commit()
+        val corrompido = File(
+            contexto.noBackupFilesDir,
+            "${ComprasAguardandoViagem.NOME_ARQUIVO}.corrompido-20261201-000000-abc12345",
+        ).apply { writeText("fila") }
+
+        try {
+            ApagarDadosLocais.apagar(
+                "u1", contexto, cofre,
+                banco = { aberturaNoArquivo() },
+                apagarNotasDoUsuario = { _, _ -> false },
+            )
+            fail("a falha das notas tinha que subir")
+        } catch (e: IllegalStateException) {
+            assertEquals("As notas cifradas não saíram.", e.message)
+        }
+
+        // Subiu no fim: preferências, cofre e as quarentenas saíram mesmo assim.
+        assertNull(
+            contexto.getSharedPreferences("usuario", Context.MODE_PRIVATE)
+                .getString(GuardaUsuarioSalvo.CHAVE, null),
+        )
+        assertEquals(emptyList<String>(), cofre.nomes())
+        assertFalse(corrompido.exists())
+    }
+
+    /** Falha ao tirar as compras da fila também sobe no fim. */
+    @Test fun falhaDaFilaChegaAoFim() = runTest {
+        try {
+            ApagarDadosLocais.apagar(
+                "u1", contexto, CofreEmMemoria(),
+                banco = { aberturaNoArquivo() },
+                removerComprasDoUsuario = { _, _ -> false },
+            )
+            fail("a falha da fila tinha que subir")
+        } catch (e: IllegalStateException) {
+            assertEquals("A fila sem viagem não saiu.", e.message)
+        }
+    }
+
     private fun compraDeTeste(userId: String) = CompraAguardandoViagem(
         id = java.util.UUID.randomUUID(),
         userId = userId,

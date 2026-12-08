@@ -43,18 +43,29 @@ object ApagarDadosLocais {
      * - as notas cifradas dele (`noBackupFilesDir/comprovantes/<userId>/`), a
      *   pasta `cacheDir/camera/` (fase 5a) e as compras da fila "sem viagem"
      *   dele (`noBackupFilesDir/compras-aguardando-viagem.json`, fase 5e). A
-     *   chave do Keystore fica.
+     *   chave do Keystore fica;
+     * - as cópias de quarentena, que misturam usuários e por isso saem todas,
+     *   sem filtro por conta: `filesDir/softspend-backup-*`
+     *   ([BancoLocal.PREFIXO_BACKUP], o banco inteiro) e
+     *   `noBackupFilesDir/compras-aguardando-viagem.json.corrompido-*` (a fila
+     *   inteira — têm estabelecimento e valor de gastos).
      *
      * [banco] é preguiçoso: abrir o banco não é motivo para deixar as
      * preferências e o cofre para trás. Falha numa parte não impede as
-     * outras; a falha do banco sobe no fim para o chamador (no
-     * `deleteAccount` ela só sai no log, porque a conta já não existe no
-     * servidor e não há o que desfazer).
+     * outras; a falha do banco — e a das notas, da fila e das quarentenas —
+     * sobe no fim para o chamador (no `deleteAccount` ela só sai no log,
+     * porque a conta já não existe no servidor e não há o que desfazer).
+     *
+     * [apagarNotasDoUsuario] e [removerComprasDoUsuario] entram por parâmetro
+     * para o teste simular a falha sem depender de permissão do sistema de
+     * arquivos; em produção são os pontos únicos das notas e da fila.
      */
     suspend fun apagar(
         userId: String,
         contexto: Context,
         cofre: Cofre,
+        apagarNotasDoUsuario: (File, String) -> Boolean = { raiz, id -> NotasCifradas.apagarDoUsuario(raiz, id) },
+        removerComprasDoUsuario: (File, String) -> Boolean = { raiz, id -> ComprasAguardandoViagem.removerDoUsuario(raiz, id) },
         banco: suspend () -> BancoLocal.Abertura,
     ) {
         val falhaNoBanco = try {
@@ -73,8 +84,8 @@ object ApagarDadosLocais {
         apagarPreferencias(contexto)
         apagarCofre(cofre)
         PastaDeRelatorios.apagarTodos(contexto.cacheDir)
-        apagarNotas(contexto, userId)
-        falhaNoBanco?.let { throw it }
+        val falhaNosArquivos = apagarArquivos(contexto, userId, apagarNotasDoUsuario, removerComprasDoUsuario)
+        (falhaNoBanco ?: falhaNosArquivos)?.let { throw it }
     }
 
     /** Pasta das fotos da câmera do sistema (docs/comprovante-android.md §7.4): texto puro, só de passagem. */
@@ -83,14 +94,71 @@ object ApagarDadosLocais {
     /**
      * As notas cifradas do [userId] (`noBackupFilesDir/comprovantes/<userId>/`,
      * fase 5a), a pasta `cacheDir/camera/` e as compras da fila "sem viagem"
-     * dele (`noBackupFilesDir/compras-aguardando-viagem.json`, fase 5e). O que
-     * é de outra conta do aparelho fica, e a chave do Keystore também (outra
-     * conta pode ter notas).
+     * dele (`noBackupFilesDir/compras-aguardando-viagem.json`, fase 5e), mais
+     * as cópias de quarentena — `filesDir/softspend-backup-*` e os
+     * `.corrompido-*` da fila — que misturam usuários e saem todas. O que é
+     * de outra conta do aparelho fica (as notas e as compras vivas dela), e
+     * a chave do Keystore também (outra conta pode ter notas).
+     *
+     * Uma parte que falha não impede as outras; a primeira falha volta para o
+     * [apagar] subir no fim — a conta excluída não pode deixar cópia de gasto
+     * no aparelho sem que o chamador saiba.
      */
-    private fun apagarNotas(contexto: Context, userId: String) {
-        runCatching { NotasCifradas.apagarDoUsuario(contexto.noBackupFilesDir, userId) }
-        runCatching { File(contexto.cacheDir, PASTA_CAMERA).deleteRecursively() }
-        runCatching { ComprasAguardandoViagem.removerDoUsuario(contexto.noBackupFilesDir, userId) }
+    private fun apagarArquivos(
+        contexto: Context,
+        userId: String,
+        apagarNotasDoUsuario: (File, String) -> Boolean,
+        removerComprasDoUsuario: (File, String) -> Boolean,
+    ): Throwable? {
+        var falha: Throwable? = null
+        fun registrar(e: Throwable) {
+            if (falha == null) falha = e
+        }
+        runCatching {
+            check(apagarNotasDoUsuario(contexto.noBackupFilesDir, userId)) { "As notas cifradas não saíram." }
+        }.onFailure(::registrar)
+        runCatching { File(contexto.cacheDir, PASTA_CAMERA).deleteRecursively() }.onFailure(::registrar)
+        runCatching {
+            check(removerComprasDoUsuario(contexto.noBackupFilesDir, userId)) { "A fila sem viagem não saiu." }
+        }.onFailure(::registrar)
+        runCatching { apagarQuarentenaDoBanco(contexto.filesDir) }.onFailure(::registrar)
+        runCatching { apagarCorrompidosDaFila(contexto.noBackupFilesDir) }.onFailure(::registrar)
+        return falha
+    }
+
+    /**
+     * As pastas `filesDir/softspend-backup-*` (a quarentena do banco): cópias
+     * do banco inteiro, com gasto de todos os usuários — excluir a conta
+     * apaga todas. Uma pasta que não sai conta como falha e sobe no fim.
+     */
+    private fun apagarQuarentenaDoBanco(filesDir: File) {
+        val restantes = filesDir.listFiles()
+            ?.filter { it.isDirectory && it.name.startsWith(BancoLocal.PREFIXO_BACKUP) }
+            ?.filter { !it.deleteRecursively() && it.exists() }
+            .orEmpty()
+        if (restantes.isNotEmpty()) {
+            throw IllegalStateException(
+                "Pastas de backup que não saíram: ${restantes.joinToString { it.name }}",
+            )
+        }
+    }
+
+    /**
+     * Os `compras-aguardando-viagem.json.corrompido-*` do `noBackupFilesDir`:
+     * cópias da fila inteira (misturam usuários) com estabelecimento e valor.
+     * Um arquivo que não sai conta como falha e sobe no fim.
+     */
+    private fun apagarCorrompidosDaFila(noBackupFilesDir: File) {
+        val prefixo = "${ComprasAguardandoViagem.NOME_ARQUIVO}.corrompido-"
+        val restantes = noBackupFilesDir.listFiles()
+            ?.filter { it.isFile && it.name.startsWith(prefixo) }
+            ?.filter { !it.delete() && it.exists() }
+            .orEmpty()
+        if (restantes.isNotEmpty()) {
+            throw IllegalStateException(
+                "Cópias corrompidas da fila que não saíram: ${restantes.joinToString { it.name }}",
+            )
+        }
     }
 
     /** Todas as SharedPreferences do app, em commit síncrono: exclusão de
