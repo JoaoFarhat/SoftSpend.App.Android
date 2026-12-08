@@ -8,17 +8,24 @@ import br.com.softspend.app.models.DiaSoftexResponse
 import br.com.softspend.app.models.GastosDia
 import br.com.softspend.app.models.GastosDiaResponse
 import br.com.softspend.app.models.SyncStatus
+import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.contar
 import br.com.softspend.app.network.FakeListasAPI
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
+import java.util.Collections
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -52,6 +59,10 @@ class RepositorioViagensTest {
         var conectado = true
         var semEspaco = false
         var envios = 0
+
+        /** Cada `Viagem` montada (id + a thread): mede a releitura e onde o mapeamento roda. */
+        val viagensMapeadas = Collections.synchronizedList(mutableListOf<UUID>())
+        val threadsDoMapeamento = Collections.synchronizedList(mutableListOf<Thread>())
         val repo = RepositorioViagens(
             banco = s.banco,
             api = api,
@@ -60,6 +71,10 @@ class RepositorioViagensTest {
             semEspaco = { semEspaco },
             relogio = s.relogio,
             pedirEnvio = { envios++ },
+            aoMapearViagem = { id ->
+                viagensMapeadas += id
+                threadsDoMapeamento += Thread.currentThread()
+            },
         )
 
         override fun close() = s.close()
@@ -667,6 +682,64 @@ class RepositorioViagensTest {
         assertEquals(100, c.s.gastos().single().titulo.length)
         c.repo.criarViagem("B".repeat(120), LocalDate.of(2026, 9, 1), LocalDate.of(2026, 9, 2), BigDecimal("10"))
         assertEquals(100, c.s.ciclos().first { it.titulo.startsWith("B") }.titulo.length)
+    }
+
+    // endregion
+
+    // region Leitura leve do início (velocidade: gasto novo não remonta o histórico)
+
+    /**
+     * Com 50 viagens, a assinatura do `observarViagemDoInicio` monta só a
+     * escolhida: a escolha entre elas lê intervalos (`observarIntervalos` não
+     * toca na tabela `gasto`); um gasto novo invalida a assinatura da
+     * escolhida (o Room invalida por tabela) e mesmo assim nenhuma outra
+     * viagem é relida. E o mapeamento (`paraViagem`) roda fora da thread do
+     * coletor — a principal no app.
+     */
+    @Test fun com50ViagensUmGastoNovoReleSoAViagemDele() = runTest {
+        c = Cenario()
+        val ativa = c.s.inserirCiclo(titulo = "Ativa")
+        val diaAtivo = c.s.inserirDia(ativa.id, data = c.s.hoje())
+        val outras = (1..49).map { i ->
+            c.s.inserirCiclo(titulo = "Outra $i").also { ciclo -> c.s.inserirDia(ciclo.id, data = c.s.hoje(i.toLong())) }
+        }
+        val hoje = MutableStateFlow(LocalDate.ofInstant(c.s.relogio.instant(), ZoneId.systemDefault()))
+
+        val recebidas = Collections.synchronizedList(mutableListOf<Viagem?>())
+        val coleta = backgroundScope.launch {
+            c.repo.observarViagemDoInicio(hoje).collect { recebidas += it }
+        }
+        esperarAte { recebidas.isNotEmpty() }
+        assertEquals(ativa.id, recebidas.single()?.id)
+        // A escolha leu intervalos: só a escolhida virou `Viagem`, não as 50.
+        assertEquals(listOf(ativa.id), c.viagensMapeadas.toList())
+        assertTrue(c.threadsDoMapeamento.all { it !== Thread.currentThread() })
+
+        // Gasto em outra viagem: só a assinatura da do início consulta de novo
+        // — e a releitura igual nem desce para a tela.
+        val diaDeOutra = c.s.banco.diaDao().listarDaViagem(outras.first().id, c.s.userId).single()
+        val antes = c.viagensMapeadas.size
+        c.s.inserirGasto(diaDeOutra.id)
+        esperarAte { c.viagensMapeadas.size > antes }
+        runCurrent()
+        assertEquals(1, recebidas.size)
+        assertTrue(c.viagensMapeadas.all { it == ativa.id })
+
+        // Gasto na viagem do início: só ela é remontada e a emissão vem com ele.
+        c.s.inserirGasto(diaAtivo.id)
+        esperarAte { recebidas.size > 1 }
+        assertEquals(1, recebidas.last()!!.dias.single().gastos.size)
+        assertTrue(c.viagensMapeadas.all { it == ativa.id })
+        coleta.cancel()
+    }
+
+    /** Espera a condição em tempo real: a releitura do Room acontece em threads dele. */
+    private suspend fun esperarAte(condicao: () -> Boolean) {
+        val limite = System.currentTimeMillis() + 10_000
+        while (!condicao()) {
+            check(System.currentTimeMillis() < limite) { "condição não atingida em 10s" }
+            withContext(Dispatchers.IO) { Thread.sleep(5) }
+        }
     }
 
     // endregion

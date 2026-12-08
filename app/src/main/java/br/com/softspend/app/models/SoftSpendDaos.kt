@@ -48,6 +48,17 @@ data class CicloComDias(
     val dias: List<DiaComGastos>,
 )
 
+/**
+ * A viagem com o primeiro e o último dia vivo (`MIN`/`MAX` do `observarIntervalos`;
+ * nulos quando não há dia vivo — aí o intervalo sai do `periodo`, como o
+ * `intervaloViagem`). Sem gastos: uma escrita em `gasto` não reemite esta leitura.
+ */
+data class CicloComIntervalo(
+    @Embedded val ciclo: CicloSoftex,
+    val primeiroDia: Instant?,
+    val ultimoDia: Instant?,
+)
+
 @Dao
 abstract class CicloDao {
     @Query("SELECT * FROM ciclo WHERE id = :id AND userId = :userId")
@@ -155,6 +166,23 @@ abstract class CicloDao {
     @Transaction
     @Query("SELECT * FROM ciclo WHERE id = :id AND userId = :userId")
     abstract fun observarViagem(id: UUID, userId: String): Flow<CicloComDias?>
+
+    /**
+     * Viagens vivas com o primeiro e o último dia vivo de cada uma (o
+     * `intervaloViagem`, sem carregar dias nem gastos) — a base leve da
+     * escolha da viagem do início (`cicloIdDoInicio`). Observa só `ciclo` e
+     * `dia`: um gasto lançado não reemite esta lista.
+     */
+    @Query(
+        """
+        SELECT ciclo.*, MIN(dia.data) AS primeiroDia, MAX(dia.data) AS ultimoDia
+        FROM ciclo LEFT JOIN dia ON dia.cicloId = ciclo.id AND dia.deletadoEm IS NULL
+        WHERE ciclo.userId = :userId AND ciclo.deletadoEm IS NULL
+        GROUP BY ciclo.id
+        ORDER BY ciclo.criadoEm DESC, ciclo.id
+        """,
+    )
+    abstract fun observarIntervalos(userId: String): Flow<List<CicloComIntervalo>>
 
     /** Casa um ciclo do servidor pelo `backendId` (inclusive os com exclusão pendente). */
     @Query("SELECT * FROM ciclo WHERE backendId = :backendId AND userId = :userId")

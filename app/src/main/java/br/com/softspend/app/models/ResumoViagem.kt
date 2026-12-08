@@ -9,6 +9,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+import java.util.UUID
 
 // `Tema/ResumoViagem.swift` do iOS (docs/telas-android.md §4.1). Datas de
 // calendário em [LocalDate], dinheiro em [BigDecimal] (`compareTo`, nunca
@@ -119,11 +120,17 @@ private val formatoPeriodo = DateTimeFormatter.ofPattern("dd/MM")
 fun intervaloViagem(
     viagem: Viagem,
     fuso: ZoneId = ZoneId.systemDefault(),
-): Pair<LocalDate, LocalDate>? {
-    intervaloDosDias(viagem)?.let { return it }
-    val partes = viagem.periodo.split("-").map { it.trim() }
+): Pair<LocalDate, LocalDate>? =
+    intervaloDosDias(viagem) ?: intervaloDoPeriodo(viagem.periodo, viagem.criadoEm, fuso)
+
+/**
+ * O `periodo` ("dd/MM - dd/MM") em datas, no ano do [criadoEm] (o fallback do
+ * [intervaloViagem] para viagem sem dias vivos).
+ */
+fun intervaloDoPeriodo(periodo: String, criadoEm: Instant, fuso: ZoneId = ZoneId.systemDefault()): Pair<LocalDate, LocalDate>? {
+    val partes = periodo.split("-").map { it.trim() }
     if (partes.size != 2) return null
-    val ano = viagem.criadoEm.atZone(fuso).year
+    val ano = criadoEm.atZone(fuso).year
     fun data(texto: String, ano: Int): LocalDate? = try {
         LocalDate.parse("$texto/$ano", DateTimeFormatter.ofPattern("dd/MM/yyyy"))
     } catch (e: Exception) { null }
@@ -134,21 +141,50 @@ fun intervaloViagem(
 }
 
 /**
+ * A viagem reduzida ao que a escolha do início precisa (o `observarIntervalos`
+ * do DAO): id, `criadoEm` e o `intervaloViagem` já resolvido — sem dias nem
+ * gastos, para a escolha não arrastar o histórico inteiro.
+ */
+data class IntervaloDeViagem(
+    val id: UUID,
+    val criadoEm: Instant,
+    /** `null` = sem dias vivos e `periodo` ilegível (não entra na escolha). */
+    val intervalo: Pair<LocalDate, LocalDate>?,
+)
+
+/**
+ * O `cicloDoInicio` sobre os intervalos: a que contém hoje (em sobreposição,
+ * a que começou primeiro); senão a próxima; senão a última encerrada —
+ * devolvendo o **id**, sem montar dias nem gastos.
+ */
+fun cicloIdDoInicio(intervalos: List<IntervaloDeViagem>, hoje: LocalDate): UUID? {
+    val comIntervalo = intervalos.mapNotNull { v -> v.intervalo?.let { Triple(v, it.first, it.second) } }
+    comIntervalo.filter { it.second <= hoje && hoje <= it.third }
+        .minWithOrNull { a, b -> if (comecouAntes(a.first.criadoEm, a.second, b.first.criadoEm, b.second)) -1 else 1 }
+        ?.let { return it.first.id }
+    comIntervalo.filter { it.second > hoje }.minByOrNull { it.second }?.let { return it.first.id }
+    return comIntervalo.maxByOrNull { it.third }?.first?.id
+}
+
+/**
  * A viagem que o início mostra: a que contém hoje (em sobreposição, a que
  * começou primeiro); senão a próxima; senão a última encerrada.
  */
 fun cicloDoInicio(viagens: List<Viagem>, hoje: LocalDate, fuso: ZoneId = ZoneId.systemDefault()): Viagem? {
-    val comIntervalo = viagens.mapNotNull { v -> intervaloViagem(v, fuso)?.let { Triple(v, it.first, it.second) } }
-    comIntervalo.filter { it.second <= hoje && hoje <= it.third }
-        .minWithOrNull { a, b -> if (comecouAntes(a.first, a.second, b.first, b.second)) -1 else 1 }
-        ?.let { return it.first }
-    comIntervalo.filter { it.second > hoje }.minByOrNull { it.second }?.let { return it.first }
-    return comIntervalo.maxByOrNull { it.third }?.first
+    val id = cicloIdDoInicio(
+        viagens.map { IntervaloDeViagem(it.id, it.criadoEm, intervaloViagem(it, fuso)) },
+        hoje,
+    )
+    return viagens.firstOrNull { it.id == id }
 }
 
 /** Ordem da sobreposição: primeiro dia mais antigo; no empate, a criada antes. */
 fun comecouAntes(a: Viagem, iniA: LocalDate, que: Viagem, iniB: LocalDate): Boolean =
-    if (iniA != iniB) iniA < iniB else a.criadoEm < que.criadoEm
+    comecouAntes(a.criadoEm, iniA, que.criadoEm, iniB)
+
+/** O mesmo desempate pelos `criadoEm` crus (a escolha leve do início, `cicloIdDoInicio`). */
+fun comecouAntes(criadoA: Instant, iniA: LocalDate, criadoB: Instant, iniB: LocalDate): Boolean =
+    if (iniA != iniB) iniA < iniB else criadoA < criadoB
 
 object ValoresViagem {
     /** Diária = total / dias, arredondada a 2 casas (`HALF_UP`). `dias <= 0` devolve 0. */

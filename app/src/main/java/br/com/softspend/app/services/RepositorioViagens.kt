@@ -3,6 +3,7 @@ package br.com.softspend.app.services
 import androidx.room.withTransaction
 import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.CicloComDias
+import br.com.softspend.app.models.CicloComIntervalo
 import br.com.softspend.app.models.CicloResponse
 import br.com.softspend.app.models.CicloSoftex
 import br.com.softspend.app.models.ComprovanteCifrado
@@ -14,12 +15,15 @@ import br.com.softspend.app.models.Gasto
 import br.com.softspend.app.models.GastoComViagem
 import br.com.softspend.app.models.GastosDia
 import br.com.softspend.app.models.GastosDiaResponse
+import br.com.softspend.app.models.IntervaloDeViagem
 import br.com.softspend.app.models.SoftSpendDatabase
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.ValoresViagem
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.agoraNoBanco
+import br.com.softspend.app.models.cicloIdDoInicio
 import br.com.softspend.app.models.copiarOpenFinance
+import br.com.softspend.app.models.intervaloDoPeriodo
 import br.com.softspend.app.models.temAlteracaoLocal
 import br.com.softspend.app.models.temComprovanteValido
 import br.com.softspend.app.network.APIError
@@ -34,13 +38,18 @@ import java.time.temporal.ChronoUnit
 import java.util.Locale
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -54,6 +63,13 @@ interface Repositorio {
     val estadoDaLeitura: StateFlow<EstadoDaLeitura>
     fun observarViagens(): Flow<List<Viagem>>
     fun observarViagem(cicloId: UUID): Flow<Viagem?>
+    /**
+     * A viagem do início (o `cicloInicio` do iOS): escolhida pelo
+     * `cicloIdDoInicio` só pelos intervalos — a lista não carrega gastos —
+     * e observada sozinha pelo [observarViagem]: um gasto lançado remonta
+     * só ela, não as outras. `null` quando não há viagem.
+     */
+    fun observarViagemDoInicio(hoje: Flow<LocalDate>): Flow<Viagem?>
     fun observarGasto(gastoId: UUID): Flow<GastoComViagem?>
     /**
      * Lê o resumo do servidor. Na primeira vez da sessão sempre lê; depois só
@@ -165,6 +181,8 @@ class RepositorioViagens(
     private val pedirEnvio: () -> Unit = {},
     /** As notas cifradas no aparelho (fase 5a); `null` nos testes que não mexem em nota. */
     private val notas: NotasCifradas? = null,
+    /** Chamado a cada `Viagem` montada para as telas (o teste de releitura conta por viagem). */
+    private val aoMapearViagem: (UUID) -> Unit = {},
 ) : Repositorio {
     private val cicloDao get() = banco.cicloDao()
     private val diaDao get() = banco.diaDao()
@@ -186,12 +204,36 @@ class RepositorioViagens(
 
     /** Viagens vivas, `criadoEm` decrescente, com dias e gastos vivos. */
     override fun observarViagens(): Flow<List<Viagem>> = fluxoDoUsuario { userId ->
-        cicloDao.observarViagens(userId).map { lista -> lista.map { it.paraViagem() } }
+        cicloDao.observarViagens(userId)
+            .map { lista -> lista.map { it.paraViagem() } }
+            .distinctUntilChanged()
     }
 
     /** Uma viagem com dias e gastos; `null` = apagada (ou com exclusão pendente). */
     override fun observarViagem(cicloId: UUID): Flow<Viagem?> = fluxoDoUsuario { userId ->
-        cicloDao.observarViagem(cicloId, userId).map { c -> c?.takeIf { it.ciclo.deletadoEm == null }?.paraViagem() }
+        cicloDao.observarViagem(cicloId, userId)
+            .map { c -> c?.takeIf { it.ciclo.deletadoEm == null }?.paraViagem() }
+            .distinctUntilChanged()
+    }
+
+    /**
+     * A viagem do início por dentro: a escolha entre as viagens lê só os
+     * intervalos ([observarIntervalos], que nem toca na tabela `gasto`) e só
+     * a escolhida é montada com dias e gastos por [observarViagem]. Uma
+     * escrita em `gasto` remonta no máximo ela — o `distinctUntilChanged`
+     * nem deixa a releitura igual descer.
+     */
+    override fun observarViagemDoInicio(hoje: Flow<LocalDate>): Flow<Viagem?> =
+        combine(observarIntervalos(), hoje) { intervalos, h -> intervalos?.let { cicloIdDoInicio(it, h) } }
+            .distinctUntilChanged()
+            .flatMapLatest { id -> if (id == null) flowOf<Viagem?>(null) else observarViagem(id) }
+            .flowOn(Dispatchers.Default)
+
+    /** Intervalos das viagens vivas para o `cicloIdDoInicio`; `null` sem usuário. */
+    private fun observarIntervalos(): Flow<List<IntervaloDeViagem>?> = fluxoDoUsuario { userId ->
+        cicloDao.observarIntervalos(userId)
+            .map { lista -> lista.map { it.paraIntervaloDeViagem() } }
+            .distinctUntilChanged()
     }
 
     /** O gasto vivo com o dia e a viagem dele; `null` = apagado. */
@@ -209,15 +251,31 @@ class RepositorioViagens(
                     GastoComViagem(g, d, viagem)
                 }
             }
-        }
+        }.distinctUntilChanged()
     }
 
+    /**
+     * O invólucro de usuário dos fluxos de leitura. O [flowOn] joga a coleta —
+     * consulta do Room e o `paraViagem` de cada item — fora da thread
+     * principal: sem ele, o mapeamento rodava onde a tela coleta.
+     */
     private fun <T> fluxoDoUsuario(transform: (String) -> Flow<T>): Flow<T> =
         flow { emit(usuarioAtual()) }.flatMapLatest { id ->
             if (id == null) flow { emit(null as T) } else transform(id)
+        }.flowOn(Dispatchers.Default)
+
+    /** O `intervaloViagem` sem dias: primeiro ao último dia vivo; sem eles, o `periodo`. */
+    private fun CicloComIntervalo.paraIntervaloDeViagem(): IntervaloDeViagem {
+        val intervalo = if (primeiroDia != null && ultimoDia != null) {
+            primeiroDia.atZone(fuso).toLocalDate() to ultimoDia.atZone(fuso).toLocalDate()
+        } else {
+            intervaloDoPeriodo(ciclo.periodo, ciclo.criadoEm, fuso)
         }
+        return IntervaloDeViagem(id = ciclo.id, criadoEm = ciclo.criadoEm, intervalo = intervalo)
+    }
 
     private fun CicloComDias.paraViagem(): Viagem {
+        aoMapearViagem(ciclo.id)
         val erroCiclo = ciclo.syncError
         val dias = this.dias.filter { it.dia.deletadoEm == null }
             .sortedWith(compareBy({ it.dia.data }, { it.dia.id }))

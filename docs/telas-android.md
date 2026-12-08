@@ -96,6 +96,7 @@ fora da thread principal, sempre filtrado pelo usuário logado.
 |---|---|---|
 | `observarViagens()` | `Flow<List<Viagem>>`: viagens vivas, `criadoEm` decrescente, cada uma com `dias` vivos e, em cada dia, `gastos` vivos | `allCiclos` |
 | `observarViagem(cicloId)` | `Flow<Viagem?>` (`null` = apagada) | `ciclo(id:)` |
+| `observarViagemDoInicio(hoje)` | `Flow<Viagem?>`: a viagem do início — escolhida só pelos intervalos (`cicloIdDoInicio`, sem gastos) e observada sozinha | `cicloInicio` |
 | `observarGasto(gastoId)` | `Flow<GastoComViagem?>` (gasto vivo + o dia e a viagem dele; `null` = apagado) | `@Query` do `DetalheGastoView` |
 | `estadoDaLeitura` | `StateFlow<carregando, temMaisPaginas>` | `isLoading`, `hasMorePages` |
 
@@ -162,7 +163,7 @@ Portada do iOS para funções e classes Kotlin puras em `models/` e `services/`,
 
 | Kotlin | iOS (arquivo) | Testes do iOS |
 |---|---|---|
-| `ResumoViagem`, `DiaResumo`, `EstadoViagem`, `intervaloViagem`, `cicloDoInicio`, `comecouAntes` | `Tema/ResumoViagem.swift` | `ResumoViagemTests` (todos) |
+| `ResumoViagem`, `DiaResumo`, `EstadoViagem`, `intervaloViagem`, `intervaloDoPeriodo`, `cicloDoInicio`, `cicloIdDoInicio`, `IntervaloDeViagem`, `comecouAntes` | `Tema/ResumoViagem.swift` | `ResumoViagemTests` (todos) |
 | `ValoresViagem` (`diaria`, `total`; arredonda a 2 casas, `HALF_UP`), `codigoCidade`, `nomeCidade` | `ResumoViagem.swift`, `CartaoPassagem.swift` | `ResumoViagemTests` (`valores`, `codigos`) |
 | `gruposViagens` | `ViagensView.swift` | `FormularioViagemTests` (`separaAgoraProximasEAnteriores`, `intervaloSemDiasUsaOPeriodo`) |
 | `FormularioViagem`, `lerValorDigitado` | `ViewModels/FormularioViagem.swift` | `FormularioViagemTests` (todos, menos os dois `criarViagem...` que são do repositório) |
