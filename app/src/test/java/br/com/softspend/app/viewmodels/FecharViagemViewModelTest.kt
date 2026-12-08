@@ -8,6 +8,9 @@ import br.com.softspend.app.network.ExportarAPI
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.InputStream
 import java.math.BigDecimal
 import java.net.UnknownHostException
 import java.time.LocalDate
@@ -64,9 +67,14 @@ class FecharViagemViewModelTest {
     private class ExportarFalso : ExportarAPI {
         val chamadas = mutableListOf<Pair<Long, FormatoExportacao>>()
         var resposta: suspend () -> ByteArray = { byteArrayOf(0x25, 0x50, 0x44, 0x46) }
-        override suspend fun exportarCiclo(cicloId: Long, formato: FormatoExportacao): ByteArray {
+        override suspend fun exportarCiclo(
+            cicloId: Long,
+            formato: FormatoExportacao,
+            gravar: suspend (InputStream, Long) -> File,
+        ): File {
             chamadas += cicloId to formato
-            return resposta()
+            val bytes = resposta()
+            return gravar(ByteArrayInputStream(bytes), bytes.size.toLong())
         }
     }
 
