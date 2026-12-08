@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -57,7 +58,7 @@ fun RedefinirSenhaView(
     Column(modifier = Modifier.fillMaxSize().background(coresTema.fundo)) {
         // O "< Entrar" do topo (toolbar de navigation bar do iOS).
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = aoVoltar) {
+            TextButton(onClick = aoVoltar, modifier = Modifier.heightIn(min = 48.dp)) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                     contentDescription = null,
@@ -208,6 +209,7 @@ private fun EtapaCodigo(vm: RedefinirSenhaViewModel, escopo: kotlinx.coroutines.
             TextButton(
                 onClick = { escopo.launch { vm.reenviarCodigo() } },
                 enabled = vm.podeReenviar,
+                modifier = Modifier.heightIn(min = 48.dp),
             ) {
                 Text(
                     text = if (vm.segundosParaReenviar > 0) {
@@ -223,7 +225,7 @@ private fun EtapaCodigo(vm: RedefinirSenhaViewModel, escopo: kotlinx.coroutines.
             }
         }
 
-        TextButton(onClick = { vm.usarOutroEmail() }) {
+        TextButton(onClick = { vm.usarOutroEmail() }, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Usar outro e-mail", color = coresTema.textoFraco)
         }
     }

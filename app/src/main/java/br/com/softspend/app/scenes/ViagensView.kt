@@ -300,13 +300,15 @@ private fun LinhaDeViagem(
                 .padding(horizontal = Espaco.g, vertical = Espaco.m),
         ) {
             Column(Modifier.weight(1f)) {
-                Text(linhaDeViagem(viagem), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = coresTema.texto, maxLines = 1)
-                Text(valor, fontSize = 13.sp, color = coresTema.textoFraco, maxLines = 1)
+                Text(linhaDeViagem(viagem), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = coresTema.texto)
+                Text(valor, fontSize = 13.sp, color = coresTema.textoFraco)
             }
             if (mostrarPdf) {
                 TextButton(
                     onClick = aoFechar,
-                    modifier = Modifier.semantics { contentDescription = "PDF de ${nomeCidade(viagem.titulo)}" },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics { contentDescription = "PDF de ${nomeCidade(viagem.titulo)}" },
                 ) {
                     Text("PDF", color = coresTema.marcaTexto, fontWeight = FontWeight.SemiBold)
                 }
