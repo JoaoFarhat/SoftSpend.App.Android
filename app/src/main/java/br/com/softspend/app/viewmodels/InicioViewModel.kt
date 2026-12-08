@@ -8,7 +8,6 @@ import br.com.softspend.app.models.Gasto
 import br.com.softspend.app.models.MensagemDeErro
 import br.com.softspend.app.models.ResumoViagem
 import br.com.softspend.app.models.Viagem
-import br.com.softspend.app.models.cicloDoInicio
 import br.com.softspend.app.models.comoLocalDate
 import br.com.softspend.app.models.paraErro
 import br.com.softspend.app.services.CompraAguardandoViagem
@@ -51,8 +50,9 @@ data class EstadoInicio(
 )
 
 /**
- * O ViewModel do Início (§7.1). Os dados vêm de [observarViagens] — o Room
- * emite de novo a cada escrita e o estado recalcula; o "hoje" vem do
+ * O ViewModel do Início (§7.1). Os dados vêm de [observarViagemDoInicio] — o
+ * Room observa só a viagem escolhida com dias e gastos (a escolha entre elas
+ * lê só os intervalos) e o estado recalcula a cada escrita; o "hoje" vem do
  * [RelogioDoDia], que muda na virada do dia (e refaz o resumo). A fila
  * "sem viagem" vem do JSON (§10) — não do banco — e é relida por
  * [recarregarFila] na abertura e na retomada da tela.
@@ -80,12 +80,11 @@ class InicioViewModel(
         viewModelScope.launch { repositorio.atualizar() }
         viewModelScope.launch {
             combine(
-                repositorio.observarViagens(),
+                repositorio.observarViagemDoInicio(relogio.hoje),
                 relogio.hoje,
                 repositorio.estadoDaLeitura,
-            ) { viagens, hoje, leitura -> Triple(viagens, hoje, leitura) }
-                .collect { (viagens, hoje, leitura) ->
-                    val viagem = cicloDoInicio(viagens, hoje)
+            ) { viagem, hoje, leitura -> Triple(viagem, hoje, leitura) }
+                .collect { (viagem, hoje, leitura) ->
                     val resumo = viagem?.let { ResumoViagem(it, hoje) }
                     _estado.update { atual ->
                         atual.copy(

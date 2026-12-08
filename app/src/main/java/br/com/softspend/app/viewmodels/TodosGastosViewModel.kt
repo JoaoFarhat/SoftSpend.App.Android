@@ -7,7 +7,6 @@ import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.FiltroGastos
 import br.com.softspend.app.models.SecaoGastosDia
 import br.com.softspend.app.models.Viagem
-import br.com.softspend.app.models.cicloDoInicio
 import br.com.softspend.app.models.contagemSemComprovante
 import br.com.softspend.app.models.secoesTodosGastos
 import br.com.softspend.app.models.subtituloViagem
@@ -19,7 +18,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -66,10 +64,12 @@ class TodosGastosViewModel(
 
     init {
         val id = cicloId
+        // Sem `cicloId` é a viagem do Início — observada sozinha (a escolha
+        // entre as viagens lê só os intervalos, sem gastos).
         val fonte: Flow<Viagem?> = if (id != null) {
             repositorio.observarViagem(id)
         } else {
-            combine(repositorio.observarViagens(), relogio.hoje) { viagens, hoje -> cicloDoInicio(viagens, hoje) }
+            repositorio.observarViagemDoInicio(relogio.hoje)
         }
         viewModelScope.launch {
             fonte.collect { viagem -> _estado.update { recalcular(it.copy(viagem = viagem, carregando = false)) } }

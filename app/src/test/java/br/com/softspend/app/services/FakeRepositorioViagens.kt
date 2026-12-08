@@ -5,12 +5,14 @@ import br.com.softspend.app.models.EstadoDaLeitura
 import br.com.softspend.app.models.GastoComViagem
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.Viagem
+import br.com.softspend.app.models.cicloDoInicio
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 
 // O `FakeRepositorioViagens` em memória dos testes de ViewModel
@@ -30,6 +32,8 @@ internal class FakeRepositorioViagens : Repositorio {
     override fun observarViagens(): Flow<List<Viagem>> = viagens
     override fun observarViagem(cicloId: UUID): Flow<Viagem?> =
         viagens.map { lista -> lista.firstOrNull { it.id == cicloId } }
+    override fun observarViagemDoInicio(hoje: Flow<LocalDate>): Flow<Viagem?> =
+        combine(viagens, hoje) { lista, h -> cicloDoInicio(lista, h) }
     override fun observarGasto(gastoId: UUID): Flow<GastoComViagem?> =
         viagens.map { lista ->
             lista.firstNotNullOfOrNull { v ->
