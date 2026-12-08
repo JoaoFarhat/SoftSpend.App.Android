@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">SoftSpend</string>
+    <!-- Widget "hoje" (fase 9c): nome e descrição na lista de widgets do launcher. -->
+    <string name="widget_hoje_descricao">Quanto posso gastar hoje</string>
 </resources>

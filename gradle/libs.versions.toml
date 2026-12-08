@@ -28,6 +28,12 @@ ksp = "2.1.20-2.0.1"
 # Comprovante (fase 5a): ML Kit de texto com o modelo embutido (D3) e o EXIF da foto.
 mlkitTextRecognition = "16.0.1"
 exifinterface = "1.3.7"
+# Widget "quanto posso gastar hoje" (fase 9c, §3.4 de docs/paridade-android.md).
+glance = "1.2.0"
+# O Glance 1.2.0 traz o WorkManager 2.7.1 (work-runtime e work-runtime-ktx), compilado
+# contra o Room 2.2; o app usa o Room 2.7, então os dois ficam fixados numa versão
+# feita para ele (juntos, para não haver CoroutineWorker em dobro).
+work = "2.10.1"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -71,6 +77,9 @@ room-ktx = { module = "androidx.room:room-ktx", version.ref = "room" }
 room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
 mlkit-text-recognition = { module = "com.google.mlkit:text-recognition", version.ref = "mlkitTextRecognition" }
 androidx-exifinterface = { module = "androidx.exifinterface:exifinterface", version.ref = "exifinterface" }
+glance-appwidget = { module = "androidx.glance:glance-appwidget", version.ref = "glance" }
+androidx-work-runtime = { module = "androidx.work:work-runtime", version.ref = "work" }
+androidx-work-runtime-ktx = { module = "androidx.work:work-runtime-ktx", version.ref = "work" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

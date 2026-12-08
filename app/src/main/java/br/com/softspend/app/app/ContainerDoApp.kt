@@ -6,12 +6,15 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.CreationExtras
 import br.com.softspend.app.models.BancoLocal
+import br.com.softspend.app.models.PainelHoje
 import br.com.softspend.app.models.SoftSpendDatabase
 import br.com.softspend.app.network.ListasAPI
 import br.com.softspend.app.services.AuthService
+import br.com.softspend.app.services.AvisadorDoWidget
 import br.com.softspend.app.services.ComprasAguardandoViagem
 import br.com.softspend.app.services.GuardaTema
 import br.com.softspend.app.services.NotasCifradas
+import br.com.softspend.app.services.PainelHojeAtualizador
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.RepositorioViagens
 import br.com.softspend.app.services.SyncManager
@@ -26,10 +29,16 @@ import br.com.softspend.app.viewmodels.NovaViagemViewModel
 import br.com.softspend.app.viewmodels.PerfilViewModel
 import br.com.softspend.app.viewmodels.TodosGastosViewModel
 import br.com.softspend.app.viewmodels.ViagensViewModel
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 /**
@@ -51,7 +60,30 @@ class ContainerDoApp(
     val notas: NotasCifradas? = null,
     /** A fila "sem viagem" (fase 5e); `null` nos testes que não a usam. */
     val filaCompras: ComprasAguardandoViagem? = null,
+    /** Quem avisa o widget que o resumo mudou (fase 9b: nenhum; a 9c liga o Glance). */
+    private val avisadorDoWidget: AvisadorDoWidget = AvisadorDoWidget.Nenhum,
 ) {
+    private var painelHoje: Job? = null
+
+    /**
+     * Liga (uma vez só) o [PainelHojeAtualizador] no [escopo] do app (§3.2 de
+     * docs/paridade-android.md): o resumo do widget acompanha as viagens do
+     * usuário logado e o "hoje" do [relogio]; sem usuário, o arquivo sai.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun iniciarPainelHoje(escopo: CoroutineScope) {
+        if (painelHoje != null) return
+        painelHoje = PainelHojeAtualizador(
+            usuario = authService.estado.map { it.usuarioAtual?.id },
+            // O repositório lê o mesmo `usuarioAtual`; até ele ficar pronto, nada é gravado.
+            viagensDoUsuario = { _ -> repositorio.filterNotNull().flatMapLatest { it.observarViagens() } },
+            hoje = relogio.hoje,
+            arquivo = PainelHoje.arquivo(contexto),
+            avisador = avisadorDoWidget,
+            usuarioAtual = { authService.usuarioAtual?.id },
+        ).iniciar(escopo)
+    }
+
     private var bancoCache: SoftSpendDatabase? = null
     var semEspacoNoDisco: Boolean = false
         private set

@@ -85,6 +85,10 @@ dependencies {
     // Comprovante (fase 5a): leitura no aparelho sem internet (modelo embutido, D3) e o EXIF da foto.
     implementation(libs.mlkit.text.recognition)
     implementation(libs.androidx.exifinterface)
+    // Widget "hoje" (fase 9c): Glance, sobre o Compose que o app já usa.
+    implementation(libs.glance.appwidget)
+    implementation(libs.androidx.work.runtime)
+    implementation(libs.androidx.work.runtime.ktx)
     debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.junit)
