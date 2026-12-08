@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Atalho estático "Registrar gasto" (fase 6b, docs/open-finance-e-atalhos-android.md §4.2):
+     segurar o ícone do SoftSpend e escolher. O launcher abre o Intent com a
+     identidade do app, então a RegistrarGastoActivity fica exported="false".
+
+     O targetPackage é o applicationId: o arquivo do build debug
+     (src/debug/res/xml/atalhos.xml) troca para "br.com.softspend.app.debug".
+     Nenhum extra vai no Intent (a tela não lê nenhum). -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_atalho_registrar_gasto"
+        android:shortcutId="registrar_gasto"
+        android:shortcutLongLabel="@string/registrar_gasto_longo"
+        android:shortcutShortLabel="@string/registrar_gasto">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="br.com.softspend.app.scenes.RegistrarGastoActivity"
+            android:targetPackage="br.com.softspend.app" />
+    </shortcut>
+</shortcuts>

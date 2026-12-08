@@ -15,15 +15,18 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
- * O manifesto final só pode pedir INTERNET e ACCESS_NETWORK_STATE (a consulta
- * de conectividade do `MonitorDeRede`, fase 3c) e fica com o backup desligado
- * (`allowBackup="false"` + regras de extração vazias).
+ * O manifesto final só pode pedir INTERNET, ACCESS_NETWORK_STATE (a consulta
+ * de conectividade do `MonitorDeRede`, fase 3c), CAMERA (o comprovante, fase
+ * 5b — com a câmera opcional) e POST_NOTIFICATIONS (o aviso de diária, fase
+ * 6a), e fica com o backup desligado
+ * (`allowBackup="false"` + regras de extração vazias). O manifesto lido aqui é
+ * o mesclado: o CameraX e o ML Kit não podem trazer permissão nenhuma.
  */
 @RunWith(RobolectricTestRunner::class)
 // O build roda em Java 17; o SDK 36 do targetSdk pediria Java 21 no Robolectric.
 @Config(sdk = [34])
 class ManifestTest {
-    @Test fun soPedeInternet() {
+    @Test fun soPedeInternetRedeECamera() {
         val contexto = RuntimeEnvironment.getApplication()
         val pacote = contexto.packageManager.getPackageInfo(
             contexto.packageName, PackageManager.GET_PERMISSIONS,
@@ -32,14 +35,54 @@ class ManifestTest {
         // O merge de manifesto do AGP injeta a permissão de assinatura
         // `${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` em todo
         // app; ela não é um pedido real de permissão e entra de fora da conta.
+        // As do WorkManager (WAKE_LOCK, RECEIVE_BOOT_COMPLETED,
+        // FOREGROUND_SERVICE), que vêm com o Glance do widget (fase 9c), saem
+        // no manifesto do app e também não podem aparecer aqui.
         val pedidas = (pacote.requestedPermissions ?: emptyArray())
             .filterNot { it.endsWith(".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION") }
             .toSet()
 
+        // POST_NOTIFICATIONS: o aviso de diária (fase 6a). Nenhuma outra entra.
         assertEquals(
-            setOf("android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"),
+            setOf(
+                "android.permission.INTERNET",
+                "android.permission.ACCESS_NETWORK_STATE",
+                "android.permission.CAMERA",
+                "android.permission.POST_NOTIFICATIONS",
+            ),
             pedidas,
         )
+        // Nenhuma de mídia, armazenamento, microfone ou localização (D5): fotos e arquivos vêm dos seletores do sistema.
+        val proibidas = listOf("STORAGE", "MEDIA", "RECORD_AUDIO", "LOCATION")
+        assertTrue(pedidas.none { p -> proibidas.any { p.contains(it) } })
+    }
+
+    /**
+     * A câmera é opcional (§7.1): `uses-feature` da câmera e do foco automático
+     * com `required="false"`, para celular sem câmera e Chromebook instalarem.
+     * Lido do `AndroidManifest.xml` do código (as bibliotecas não declaram `uses-feature`).
+     */
+    @Test fun cameraEOpcional() {
+        val documento = DocumentBuilderFactory.newInstance()
+            .apply { isNamespaceAware = true }
+            .newDocumentBuilder()
+            .parse(File("src/main/AndroidManifest.xml"))
+        val android = "http://schemas.android.com/apk/res/android"
+        val recursos = documento.getElementsByTagName("uses-feature").let { nos ->
+            (0 until nos.length).map { nos.item(it) as Element }
+        }.associate { it.getAttributeNS(android, "name") to it.getAttributeNS(android, "required") }
+
+        assertEquals("false", recursos["android.hardware.camera"])
+        assertEquals("false", recursos["android.hardware.camera.autofocus"])
+    }
+
+    /** O canal dos avisos é criado na abertura do app (sem canal, a notificação não aparece). */
+    @Test fun canalDosAvisosCriadoNaAbertura() {
+        val contexto = RuntimeEnvironment.getApplication()
+        val canal = contexto.getSystemService(android.app.NotificationManager::class.java)
+            .getNotificationChannel(br.com.softspend.app.services.NotificacoesDoAparelho.CANAL)
+        assertEquals("Avisos de diária", canal.name.toString())
+        assertEquals(android.app.NotificationManager.IMPORTANCE_DEFAULT, canal.importance)
     }
 
     @Test fun backupDesligado() {
@@ -67,15 +110,181 @@ class ManifestTest {
         assertTrue(provedor.grantUriPermissions)
     }
 
-    /** O que o `FileProvider` entrega: só `cacheDir/relatorios/` — nada de `files/`, banco ou outro canto. */
-    @Test fun fileProviderSoEntregaRelatoriosDoCache() {
+    // region Atalho "Registrar gasto" (fase 6b, docs/open-finance-e-atalhos-android.md §4.6)
+
+    private val androidNs = "http://schemas.android.com/apk/res/android"
+
+    private fun elementos(xml: File, tag: String): List<Element> {
+        val documento = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder().parse(xml)
+        val nos = documento.getElementsByTagName(tag)
+        return (0 until nos.length).map { nos.item(it) as Element }
+    }
+
+    /** O formulário rápido não é exportado: outro app do celular não o abre. */
+    @Test fun formularioRapidoNaoExportado() {
+        val contexto = RuntimeEnvironment.getApplication()
+        val info = contexto.packageManager.getActivityInfo(
+            android.content.ComponentName(contexto, "br.com.softspend.app.scenes.RegistrarGastoActivity"),
+            0,
+        )
+        assertFalse(info.exported)
+
+        val atividade = elementos(File("src/main/AndroidManifest.xml"), "activity")
+            .single { it.getAttributeNS(androidNs, "name") == ".scenes.RegistrarGastoActivity" }
+        assertEquals("false", atividade.getAttributeNS(androidNs, "exported"))
+        assertTrue(atividade.hasAttributeNS(androidNs, "taskAffinity"))
+        assertEquals("", atividade.getAttributeNS(androidNs, "taskAffinity"))
+        assertEquals("true", atividade.getAttributeNS(androidNs, "excludeFromRecents"))
+        // Sem intent-filter: nada de fora chega a ela.
+        assertEquals(0, atividade.getElementsByTagName("intent-filter").length)
+    }
+
+    /** O atalho estático do ícone está no MainActivity e aponta para o formulário, sem extra nenhum. */
+    @Test fun atalhoEstaticoApontaParaOFormulario() {
+        val contexto = RuntimeEnvironment.getApplication()
+        val principal = contexto.packageManager.getActivityInfo(
+            android.content.ComponentName(contexto, MainActivity::class.java),
+            PackageManager.GET_META_DATA,
+        )
+        assertTrue(principal.metaData?.containsKey("android.app.shortcuts") == true)
+
+        val pacotes = mapOf(
+            "src/main/res/xml/atalhos.xml" to "br.com.softspend.app",
+            "src/debug/res/xml/atalhos.xml" to "br.com.softspend.app.debug",
+        )
+        for ((caminho, pacote) in pacotes) {
+            val xml = File(caminho)
+            val intent = elementos(xml, "intent").single()
+            assertEquals(caminho, "br.com.softspend.app.scenes.RegistrarGastoActivity", intent.getAttributeNS(androidNs, "targetClass"))
+            assertEquals(caminho, pacote, intent.getAttributeNS(androidNs, "targetPackage"))
+            assertEquals(caminho, 0, elementos(xml, "extra").size)
+            assertEquals(caminho, "registrar_gasto", elementos(xml, "shortcut").single().getAttributeNS(androidNs, "shortcutId"))
+        }
+    }
+
+    /** O bloco das Configurações rápidas: só o sistema liga (BIND_QUICK_SETTINGS_TILE). */
+    @Test fun blocoDasConfiguracoesRapidasSoOSistemaLiga() {
+        val contexto = RuntimeEnvironment.getApplication()
+        val servico = contexto.packageManager.getServiceInfo(
+            android.content.ComponentName(contexto, RegistrarGastoTile::class.java),
+            0,
+        )
+        assertEquals("android.permission.BIND_QUICK_SETTINGS_TILE", servico.permission)
+    }
+
+    // endregion
+
+    /**
+     * O widget "hoje" (fase 9c, §3.4 de docs/paridade-android.md): o receptor
+     * é exportado (o Android exige) e só escuta o `APPWIDGET_UPDATE` e as
+     * ações de data/hora/fuso da virada do dia.
+     */
+    @Test fun receptorDoWidgetSoComOsFiltrosDoWidget() {
+        val contexto = RuntimeEnvironment.getApplication()
+        val receptor = contexto.packageManager
+            .getPackageInfo(contexto.packageName, PackageManager.GET_RECEIVERS)
+            .receivers
+            .orEmpty()
+            .single { it.name == RECEPTOR_DO_WIDGET }
+        assertTrue(receptor.exported)
+
+        val receptorNoXml = elementos(File("src/main/AndroidManifest.xml"), "receiver")
+            .single { it.getAttribute("android:name") == ".widget.SoftSpendHojeReceiver" }
+        val acoes = filhos(receptorNoXml, "intent-filter")
+            .flatMap { filhos(it, "action") }
+            .map { it.getAttribute("android:name") }
+            .toSet()
+        assertEquals(
+            setOf(
+                "android.appwidget.action.APPWIDGET_UPDATE",
+                "android.intent.action.DATE_CHANGED",
+                "android.intent.action.TIME_SET",
+                "android.intent.action.TIMEZONE_CHANGED",
+            ),
+            acoes,
+        )
+        val metaDados = filhos(receptorNoXml, "meta-data").single()
+        assertEquals("android.appwidget.provider", metaDados.getAttribute("android:name"))
+        assertEquals("@xml/widget_hoje_info", metaDados.getAttribute("android:resource"))
+    }
+
+    /**
+     * Fora a `MainActivity` (o ícone do launcher) e o receptor do widget,
+     * nenhum componente do app — nem os que o Glance e o WorkManager trazem —
+     * fica aberto a outro app sem uma permissão do sistema na frente.
+     */
+    @Test fun receptorDoWidgetEOUnicoComponenteNovoExportado() {
+        val contexto = RuntimeEnvironment.getApplication()
+        val pacote = contexto.packageManager.getPackageInfo(
+            contexto.packageName,
+            PackageManager.GET_ACTIVITIES or PackageManager.GET_RECEIVERS or
+                PackageManager.GET_SERVICES or PackageManager.GET_PROVIDERS,
+        )
+        val abertos = buildList {
+            pacote.activities.orEmpty().filter { it.exported && it.permission == null }.mapTo(this) { it.name }
+            pacote.receivers.orEmpty().filter { it.exported && it.permission == null }.mapTo(this) { it.name }
+            pacote.services.orEmpty().filter { it.exported && it.permission == null }.mapTo(this) { it.name }
+            pacote.providers.orEmpty().filter { it.exported && it.readPermission == null }.mapTo(this) { it.name }
+        }
+            // A atividade vazia do `ui-test-manifest`, que só entra no build de debug para os testes de tela.
+            .filterNot { it == "androidx.activity.ComponentActivity" }
+            // A atividade das prévias do `ui-tooling` (`debugImplementation`): também só no build de debug.
+            .filterNot { it == "androidx.compose.ui.tooling.PreviewActivity" }
+            .toSet()
+
+        assertEquals(setOf("br.com.softspend.app.app.MainActivity", RECEPTOR_DO_WIDGET), abertos)
+    }
+
+    /** O serviço em primeiro plano do WorkManager sai junto com a permissão dele (o widget não usa). */
+    @Test fun semServicoEmPrimeiroPlanoDoWorkManager() {
+        val contexto = RuntimeEnvironment.getApplication()
+        val servicos = contexto.packageManager
+            .getPackageInfo(contexto.packageName, PackageManager.GET_SERVICES)
+            .services
+            .orEmpty()
+            .map { it.name }
+
+        assertFalse("androidx.work.impl.foreground.SystemForegroundService" in servicos)
+    }
+
+    /** O XML do widget: 2×1, redimensionável, 30 min, só na tela inicial. */
+    @Test fun xmlDoWidget() {
+        val info = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+            .parse(File("src/main/res/xml/widget_hoje_info.xml"))
+            .documentElement
+
+        assertEquals("appwidget-provider", info.tagName)
+        assertEquals("110dp", info.getAttribute("android:minWidth"))
+        assertEquals("40dp", info.getAttribute("android:minHeight"))
+        assertEquals("horizontal|vertical", info.getAttribute("android:resizeMode"))
+        assertEquals("1800000", info.getAttribute("android:updatePeriodMillis"))
+        assertEquals("home_screen", info.getAttribute("android:widgetCategory"))
+        assertEquals("Quanto posso gastar hoje", contexto().getString(br.com.softspend.app.R.string.widget_hoje_descricao))
+    }
+
+    private fun contexto() = RuntimeEnvironment.getApplication()
+
+    private fun filhos(elemento: Element, tag: String): List<Element> =
+        (0 until elemento.childNodes.length).map { elemento.childNodes.item(it) }
+            .filterIsInstance<Element>()
+            .filter { it.tagName == tag }
+
+    private companion object {
+        const val RECEPTOR_DO_WIDGET = "br.com.softspend.app.widget.SoftSpendHojeReceiver"
+    }
+
+    /**
+     * O que o `FileProvider` entrega: só `cacheDir/relatorios/` e `cacheDir/camera/`
+     * (a câmera do sistema, §7.4) — nada de `files/`, `no_backup/`, banco ou outro canto.
+     */
+    @Test fun fileProviderSoEntregaRelatoriosECameraDoCache() {
         val xml = File("src/main/res/xml/arquivos_compartilhados.xml")
         val documento = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(xml)
         val caminhos = documento.documentElement.childNodes.let { nos ->
             (0 until nos.length).map { nos.item(it) }.filterIsInstance<Element>()
         }
 
-        assertEquals(listOf("cache-path"), caminhos.map { it.tagName })
-        assertEquals("relatorios/", caminhos.single().getAttribute("path"))
+        assertEquals(listOf("cache-path", "cache-path"), caminhos.map { it.tagName })
+        assertEquals(setOf("relatorios/", "camera/"), caminhos.map { it.getAttribute("path") }.toSet())
     }
 }

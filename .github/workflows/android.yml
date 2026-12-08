@@ -28,4 +28,4 @@ jobs:
       # setup-gradle já faz o cache do Gradle (wrapper e dependências).
       - uses: gradle/actions/setup-gradle@v4
 
-      - run: ./gradlew testDebugUnitTest assembleDebug lintDebug
+      - run: ./gradlew testDebugUnitTest assembleDebug assembleRelease lintDebug

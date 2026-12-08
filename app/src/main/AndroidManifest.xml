@@ -6,6 +6,31 @@
     <!-- A consulta de conectividade (MonitorDeRede → ConnectivityManager) que
          guarda o gatilho "a rede voltou" do sync. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- A câmera do comprovante (fase 5b, docs/comprovante-android.md §7.1),
+         pedida só ao abrir a câmera. Opcional: celular sem câmera e
+         Chromebook ainda instalam ("Galeria" e "Sem foto" continuam). -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <!-- Aviso de diária (fase 6a): notificação local ao salvar um gasto de
+         hoje. No Android 13+ é pedida uma vez só, no primeiro aviso, pela
+         MainActivity. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- O Glance (widget "hoje", fase 9c) traz o WorkManager, que pede estas
+         três. O widget só usa trabalho comum (agendado pelo JobScheduler, que
+         mantém o aparelho acordado por conta própria): nada de serviço em primeiro
+         plano, de reagendar na inicialização do aparelho nem de trava de
+         energia. O app não ganha permissão nova (ManifestTest). -->
+    <uses-permission
+        android:name="android.permission.WAKE_LOCK"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.RECEIVE_BOOT_COMPLETED"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE"
+        tools:node="remove" />
 
     <application
         android:name=".app.SoftSpendApp"
@@ -30,7 +55,40 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Atalho do ícone "Registrar gasto" (fase 6b): segurar o ícone e
+                 escolher. Abre a RegistrarGastoActivity pela identidade do app. -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/atalhos" />
         </activity>
+
+        <!-- O formulário rápido do atalho "Registrar gasto" (fase 6b,
+             docs/open-finance-e-atalhos-android.md §4.6): NÃO exportado — outro
+             app do celular não consegue abrir nem mandar dados para ele; a
+             tela ignora todo o Intent. Sem tarefa própria nos recentes (o
+             valor digitado não fica visível na lista). -->
+        <activity
+            android:name=".scenes.RegistrarGastoActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="@string/registrar_gasto"
+            android:taskAffinity=""
+            android:theme="@style/Tema.SoftSpend.Registro"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- O bloco "Registrar gasto" das Configurações rápidas (fase 6b, §4.5).
+             Exportado porque quem o liga é o sistema; a permissão
+             BIND_QUICK_SETTINGS_TILE garante que só o sistema consegue. -->
+        <service
+            android:name=".app.RegistrarGastoTile"
+            android:exported="true"
+            android:icon="@drawable/ic_registrar_gasto"
+            android:label="@string/registrar_gasto"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <!-- A folha de compartilhar do relatório (Fechar viagem, fase 4e):
              só `cacheDir/relatorios/` sai, e só com a leitura liberada por
@@ -44,5 +102,31 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/arquivos_compartilhados" />
         </provider>
+
+        <!-- O serviço em primeiro plano do WorkManager (veio com o Glance):
+             o widget não usa, e sem a permissão FOREGROUND_SERVICE ele não
+             teria como rodar. -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            tools:node="remove" />
+
+        <!-- Widget "quanto posso gastar hoje" (fase 9c, §3.4 de
+             docs/paridade-android.md). Exportado porque o Android exige
+             para o receptor de widget; só o filtro do widget e os de
+             data/hora/fuso (virada do dia). Lê só o resumo do aparelho. -->
+        <receiver
+            android:name=".widget.SoftSpendHojeReceiver"
+            android:exported="true"
+            android:label="@string/widget_hoje_descricao">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_hoje_info" />
+        </receiver>
     </application>
 </manifest>

@@ -3,6 +3,7 @@ package br.com.softspend.app.services
 import android.content.Context
 import androidx.core.content.edit
 import br.com.softspend.app.models.BancoLocal
+import br.com.softspend.app.models.PainelHoje
 import br.com.softspend.app.network.Cofre
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
@@ -35,7 +36,8 @@ object ApagarDadosLocais {
      *   a limpeza por `userId` não tocaria o `softspend.db` do disco — onde os
      *   dados da conta excluída ficariam gravados — então o arquivo sai com o
      *   `-wal` e o `-shm`;
-     * - as SharedPreferences do app (`usuario`, com o `user_data`, e o tema);
+     * - as SharedPreferences do app (`usuario`, com o `user_data`, o tema e as
+     *   chaves dos avisos de diária; só a escolha "Avisos de diária" fica);
      * - todos os segredos do [cofre] (hoje os dois tokens da sessão);
      * - os relatórios exportados no Fechar viagem (`cacheDir/relatorios/`,
      *   fase 4e): têm dado financeiro e só existem enquanto a folha de
@@ -48,11 +50,13 @@ object ApagarDadosLocais {
      *   sem filtro por conta: `filesDir/softspend-backup-*`
      *   ([BancoLocal.PREFIXO_BACKUP], o banco inteiro) e
      *   `noBackupFilesDir/compras-aguardando-viagem.json.corrompido-*` (a fila
-     *   inteira — têm estabelecimento e valor de gastos).
+     *   inteira — têm estabelecimento e valor de gastos);
+     * - o resumo do widget (`noBackupFilesDir/painel-hoje.json`, fase 9b),
+     *   avisando o widget para voltar a "Sem viagem".
      *
      * [banco] é preguiçoso: abrir o banco não é motivo para deixar as
      * preferências e o cofre para trás. Falha numa parte não impede as
-     * outras; a falha do banco — e a das notas, da fila e das quarentenas —
+     * outras; a falha do banco — e a das notas, da fila, das quarentenas e do resumo —
      * sobe no fim para o chamador (no `deleteAccount` ela só sai no log,
      * porque a conta já não existe no servidor e não há o que desfazer).
      *
@@ -66,6 +70,8 @@ object ApagarDadosLocais {
         cofre: Cofre,
         apagarNotasDoUsuario: (File, String) -> Boolean = { raiz, id -> NotasCifradas.apagarDoUsuario(raiz, id) },
         removerComprasDoUsuario: (File, String) -> Boolean = { raiz, id -> ComprasAguardandoViagem.removerDoUsuario(raiz, id) },
+        apagarResumoDoWidget: (File) -> Boolean = { arquivo -> PainelHoje.apagar(arquivo) },
+        avisadorDoWidget: AvisadorDoWidget = AvisadorDoWidget.Nenhum,
         banco: suspend () -> BancoLocal.Abertura,
     ) {
         val falhaNoBanco = try {
@@ -85,7 +91,35 @@ object ApagarDadosLocais {
         apagarCofre(cofre)
         PastaDeRelatorios.apagarTodos(contexto.cacheDir)
         val falhaNosArquivos = apagarArquivos(contexto, userId, apagarNotasDoUsuario, removerComprasDoUsuario)
-        (falhaNoBanco ?: falhaNosArquivos)?.let { throw it }
+        val falhaNoResumo = apagarResumo(contexto, apagarResumoDoWidget, avisadorDoWidget)
+        (falhaNoBanco ?: falhaNosArquivos ?: falhaNoResumo)?.let { throw it }
+    }
+
+    /**
+     * O resumo do widget (`noBackupFilesDir/painel-hoje.json`, fase 9b) e o
+     * aviso ao widget, para ele voltar a "Sem viagem" na hora. O widget é
+     * avisado mesmo se o arquivo não saiu; a falha do arquivo volta para o
+     * [apagar] subir no fim, como a do banco.
+     */
+    private suspend fun apagarResumo(
+        contexto: Context,
+        apagarResumoDoWidget: (File) -> Boolean,
+        avisadorDoWidget: AvisadorDoWidget,
+    ): Throwable? {
+        val falha = try {
+            apagarResumoDoWidget(PainelHoje.arquivo(contexto))
+            null
+        } catch (e: Exception) {
+            e
+        }
+        try {
+            avisadorDoWidget.avisar()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // O arquivo já saiu (ou a falha dele sobe): o widget relê no próximo ciclo.
+        }
+        return falha
     }
 
     /** Pasta das fotos da câmera do sistema (docs/comprovante-android.md §7.4): texto puro, só de passagem. */
@@ -162,14 +196,26 @@ object ApagarDadosLocais {
     }
 
     /** Todas as SharedPreferences do app, em commit síncrono: exclusão de
-     *  conta não pode ficar valendo a batida do `apply`. */
+     *  conta não pode ficar valendo a batida do `apply`. Exceção: a escolha
+     *  "Avisos de diária" (fase 6a) fica; as chaves dos avisos já enviados e a
+     *  marca de "permissão já pedida" saem com o resto. */
     private fun apagarPreferencias(contexto: Context) {
         File(contexto.applicationInfo.dataDir, "shared_prefs")
             .listFiles()
             ?.filter { it.isFile && it.extension == "xml" }
             ?.forEach { arquivo ->
-                contexto.getSharedPreferences(arquivo.nameWithoutExtension, Context.MODE_PRIVATE)
-                    .edit(commit = true) { clear() }
+                val preferencias = contexto.getSharedPreferences(arquivo.nameWithoutExtension, Context.MODE_PRIVATE)
+                val avisosAtivos = if (arquivo.nameWithoutExtension == AvisosSalvos.ARQUIVO &&
+                    preferencias.contains(AvisoDiaria.CHAVE_ATIVOS)
+                ) {
+                    preferencias.getBoolean(AvisoDiaria.CHAVE_ATIVOS, true)
+                } else {
+                    null
+                }
+                preferencias.edit(commit = true) {
+                    clear()
+                    avisosAtivos?.let { putBoolean(AvisoDiaria.CHAVE_ATIVOS, it) }
+                }
             }
     }
 

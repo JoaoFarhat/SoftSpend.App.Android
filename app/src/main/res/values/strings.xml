@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">SoftSpend</string>
+    <!-- Atalho do ícone, bloco das Configurações rápidas e título do formulário rápido (fase 6b). -->
+    <string name="registrar_gasto">Registrar gasto</string>
+    <string name="registrar_gasto_longo">Registrar um gasto</string>
+    <!-- Widget "hoje" (fase 9c): nome e descrição na lista de widgets do launcher. -->
+    <string name="widget_hoje_descricao">Quanto posso gastar hoje</string>
 </resources>

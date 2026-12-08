@@ -3,6 +3,8 @@ package br.com.softspend.app.services
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import br.com.softspend.app.models.BancoLocal
+import br.com.softspend.app.models.DiaPainel
+import br.com.softspend.app.models.PainelHoje
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.bancoEmMemoria
 import br.com.softspend.app.models.contar
@@ -103,6 +105,39 @@ class ApagarDadosLocaisTest {
             contexto.getSharedPreferences("avisos", Context.MODE_PRIVATE).all,
         )
         assertEquals(emptyList<String>(), cofre.nomes())
+    }
+
+    /**
+     * Fase 6a (docs/open-finance-e-atalhos-android.md §3.3): as chaves dos
+     * avisos enviados e a marca "permissão já pedida" saem; a escolha
+     * "Avisos de diária" fica.
+     */
+    @Test fun apagaAsChavesDosAvisosEMantemAEscolha() = runTest {
+        val guarda = AvisosSalvos(contexto)
+        guarda.gravarAtivos(false)
+        guarda.registrar(setOf("80-c1-2025-07-21", "passou-c1-2025-07-21"))
+        guarda.permissaoPedida = true
+
+        ApagarDadosLocais.apagar("u1", contexto, CofreEmMemoria()) { aberturaNoArquivo() }
+
+        val depois = AvisosSalvos(contexto)
+        assertTrue(depois.avisados().isEmpty())
+        assertFalse(depois.permissaoPedida)
+        assertFalse("a escolha do interruptor fica", depois.ativos.value)
+        assertEquals(
+            setOf(AvisoDiaria.CHAVE_ATIVOS),
+            contexto.getSharedPreferences(AvisosSalvos.ARQUIVO, Context.MODE_PRIVATE).all.keys,
+        )
+    }
+
+    /** Sem escolha gravada, nada é criado (continua "ausente = ligada"). */
+    @Test fun semEscolhaDosAvisosNaoGravaNada() = runTest {
+        AvisosSalvos(contexto).registrar(setOf("80-c1-2025-07-21"))
+
+        ApagarDadosLocais.apagar("u1", contexto, CofreEmMemoria()) { aberturaNoArquivo() }
+
+        assertEquals(emptyMap<String, Any>(), contexto.getSharedPreferences(AvisosSalvos.ARQUIVO, Context.MODE_PRIVATE).all)
+        assertTrue(AvisosSalvos(contexto).ativos.value)
     }
 
     /** Correção (3) da revisão da 2c: os relatórios exportados (dado financeiro) saem junto (§7.4). */
@@ -236,6 +271,65 @@ class ApagarDadosLocaisTest {
             assertEquals("A fila sem viagem não saiu.", e.message)
         }
     }
+
+    /**
+     * Fase 9b: o resumo do widget (`noBackupFilesDir/painel-hoje.json`) sai, e
+     * o widget é avisado para voltar a "Sem viagem" na hora.
+     */
+    @Test fun apagarContaApagaOResumo() = runTest {
+        val arquivo = PainelHoje.arquivo(contexto)
+        PainelHoje.gravar(painelDeTeste(), arquivo)
+        var avisos = 0
+
+        ApagarDadosLocais.apagar(
+            "u1", contexto, CofreEmMemoria(),
+            avisadorDoWidget = object : AvisadorDoWidget {
+                override suspend fun avisar() {
+                    avisos++
+                }
+            },
+        ) { aberturaNoArquivo() }
+
+        assertFalse(arquivo.exists())
+        assertNull(PainelHoje.ler(arquivo))
+        assertEquals(1, avisos)
+    }
+
+    /** O resumo que não sai sobe no fim — depois de o resto ter saído e de o widget ser avisado. */
+    @Test fun falhaDoResumoChegaAoFim() = runTest {
+        val cofre = CofreEmMemoria()
+        cofre.gravar("refresh_token", "r".encodeToByteArray())
+        val minha = banco.semearViagem("u1")
+        var avisos = 0
+
+        try {
+            ApagarDadosLocais.apagar(
+                "u1", contexto, cofre,
+                apagarResumoDoWidget = { throw java.io.IOException("O resumo do widget não saiu.") },
+                avisadorDoWidget = object : AvisadorDoWidget {
+                    override suspend fun avisar() {
+                        avisos++
+                    }
+                },
+                banco = { aberturaNoArquivo() },
+            )
+            fail("a falha do resumo tinha que subir")
+        } catch (e: java.io.IOException) {
+            assertEquals("O resumo do widget não saiu.", e.message)
+        }
+
+        assertNull(banco.gastoDao().buscar(minha.gasto.id, "u1"))
+        assertEquals(emptyList<String>(), cofre.nomes())
+        assertEquals(1, avisos)
+    }
+
+    private fun painelDeTeste() = PainelHoje(
+        userId = "u1",
+        cicloId = java.util.UUID.randomUUID(),
+        cidade = "Cuiabá, MT",
+        diaria = java.math.BigDecimal("180"),
+        dias = listOf(DiaPainel(java.time.LocalDate.of(2026, 7, 11), java.math.BigDecimal("96"))),
+    )
 
     private fun compraDeTeste(userId: String) = CompraAguardandoViagem(
         id = java.util.UUID.randomUUID(),

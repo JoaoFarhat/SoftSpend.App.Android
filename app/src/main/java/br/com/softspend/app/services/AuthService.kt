@@ -2,9 +2,11 @@ package br.com.softspend.app.services
 
 import android.content.Context
 import android.util.Log
+import androidx.core.app.NotificationManagerCompat
 import br.com.softspend.app.models.AuthResponse
 import br.com.softspend.app.models.BancoLocal
 import br.com.softspend.app.models.LoginRequest
+import br.com.softspend.app.models.PainelHoje
 import br.com.softspend.app.models.RegisterRequest
 import br.com.softspend.app.models.UserDTO
 import br.com.softspend.app.models.UserModel
@@ -120,6 +122,17 @@ class AuthService(
     /** A leitura por IA do comprovante (`POST /gastos/extrair`, fase 5). Em
      *  produção é o mesmo `NetworkManager`; `null` nos testes. */
     val apiDeExtracao: ExtracaoAPI? = null,
+    /** A importação de fatura por arquivo (`/api/faturas`, fase 5d). Em
+     *  produção é o mesmo `NetworkManager`; `null` nos testes. */
+    val apiDeFatura: br.com.softspend.app.network.FaturaApi? = null,
+    /** Tira da bandeja os avisos de diária (fase 6a) — toda saída de sessão chama. */
+    private val cancelarNotificacoes: () -> Unit = {},
+    /**
+     * Apaga o resumo do widget (`painel-hoje.json`) e avisa o widget (D5 de
+     * docs/paridade-android.md): sair não pode deixar o valor das viagens na
+     * tela inicial. Lança quando o arquivo não sai.
+     */
+    private val apagarResumoDoWidget: () -> Unit = {},
 ) {
     private val _estado = MutableStateFlow(EstadoAutenticacao())
     val estado: StateFlow<EstadoAutenticacao> = _estado.asStateFlow()
@@ -210,7 +223,17 @@ class AuthService(
         usuario.apagar()
         // O relatório baixado tem dado financeiro da conta que saiu (§7.4).
         runCatching { apagarRelatorios() }
+        // Os avisos de diária têm valor de gasto: não ficam na bandeja de quem saiu.
+        runCatching { cancelarNotificacoes() }
         _estado.update { it.copy(usuarioAtual = null, autenticado = false) }
+        // O resumo do widget sai depois de a sessão já estar sem usuário: um
+        // resumo que o atualizador montou antes não é regravado por cima (ele
+        // confere o usuário dentro da trava do arquivo). Sempre antes da revogação.
+        try {
+            apagarResumoDoWidget()
+        } catch (erro: Exception) {
+            registrar("Falha ao apagar o resumo do widget: ${erro::class.simpleName}")
+        }
 
         if (revogandoNoServidor && refreshToken != null) {
             revogarSessaoNoServidor(refreshToken)
@@ -370,8 +393,13 @@ class AuthService(
          * (`CofreDeTokensNoCofre` + `CofreKeystore`), com os deslogares
          * apontando para cá — como manda `docs/rede-e-sessao.md`. Os
          * callbacks chegam da thread de rede: vão para a fila principal.
+         * [avisadorDoWidget] redesenha o widget "hoje" ao sair e ao apagar a
+         * conta (o app passa o do Glance).
          */
-        fun doAparelho(contexto: Context): AuthService {
+        fun doAparelho(
+            contexto: Context,
+            avisadorDoWidget: AvisadorDoWidget = AvisadorDoWidget.Nenhum,
+        ): AuthService {
             val escopo = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
             val cofre = CofreKeystore(contexto)
             val tokens = CofreDeTokensNoCofre(cofre)
@@ -391,7 +419,7 @@ class AuthService(
                 registrarNoServidor = { dados -> rede.register(dados) },
                 deletarContaNoServidor = { rede.deleteAccount() },
                 apagarDadosLocais = { userId ->
-                    ApagarDadosLocais.apagar(userId, contexto, cofre) {
+                    ApagarDadosLocais.apagar(userId, contexto, cofre, avisadorDoWidget = avisadorDoWidget) {
                         // Abrir o banco lê e grava disco: fora da thread principal.
                         withContext(Dispatchers.IO) { BancoLocal.abertura(contexto) }
                     }
@@ -405,6 +433,13 @@ class AuthService(
                 escopo = escopo,
                 apagarRelatorios = { PastaDeRelatorios.apagarTodos(contexto.cacheDir) },
                 apiDeExtracao = rede,
+                apiDeFatura = rede,
+                cancelarNotificacoes = { NotificationManagerCompat.from(contexto).cancelAll() },
+                apagarResumoDoWidget = {
+                    // Um arquivo pequeno: apagar na hora, como o cofre e o usuário.
+                    PainelHoje.apagar(PainelHoje.arquivo(contexto))
+                    escopo.launch { runCatching { avisadorDoWidget.avisar() } }
+                },
             )
             return auth
         }

@@ -1,12 +1,20 @@
 package br.com.softspend.app.services
 
 import br.com.softspend.app.models.AuthResponse
+import br.com.softspend.app.models.DiaPainel
 import br.com.softspend.app.models.LoginRequest
+import br.com.softspend.app.models.PainelHoje
 import br.com.softspend.app.models.RegisterRequest
 import br.com.softspend.app.models.UserDTO
 import br.com.softspend.app.network.APIError
 import br.com.softspend.app.network.CofreDeTokensFalso
 import br.com.softspend.app.network.FakeRedefinicaoSenhaAPI
+import java.io.File
+import java.io.IOException
+import java.math.BigDecimal
+import java.nio.file.Files
+import java.time.LocalDate
+import java.util.UUID
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -51,6 +59,7 @@ class AuthServiceTest {
         var deletarConta: suspend () -> Unit = {}
         var falharLimpeza = false
         var naRevogacao: () -> Unit = {}
+        var apagarResumo: () -> Unit = {}
 
         fun servico() = AuthService(
             usuario = usuario,
@@ -65,6 +74,7 @@ class AuthServiceTest {
             revogarSessaoNoServidor = { revogadas.add(it); naRevogacao() },
             apagarTokensDoCofre = { apagadas++; cofre.apagarTokens() },
             registrar = {},
+            apagarResumoDoWidget = { apagarResumo() },
         )
     }
 
@@ -254,6 +264,56 @@ class AuthServiceTest {
         }
         auth.logout()
 
+        assertEquals(listOf("refresh-teste"), b.revogadas)
+    }
+
+    /**
+     * D5 de docs/paridade-android.md: sair apaga o resumo do widget — o valor
+     * das viagens não fica na tela inicial — antes de revogar a sessão, e
+     * depois de a sessão já estar sem usuário.
+     */
+    @Test fun sairApagaOResumo() = runBlocking {
+        val b = bancada()
+        val pasta = Files.createTempDirectory("painel").toFile()
+        try {
+            val arquivo = File(pasta, PainelHoje.NOME_ARQUIVO)
+            val painel = PainelHoje(
+                userId = "u1", cicloId = UUID.randomUUID(), cidade = "Cuiabá, MT", diaria = BigDecimal("180"),
+                dias = listOf(DiaPainel(LocalDate.of(2026, 7, 11), BigDecimal("96"))),
+            )
+            assertTrue(PainelHoje.gravar(painel, arquivo))
+            val auth = b.servico()
+            auth.login("u1@x.com", "senha")
+            b.refreshParaRevogar = "refresh-teste"
+            var autenticadoNaLimpeza: Boolean? = null
+            b.apagarResumo = {
+                autenticadoNaLimpeza = auth.autenticado
+                PainelHoje.apagar(arquivo)
+            }
+            b.naRevogacao = { assertFalse(arquivo.exists()) }
+
+            auth.logout()
+
+            assertFalse(arquivo.exists())
+            assertEquals(false, autenticadoNaLimpeza)
+            assertEquals(listOf("refresh-teste"), b.revogadas)
+        } finally {
+            pasta.deleteRecursively()
+        }
+    }
+
+    /** O resumo que não sai fica no log; a saída e a revogação acontecem do mesmo jeito. */
+    @Test fun falhaAoApagarOResumoNaoImpedeASaida() = runBlocking {
+        val b = bancada()
+        val auth = b.servico()
+        auth.login("u1@x.com", "senha")
+        b.refreshParaRevogar = "refresh-teste"
+        b.apagarResumo = { throw IOException("O resumo do widget não saiu.") }
+
+        auth.logout()
+
+        assertFalse(auth.autenticado)
+        assertNull(b.usuario.salvo)
         assertEquals(listOf("refresh-teste"), b.revogadas)
     }
 

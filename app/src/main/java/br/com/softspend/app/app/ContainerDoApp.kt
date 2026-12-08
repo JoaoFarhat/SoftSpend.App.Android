@@ -1,36 +1,66 @@
 package br.com.softspend.app.app
 
 import android.content.Context
+import android.graphics.Bitmap
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.CreationExtras
 import br.com.softspend.app.models.BancoLocal
+import br.com.softspend.app.models.PainelHoje
 import br.com.softspend.app.models.SoftSpendDatabase
 import br.com.softspend.app.network.ListasAPI
+import br.com.softspend.app.network.NetworkManager
+import br.com.softspend.app.services.AplicarLeitura
+import br.com.softspend.app.services.ArquivoFatura
 import br.com.softspend.app.services.AuthService
+import br.com.softspend.app.services.AvisosDeDiaria
+import br.com.softspend.app.services.AvisadorDoWidget
 import br.com.softspend.app.services.ComprasAguardandoViagem
+import br.com.softspend.app.services.Consentimento
+import br.com.softspend.app.services.ConsentimentoSalvo
 import br.com.softspend.app.services.GuardaTema
+import br.com.softspend.app.services.LeituraComprovante
+import br.com.softspend.app.services.NotaFiscal
+import br.com.softspend.app.services.GuardaUsuarioSalvo
 import br.com.softspend.app.services.NotasCifradas
+import br.com.softspend.app.services.RegistroRapido
+import br.com.softspend.app.services.PainelHojeAtualizador
 import br.com.softspend.app.services.RelogioDoDia
+import br.com.softspend.app.services.ResultadoLeitura
 import br.com.softspend.app.services.RepositorioViagens
+import br.com.softspend.app.services.ResultadoRegistro
 import br.com.softspend.app.services.SyncManager
 import br.com.softspend.app.services.TemaSalvo
 import br.com.softspend.app.viewmodels.AbasViewModel
 import br.com.softspend.app.viewmodels.DetalheGastoViewModel
 import br.com.softspend.app.viewmodels.DetalheViagemViewModel
 import br.com.softspend.app.viewmodels.FecharViagemViewModel
+import br.com.softspend.app.viewmodels.ImportarFaturaViewModel
 import br.com.softspend.app.viewmodels.InicioViewModel
 import br.com.softspend.app.viewmodels.LancarGastoViewModel
 import br.com.softspend.app.viewmodels.NovaViagemViewModel
 import br.com.softspend.app.viewmodels.PerfilViewModel
 import br.com.softspend.app.viewmodels.TodosGastosViewModel
 import br.com.softspend.app.viewmodels.ViagensViewModel
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineScope
+import java.time.Instant
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import okhttp3.Request
 
 /**
  * O grafo de serviços das telas (docs/telas-android.md §4): sem Hilt/Koin,
@@ -51,7 +81,36 @@ class ContainerDoApp(
     val notas: NotasCifradas? = null,
     /** A fila "sem viagem" (fase 5e); `null` nos testes que não a usam. */
     val filaCompras: ComprasAguardandoViagem? = null,
+    /** A resposta à leitura automática (fase 5b): o Lançar pergunta, o Perfil liga e desliga. */
+    val consentimento: Consentimento = ConsentimentoSalvo(contexto),
+    /** Escopo que vive o app inteiro: o "Importar" da fatura roda aqui (D7), não no da tela. */
+    private val escopoDoApp: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+    /** O aviso de diária (fase 6a); `null` nos testes que não o usam. */
+    val avisos: AvisosDeDiaria? = null,
+    /** Quem avisa o widget que o resumo mudou (fase 9b: nenhum; a 9c liga o Glance). */
+    private val avisadorDoWidget: AvisadorDoWidget = AvisadorDoWidget.Nenhum,
 ) {
+    private var painelHoje: Job? = null
+
+    /**
+     * Liga (uma vez só) o [PainelHojeAtualizador] no [escopo] do app (§3.2 de
+     * docs/paridade-android.md): o resumo do widget acompanha as viagens do
+     * usuário logado e o "hoje" do [relogio]; sem usuário, o arquivo sai.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun iniciarPainelHoje(escopo: CoroutineScope) {
+        if (painelHoje != null) return
+        painelHoje = PainelHojeAtualizador(
+            usuario = authService.estado.map { it.usuarioAtual?.id },
+            // O repositório lê o mesmo `usuarioAtual`; até ele ficar pronto, nada é gravado.
+            viagensDoUsuario = { _ -> repositorio.filterNotNull().flatMapLatest { it.observarViagens() } },
+            hoje = relogio.hoje,
+            arquivo = PainelHoje.arquivo(contexto),
+            avisador = avisadorDoWidget,
+            usuarioAtual = { authService.usuarioAtual?.id },
+        ).iniciar(escopo)
+    }
+
     private var bancoCache: SoftSpendDatabase? = null
     var semEspacoNoDisco: Boolean = false
         private set
@@ -69,13 +128,18 @@ class ContainerDoApp(
     /** O `RepositorioViagens` pronto (banco aberto + `apiDeListas`); `null` até [prepararRepositorio]. */
     val repositorio: StateFlow<RepositorioViagens?> = _repositorio.asStateFlow()
 
-    /** Abre (uma vez só) o banco do aparelho; chamado do `prepararSync`. */
-    suspend fun banco(): SoftSpendDatabase = bancoCache ?: withContext(Dispatchers.IO) {
-        val abertura = BancoLocal.abertura(contexto)
-        semEspacoNoDisco = abertura.semEspacoNoDisco
-        bancoEmQuarentena = abertura.pastaDeBackup != null ||
-            contexto.filesDir.listFiles()?.any { it.isDirectory && it.name.startsWith(BancoLocal.PREFIXO_BACKUP) } == true
-        abertura.banco.also { bancoCache = it }
+    /** Uma abertura por vez: o atalho "Registrar gasto" (fase 6b) e o `prepararSync` podem pedir juntos. */
+    private val travaDoBanco = Mutex()
+
+    /** Abre (uma vez só) o banco do aparelho; chamado do `prepararSync` e do registro rápido. */
+    suspend fun banco(): SoftSpendDatabase = bancoCache ?: travaDoBanco.withLock {
+        bancoCache ?: withContext(Dispatchers.IO) {
+            val abertura = BancoLocal.abertura(contexto)
+            semEspacoNoDisco = abertura.semEspacoNoDisco
+            bancoEmQuarentena = abertura.pastaDeBackup != null ||
+                contexto.filesDir.listFiles()?.any { it.isDirectory && it.name.startsWith(BancoLocal.PREFIXO_BACKUP) } == true
+            abertura.banco.also { bancoCache = it }
+        }
     }
 
     /** Monta o `RepositorioViagens` com o banco aberto e a `apiDeListas` do `AuthService`. */
@@ -93,15 +157,49 @@ class ContainerDoApp(
      * O `CiclosViewModel` do iOS, repartido por tela. `api` é o
      * `ListasAPI` — em produção o `NetworkManager` do `AuthService`.
      */
-    fun repositorio(api: ListasAPI, banco: SoftSpendDatabase): RepositorioViagens = RepositorioViagens(
+    fun repositorio(
+        api: ListasAPI,
+        banco: SoftSpendDatabase,
+        /** Quem é o dono das leituras e gravações; o registro rápido usa o `user_data` salvo. */
+        usuarioAtual: suspend () -> String? = { authService.usuarioAtual?.id },
+    ): RepositorioViagens = RepositorioViagens(
         banco = banco,
         api = api,
-        usuarioAtual = { authService.usuarioAtual?.id },
+        usuarioAtual = usuarioAtual,
         estaConectado = estaConectado,
         semEspaco = { semEspacoNoDisco },
         pedirEnvio = { syncManager.pedirSync() },
         notas = notas,
     )
+
+    /**
+     * O registro do atalho "Registrar gasto" (fase 6b,
+     * docs/open-finance-e-atalhos-android.md §4.3). Abre o banco (o atalho pode
+     * ser a primeira coisa a acordar o app) e monta um repositório do
+     * **`user_data` salvo**, não da sessão: sem token legível a compra ainda
+     * grava no aparelho e o sync sobe depois. Nada aqui chama a rede.
+     */
+    suspend fun registrarRapido(
+        valor: String,
+        estabelecimento: String,
+        usuario: GuardaUsuarioSalvo,
+        agora: Instant = Instant.now(),
+    ): ResultadoRegistro = withContext(Dispatchers.IO) {
+        val fila = filaCompras ?: throw IllegalStateException("A fila \"sem viagem\" não foi ligada")
+        val banco = banco()
+        val api = authService.apiDeListas ?: throw IllegalStateException("O AuthService não expõe ListasAPI")
+        val dono: suspend () -> String? = { usuario.ler()?.id?.takeIf { it.isNotEmpty() } }
+        RegistroRapido.registrar(
+            valor = valor,
+            estabelecimento = estabelecimento,
+            usuario = usuario,
+            fila = fila,
+            repositorio = repositorio(api, banco, usuarioAtual = dono),
+            semEspaco = { semEspacoNoDisco },
+            agora = agora,
+            avisos = avisos,
+        )
+    }
 
     /** Fábrica dos ViewModels de tela, com o [repositorio] já montado. */
     fun fabrica(repositorio: RepositorioViagens): ViewModelProvider.Factory =
@@ -126,9 +224,9 @@ class ContainerDoApp(
                 modelClass.isAssignableFrom(NovaViagemViewModel::class.java) ->
                     NovaViagemViewModel(repositorio, relogio, extras.createSavedStateHandle()) as T
                 modelClass.isAssignableFrom(LancarGastoViewModel::class.java) ->
-                    LancarGastoViewModel(repositorio, relogio, extras.createSavedStateHandle()) as T
+                    lancarGasto(repositorio, extras.createSavedStateHandle()) as T
                 modelClass.isAssignableFrom(DetalheGastoViewModel::class.java) ->
-                    DetalheGastoViewModel(repositorio, extras.createSavedStateHandle()) as T
+                    detalheGasto(repositorio, extras.createSavedStateHandle()) as T
                 modelClass.isAssignableFrom(TodosGastosViewModel::class.java) ->
                     TodosGastosViewModel(repositorio, relogio, extras.createSavedStateHandle()) as T
                 modelClass.isAssignableFrom(DetalheViagemViewModel::class.java) ->
@@ -145,8 +243,99 @@ class ContainerDoApp(
                         salvo = extras.createSavedStateHandle(),
                     ) as T
                 modelClass.isAssignableFrom(PerfilViewModel::class.java) ->
-                    PerfilViewModel(authService, guardaTema) as T
+                    PerfilViewModel(authService, guardaTema, consentimento, avisos) as T
+                modelClass.isAssignableFrom(ImportarFaturaViewModel::class.java) ->
+                    importarFatura(repositorio, extras.createSavedStateHandle()) as T
                 else -> throw IllegalArgumentException("ViewModel desconhecido: $modelClass")
             }
         }
+
+    /**
+     * O Lançar com a leitura do comprovante (fase 5b): ML Kit no aparelho e
+     * `POST /gastos/extrair` (só com o "sim" do consentimento, que a própria
+     * [LeituraComprovante] confere). Arquivo, nota e cifra rodam fora da
+     * thread principal.
+     */
+    private fun lancarGasto(repositorio: RepositorioViagens, salvo: SavedStateHandle): LancarGastoViewModel {
+        val leitura = authService.apiDeExtracao?.let { api ->
+            LeituraComprovante(consentimento, extrair = { imagem -> api.extrairGastoDeImagem(imagem) })
+        }
+        val ler: (suspend (Bitmap, AplicarLeitura) -> String?)? = if (leitura == null) {
+            null
+        } else {
+            { imagem: Bitmap, aplicar: AplicarLeitura -> leitura.ler(imagem, aplicar) }
+        }
+        val resolvedor = contexto.contentResolver
+        return LancarGastoViewModel(
+            repositorio = repositorio,
+            relogio = relogio,
+            salvo = salvo,
+            avisos = avisos,
+            consentimento = consentimento,
+            lerComprovante = ler,
+            abrirArquivo = { uri -> withContext(Dispatchers.IO) { NotaFiscal.abrir(resolvedor, uri) } },
+            abrirNotaSalva = { gastoId ->
+                withContext(Dispatchers.IO) {
+                    (repositorio.lerComprovante(gastoId) as? ResultadoLeitura.Aberta)
+                        ?.let { NotaFiscal.decodificar(it.bytes) }
+                }
+            },
+            baixarMiniatura = { url -> baixarFotoDoServidor(url)?.let { NotaFiscal.decodificar(it) } },
+            trabalho = Dispatchers.IO,
+        )
+    }
+
+    /**
+     * O Detalhe com o comprovante (fase 5c, §8.4): a nota local abre pela
+     * `lerComprovante`; a foto do servidor baixa pelo cliente OkHttp comum,
+     * **sem** cabeçalho de autorização (o `AsyncImage` do iOS também não manda
+     * token). Arquivo, nota e download rodam fora da thread principal.
+     */
+    private fun detalheGasto(repositorio: RepositorioViagens, salvo: SavedStateHandle): DetalheGastoViewModel {
+        val resolvedor = contexto.contentResolver
+        return DetalheGastoViewModel(
+            repositorio = repositorio,
+            salvo = salvo,
+            lerNotaSalva = { gastoId -> withContext(Dispatchers.IO) { repositorio.lerComprovante(gastoId) } },
+            abrirArquivo = { uri -> withContext(Dispatchers.IO) { NotaFiscal.abrir(resolvedor, uri) } },
+            baixarFoto = ::baixarFotoDoServidor,
+            trabalho = Dispatchers.IO,
+        )
+    }
+
+    /**
+     * "Importar fatura do cartão" (fase 5d, §9): o sync roda no escopo do
+     * `SyncManager` (a tela só espera) e o "Importar" no [escopoDoApp] (D7:
+     * sair da tela não o cancela). O arquivo é lido fora da thread principal.
+     */
+    private fun importarFatura(repositorio: RepositorioViagens, salvo: SavedStateHandle): ImportarFaturaViewModel {
+        val resolvedor = contexto.contentResolver
+        return ImportarFaturaViewModel(
+            repositorio = repositorio,
+            api = authService.apiDeFatura ?: throw IllegalStateException("O AuthService não expõe as rotas da fatura"),
+            sincronizar = { syncManager.pedirSync(forcar = true) },
+            consentimento = consentimento,
+            escopoDoApp = escopoDoApp,
+            salvo = salvo,
+            hoje = { relogio.hoje.value },
+            abrirArquivo = { uri -> withContext(Dispatchers.IO) { ArquivoFatura.abrir(resolvedor, uri) } },
+        )
+    }
+
+    /** O cliente das fotos do servidor: o mesmo pool do `NetworkManager`, sem autenticação. */
+    private val clienteFotos = NetworkManager.clientePadrao(leitura = 8.seconds, total = 60.seconds)
+
+    /**
+     * Baixa a `comprovanteUrl` sem cabeçalho de autorização (paridade com o
+     * `AsyncImage` do iOS). A URL nunca vai para log. `null` = falhou.
+     */
+    private suspend fun baixarFotoDoServidor(url: String): ByteArray? = withContext(Dispatchers.IO) {
+        try {
+            clienteFotos.newCall(Request.Builder().url(url).get().build()).execute().use { resposta ->
+                if (resposta.isSuccessful) resposta.body?.bytes() else null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
 }

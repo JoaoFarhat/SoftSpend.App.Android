@@ -1,6 +1,16 @@
 package br.com.softspend.app.scenes
 
+import android.provider.Settings
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.isToggleable
+import br.com.softspend.app.services.BancadaDeAvisos
+import br.com.softspend.app.services.PermissaoFalsa
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -8,8 +18,11 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -23,6 +36,7 @@ import br.com.softspend.app.network.APIError
 import br.com.softspend.app.network.CofreDeTokensFalso
 import br.com.softspend.app.network.FakeRedefinicaoSenhaAPI
 import br.com.softspend.app.services.AuthService
+import br.com.softspend.app.services.ConsentimentoEmMemoria
 import br.com.softspend.app.services.GuardaUsuarioEmMemoria
 import br.com.softspend.app.services.TemaEmMemoria
 import br.com.softspend.app.tema.PreferenciaTema
@@ -87,12 +101,18 @@ class PerfilViewTest {
         return b
     }
 
-    private fun desenhar(b: Bancada, fontScale: Float = 1f): PerfilViewModel {
-        val vm = PerfilViewModel(b.auth, b.tema)
+    private fun desenhar(
+        b: Bancada,
+        fontScale: Float = 1f,
+        consentimento: ConsentimentoEmMemoria = ConsentimentoEmMemoria(),
+        avisos: BancadaDeAvisos? = null,
+        aoAbrirAtalho: () -> Unit = {},
+    ): PerfilViewModel {
+        val vm = PerfilViewModel(b.auth, b.tema, consentimento, avisos?.avisos)
         regra.setContent {
             SoftSpendTema {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-                    PerfilView(vm = vm, aoVoltar = {})
+                    PerfilView(vm = vm, aoVoltar = {}, aoAbrirAtalho = aoAbrirAtalho)
                 }
             }
         }
@@ -127,6 +147,86 @@ class PerfilViewTest {
         regra.onNodeWithText("Suporte").performScrollTo().assertIsDisplayed()
         regra.onNodeWithText("Termos, privacidade e ajuda abrem no navegador.").performScrollTo().assertIsDisplayed()
     }
+
+    /**
+     * "Leitura automática (comprovante e fatura)" (docs/comprovante-android.md
+     * §8.5): nunca perguntado = desligado; ligar grava `true`, desligar `false`.
+     */
+    @Test fun interruptorDaLeituraAutomaticaGravaOConsentimento() {
+        val c = ConsentimentoEmMemoria(leituraAutomatica = null)
+        desenhar(logado(), consentimento = c)
+        val linha = regra.onNode(hasText("Leitura automática (comprovante e fatura)") and isToggleable())
+        linha.performScrollTo().assertIsOff()
+        regra.onNodeWithText(
+            "Ligada, a foto ou o arquivo (comprovante ou fatura do cartão) é enviado para um serviço de leitura (Google Gemini).",
+        ).performScrollTo().assertIsDisplayed()
+
+        linha.performClick()
+        regra.waitForIdle()
+        assertEquals(true, c.leituraAutomatica)
+        linha.assertIsOn()
+
+        linha.performClick()
+        regra.waitForIdle()
+        assertEquals(false, c.leituraAutomatica)
+        linha.assertIsOff()
+    }
+
+    @Test fun interruptorLigadoQuandoJaPermitiu() {
+        desenhar(logado(), consentimento = ConsentimentoEmMemoria(leituraAutomatica = true))
+        regra.onNode(hasText("Leitura automática (comprovante e fatura)") and isToggleable())
+            .performScrollTo()
+            .assertIsOn()
+    }
+
+    /** Fase 6b (§4.2): a linha "Atalho Registrar gasto" nas Preferências abre a ajuda. */
+    @Test fun linhaDoAtalhoAbreAAjuda() {
+        var abriu = 0
+        desenhar(logado(), aoAbrirAtalho = { abriu++ })
+
+        regra.onNodeWithText("Atalho Registrar gasto").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(1, abriu)
+    }
+
+    // region Avisos de diária (fase 6a, docs/open-finance-e-atalhos-android.md §3.3)
+
+    private fun avisos(permitida: Boolean) = BancadaDeAvisos(
+        CoroutineScope(Dispatchers.Unconfined),
+        permissao = PermissaoFalsa(permitidaAgora = permitida),
+    )
+
+    @Test fun avisosDeDiariaComInterruptorENota() {
+        val a = avisos(permitida = true)
+        desenhar(logado(), avisos = a)
+
+        regra.onNode(hasText("Avisos de diária") and isToggleable()).performScrollTo().assertIsOn()
+        regra.onNodeWithText("Os avisos saem quando você salva um gasto de hoje.").performScrollTo().assertIsDisplayed()
+        regra.onNodeWithText("Abrir configurações").assertDoesNotExist()
+
+        regra.onNode(hasText("Avisos de diária") and isToggleable()).performClick()
+        regra.waitForIdle()
+        assertFalse(a.guarda.ativos.value)
+        regra.onNode(hasText("Avisos de diária") and isToggleable()).assertIsOff()
+    }
+
+    @Test fun notificacoesDesligadasMostramAbrirConfiguracoes() {
+        desenhar(logado(), avisos = avisos(permitida = false))
+
+        regra.onNodeWithText("As notificações estão desligadas nas configurações do Android.").performScrollTo().assertIsDisplayed()
+        regra.onNodeWithText("Abrir configurações").performScrollTo().performClick()
+        regra.waitForIdle()
+
+        val aberta = shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity
+        assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, aberta.action)
+        assertEquals(RuntimeEnvironment.getApplication().packageName, aberta.getStringExtra(Settings.EXTRA_APP_PACKAGE))
+    }
+
+    @Test fun semAvisosNaoHaLinha() {
+        desenhar(logado())
+        regra.onNodeWithText("Avisos de diária").assertDoesNotExist()
+    }
+
+    // endregion
 
     @Test fun trocarOTemaValeNaHora() {
         val b = logado()

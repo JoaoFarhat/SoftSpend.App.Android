@@ -15,10 +15,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.UnfoldMore
@@ -27,6 +29,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,9 +39,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -54,6 +60,7 @@ import br.com.softspend.app.componentes.BarraDeNavegacao
 import br.com.softspend.app.componentes.DialogoDeErro
 import br.com.softspend.app.componentes.LinksLegais
 import br.com.softspend.app.componentes.larguraLegivel
+import br.com.softspend.app.services.NotificacoesDoAparelho
 import br.com.softspend.app.tema.Espaco
 import br.com.softspend.app.tema.PreferenciaTema
 import br.com.softspend.app.tema.Raio
@@ -73,9 +80,15 @@ import br.com.softspend.app.viewmodels.PerfilViewModel
  * voltar); falhou, o alerta "Erro ao excluir conta" e a sessão continua.
  */
 @Composable
-fun PerfilView(vm: PerfilViewModel, aoVoltar: () -> Unit) {
+fun PerfilView(vm: PerfilViewModel, aoVoltar: () -> Unit, aoAbrirAtalho: () -> Unit = {}) {
     val estado by vm.estado.collectAsState()
     val abrirLink = LocalUriHandler.current
+
+    // Voltou das configurações do Android (ou de outro app): relê se as notificações estão ligadas.
+    LifecycleResumeEffect(vm) {
+        vm.reconferirNotificacoes()
+        onPauseOrDispose {}
+    }
 
     Column(modifier = Modifier.fillMaxSize().background(coresTema.fundo)) {
         BarraDeNavegacao(titulo = "Perfil e ajustes", aoVoltar = aoVoltar)
@@ -102,8 +115,32 @@ fun PerfilView(vm: PerfilViewModel, aoVoltar: () -> Unit) {
 
                 Secao("Preferências")
                 Grupo {
+                    // "Avisos de diária" vem antes da leitura automática, como no iOS.
+                    if (estado.temAvisos) {
+                        LinhaInterruptor("Avisos de diária", ligado = estado.avisosAtivos, aoMudar = vm::mudarAvisos)
+                        Divisoria()
+                    }
+                    // A ajuda do atalho (fase 6b), no lugar do "Apple Pay (atalho)" do iOS.
+                    LinhaNavegacao("Atalho Registrar gasto", aoTocar = aoAbrirAtalho)
+                    Divisoria()
+                    LinhaInterruptor(
+                        titulo = "Leitura automática (comprovante e fatura)",
+                        ligado = estado.leituraAutomatica,
+                        aoMudar = vm::mudarLeituraAutomatica,
+                    )
+                    Divisoria()
                     LinhaTema(estado.tema, aoEscolher = vm::escolherTema)
                 }
+                if (estado.temAvisos) {
+                    NotaDosAvisos(desligadas = estado.notificacoesDesligadas)
+                }
+                Text(
+                    text = "Ligada, a foto ou o arquivo (comprovante ou fatura do cartão) é enviado para um serviço " +
+                        "de leitura (Google Gemini).",
+                    fontSize = 13.sp,
+                    color = coresTema.textoFraco,
+                    modifier = Modifier.padding(horizontal = Espaco.p).padding(top = Espaco.p),
+                )
 
                 Secao("Sobre")
                 Grupo {
@@ -304,6 +341,65 @@ private fun LinhaValor(titulo: String, valor: String, valorAcessivel: String? = 
     }
 }
 
+/**
+ * Uma linha com interruptor (o `linhaToggle` do iOS): a linha inteira é o
+ * alvo de toque e um nó só para o TalkBack ("Leitura automática…, ligado").
+ */
+@Composable
+private fun LinhaInterruptor(titulo: String, ligado: Boolean, aoMudar: (Boolean) -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Espaco.m),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 50.dp)
+            .toggleable(value = ligado, role = Role.Switch, onValueChange = aoMudar)
+            .padding(horizontal = Espaco.g, vertical = Espaco.p),
+    ) {
+        Text(titulo, fontSize = 17.sp, color = coresTema.texto, modifier = Modifier.weight(1f))
+        Switch(
+            checked = ligado,
+            onCheckedChange = null,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = coresTema.sobreCor,
+                checkedTrackColor = coresTema.marcaBotao,
+            ),
+        )
+    }
+}
+
+/**
+ * A nota de "Avisos de diária" (docs/open-finance-e-atalhos-android.md §3.3) e,
+ * com as notificações desligadas no Android, o botão "Abrir configurações".
+ */
+@Composable
+private fun NotaDosAvisos(desligadas: Boolean) {
+    val contexto = LocalContext.current
+    Column(modifier = Modifier.padding(horizontal = Espaco.p).padding(top = Espaco.p)) {
+        Text(
+            text = "Os avisos saem quando você salva um gasto de hoje.",
+            fontSize = 13.sp,
+            color = coresTema.textoFraco,
+        )
+        if (desligadas) {
+            Text(
+                text = "As notificações estão desligadas nas configurações do Android.",
+                fontSize = 13.sp,
+                color = coresTema.textoFraco,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+            TextButton(
+                onClick = {
+                    runCatching { contexto.startActivity(NotificacoesDoAparelho.intentConfiguracoes(contexto)) }
+                },
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text("Abrir configurações", fontSize = 15.sp, color = coresTema.marcaTexto)
+            }
+        }
+    }
+}
+
 /** "Tema" com o menu Automático / Claro / Escuro (o `Picker` em menu do iOS). */
 @Composable
 private fun LinhaTema(tema: PreferenciaTema, aoEscolher: (PreferenciaTema) -> Unit) {
@@ -346,6 +442,27 @@ private fun LinhaTema(tema: PreferenciaTema, aoEscolher: (PreferenciaTema) -> Un
                 )
             }
         }
+    }
+}
+
+/** Uma linha que abre outra tela do app (o `NavigationLink` do iOS): seta para a direita. */
+@Composable
+private fun LinhaNavegacao(titulo: String, aoTocar: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 50.dp)
+            .clickable(role = Role.Button, onClick = aoTocar)
+            .padding(horizontal = Espaco.g),
+    ) {
+        Text(titulo, fontSize = 17.sp, color = coresTema.texto, modifier = Modifier.weight(1f))
+        Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = coresTema.textoFraco,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 

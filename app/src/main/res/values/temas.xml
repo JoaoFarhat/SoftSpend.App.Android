@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- O formulário rápido "Registrar gasto" (fase 6b): o mesmo tema sem
+         barra do app, translúcido para abrir sobre o que estava na tela. O
+         véu e o cartão são desenhados pelo Compose. -->
+    <style name="Tema.SoftSpend.Registro" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.Translucent</item>
+    </style>
+</resources>
