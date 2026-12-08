@@ -85,6 +85,11 @@ dependencies {
     // Comprovante (fase 5a): leitura no aparelho sem internet (modelo embutido, D3) e o EXIF da foto.
     implementation(libs.mlkit.text.recognition)
     implementation(libs.androidx.exifinterface)
+    // Câmera própria do comprovante (fase 5b): a foto fica em memória, nunca vira arquivo (D4).
+    implementation(libs.androidx.camera.core)
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.lifecycle)
+    implementation(libs.androidx.camera.view)
     debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.junit)

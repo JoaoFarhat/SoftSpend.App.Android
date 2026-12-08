@@ -92,7 +92,8 @@ object Rotas {
     const val VIAGEM = "viagem/{cicloId}"
     const val TODOS_GASTOS = "todos_gastos?filtro={filtro}&cicloId={cicloId}"
     const val GASTO = "gasto/{gastoId}"
-    const val LANCAR = "lancar/{cicloId}"
+    /** "+"/"Lançar sem foto" abre `lancar/{id}`; "Fotografar comprovante" abre `lancar/{id}?comFoto=true`. */
+    const val LANCAR = "lancar/{cicloId}?comFoto={comFoto}"
     const val LANCAR_EDITAR = "lancar/{cicloId}/{gastoId}"
     const val FECHAR_VIAGEM = "fechar_viagem/{cicloId}"
 
@@ -373,9 +374,13 @@ private fun NavGraphBuilder.telasCompartilhadas(
         LarguraDaTela { DetalheGastoView(vm = vm, aoVoltar = voltar, irPara = irPara) }
     }
     // Lançar / editar gasto: tela cheia sem a barra (`escondeAbas`); fechar = voltar, sem perguntar.
+    // Com foto: consentimento → câmera → confirmar (docs/comprovante-android.md §8.2).
     composable(
         route = Rotas.LANCAR,
-        arguments = listOf(navArgument(LancarGastoViewModel.ARG_CICLO_ID) { type = NavType.StringType }),
+        arguments = listOf(
+            navArgument(LancarGastoViewModel.ARG_CICLO_ID) { type = NavType.StringType },
+            navArgument(LancarGastoViewModel.ARG_COM_FOTO) { type = NavType.BoolType; defaultValue = false },
+        ),
     ) {
         val vm: LancarGastoViewModel = viewModel(factory = fabrica)
         LancarGastoView(vm = vm, aoVoltar = voltar)

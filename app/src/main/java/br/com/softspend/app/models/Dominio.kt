@@ -59,6 +59,8 @@ data class Gasto(
     val comprovanteAnexado: Boolean,
     /** `syncError` da viagem (o marcador "assinatura necessária" fica nela). */
     val syncErrorDaViagem: String?,
+    /** A nota é PDF (`comprovanteEhPdf` do iOS): a miniatura do Confirmar mostra o "doc". */
+    val comprovantePdf: Boolean = false,
 ) {
     /** `EstadoEnvio.de` do iOS, derivado só de leitura. */
     val estadoEnvio: EstadoEnvio

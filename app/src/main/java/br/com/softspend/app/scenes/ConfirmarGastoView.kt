@@ -1,5 +1,7 @@
 package br.com.softspend.app.scenes
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,14 +27,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.UnfoldMore
+import androidx.compose.material.icons.outlined.Photo
+import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -44,6 +51,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -71,45 +80,105 @@ import br.com.softspend.app.componentes.icone
 import br.com.softspend.app.componentes.larguraLegivel
 import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.FaixaDiaria
+import br.com.softspend.app.models.ResultadoComprovante
 import br.com.softspend.app.models.diaComSemana
 import br.com.softspend.app.models.diaPorExtenso
 import br.com.softspend.app.tema.Espaco
 import br.com.softspend.app.tema.Raio
+import br.com.softspend.app.tema.SoftSpendTema
 import br.com.softspend.app.tema.coresTema
 import br.com.softspend.app.tema.formatarBRL
 import br.com.softspend.app.viewmodels.EstadoLancarGasto
+import br.com.softspend.app.viewmodels.EtapaLancar
 import br.com.softspend.app.viewmodels.LancarGastoViewModel
 
-/** Status do cabeçalho (§7.5): na fase 4 só "Novo gasto" / "Editar gasto". */
-internal fun textoStatusLancar(editando: Boolean): String = if (editando) "Editar gasto" else "Novo gasto"
+/**
+ * Status do cabeçalho (o `textoStatus` do iOS, docs/comprovante-android.md
+ * §8.3), nessa ordem: lendo, lido, editar, comprovante anexado, novo. O aviso
+ * de para onde a foto vai aparece em **toda** leitura.
+ */
+internal fun textoStatusLancar(estado: EstadoLancarGasto): String = when {
+    estado.lendo -> "Lendo o comprovante com o Google Gemini"
+    estado.rascunho.leuComprovante -> "Lido do comprovante. Confira."
+    estado.editando -> "Editar gasto"
+    estado.temComprovante -> "Comprovante anexado"
+    else -> "Novo gasto"
+}
+
+/** Rótulo da miniatura para o TalkBack. */
+internal fun rotuloMiniatura(estado: EstadoLancarGasto): String =
+    if (estado.temComprovante) "Comprovante anexado. Trocar ou remover" else "Adicionar comprovante"
 
 /** Rótulo do TalkBack do campo "Data": "Data, 23 de julho" (sem dia: "Data, não escolhida"). */
 internal fun rotuloCampoData(estado: EstadoLancarGasto): String =
     "Data, ${estado.diaEscolhido?.let { diaPorExtenso(it.data) } ?: "não escolhida"}"
 
+/** A câmera de verdade (CameraX); os testes trocam por uma falsa. */
+typealias TelaDaCamera = @Composable (aoFechar: () -> Unit, aoEscolher: (ResultadoComprovante) -> Unit) -> Unit
+
 /**
- * `LancarGastoView` do iOS na fase 4: só o caminho **sem foto**, que abre
- * direto na etapa "confirmar" (`comFoto: false`). A fase 5 põe aqui a câmera e
- * o consentimento antes do [ConfirmarGastoView].
+ * `LancarGastoView` do iOS (docs/comprovante-android.md §8.2): consentimento
+ * (só na primeira vez) → câmera → confirmar. O "+" e "Lançar sem foto" abrem
+ * direto no confirmar. A câmera é sempre escura; as outras etapas seguem o
+ * tema do app. O Voltar do sistema faz o mesmo que o botão de voltar da etapa.
  */
 @Composable
-fun LancarGastoView(vm: LancarGastoViewModel, aoVoltar: () -> Unit) {
-    ConfirmarGastoView(vm = vm, rotuloVoltar = "Cancelar", aoVoltar = aoVoltar)
+fun LancarGastoView(
+    vm: LancarGastoViewModel,
+    aoVoltar: () -> Unit,
+    camera: TelaDaCamera = { aoFechar, aoEscolher -> CameraDoLancar(aoFechar, aoEscolher) },
+) {
+    val estado by vm.estado.collectAsState()
+    val fecharCamera = { if (vm.fecharCamera()) aoVoltar() }
+    val voltarDoConfirmar = { if (vm.voltarDoConfirmar()) aoVoltar() }
+
+    when (estado.etapa) {
+        EtapaLancar.CONSENTIMENTO -> {
+            BackHandler(onBack = aoVoltar)
+            ConsentimentoLeituraView(aoResponder = { vm.responderConsentimento(it) })
+        }
+        EtapaLancar.CAMERA -> {
+            BackHandler(onBack = fecharCamera)
+            SoftSpendTema(escuro = true) {
+                camera(fecharCamera) { vm.receberDaCamera(it) }
+            }
+        }
+        EtapaLancar.CONFIRMAR -> {
+            BackHandler(enabled = estado.comFoto, onBack = voltarDoConfirmar)
+            ConfirmarGastoView(
+                vm = vm,
+                rotuloVoltar = if (estado.comFoto) "Refazer foto" else "Cancelar",
+                aoVoltar = voltarDoConfirmar,
+                aoConcluir = aoVoltar,
+            )
+        }
+    }
 }
 
 /**
- * `ConfirmarGastoView.swift` do iOS (docs/telas-android.md §7.5): lançar e
- * editar gasto. Tela cheia sem a barra de abas; "Cancelar" (e o Voltar do
- * sistema) fecha sem perguntar. O estado inteiro é do [LancarGastoViewModel].
+ * `ConfirmarGastoView.swift` do iOS (docs/telas-android.md §7.5 e
+ * docs/comprovante-android.md §8.3): lançar e editar gasto, com a miniatura
+ * do comprovante e o status da leitura. Tela cheia sem a barra de abas;
+ * "Cancelar" (e o Voltar do sistema) fecha sem perguntar. O estado inteiro é
+ * do [LancarGastoViewModel].
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ConfirmarGastoView(vm: LancarGastoViewModel, rotuloVoltar: String, aoVoltar: () -> Unit) {
+fun ConfirmarGastoView(
+    vm: LancarGastoViewModel,
+    rotuloVoltar: String,
+    aoVoltar: () -> Unit,
+    aoConcluir: () -> Unit = aoVoltar,
+) {
     val estado by vm.estado.collectAsState()
     val foco = LocalFocusManager.current
     val rascunho = estado.rascunho
+    var adicionando by remember { mutableStateOf(false) }
+    var opcoes by remember { mutableStateOf(false) }
+    val seletores = rememberSeletoresDeComprovante { vm.anexarPeloConfirmar(it) }
 
     // Salvou: o estado já foi zerado no ViewModel; a tela só fecha.
-    LaunchedEffect(estado.concluido) { if (estado.concluido) aoVoltar() }
+    LaunchedEffect(estado.concluido) { if (estado.concluido) aoConcluir() }
 
     Column(
         modifier = Modifier
@@ -139,7 +208,14 @@ fun ConfirmarGastoView(vm: LancarGastoViewModel, rotuloVoltar: String, aoVoltar:
                     .padding(bottom = Espaco.g)
                     .larguraLegivel(),
             ) {
-                Cabecalho(estado, aoMudarValor = { vm.mudarValor(it) })
+                Cabecalho(
+                    estado,
+                    aoMudarValor = { vm.mudarValor(it) },
+                    aoTocarMiniatura = {
+                        foco.clearFocus()
+                        if (estado.temComprovante) opcoes = true else adicionando = true
+                    },
+                )
 
                 rascunho.erroValor?.let { TextoAlerta(it) }
                 rascunho.aviso?.let { TextoAlerta(it) }
@@ -194,10 +270,32 @@ fun ConfirmarGastoView(vm: LancarGastoViewModel, rotuloVoltar: String, aoVoltar:
                         foco.clearFocus()
                         vm.salvar()
                     },
-                    enabled = rascunho.podeSalvar,
+                    enabled = estado.podeSalvar,
                     modifier = Modifier.larguraLegivel(),
                 )
             }
+        }
+    }
+
+    if (adicionando) {
+        DialogoAdicionarComprovante(seletores = seletores, aoFechar = { adicionando = false })
+    }
+    if (opcoes) {
+        DialogoOpcoesComprovante(
+            aoTrocar = { adicionando = true },
+            aoRemover = { vm.removerComprovante() },
+            aoFechar = { opcoes = false },
+        )
+    }
+    // A foto anexada aqui num gasto novo, antes de a pessoa responder sobre a
+    // leitura: a pergunta em folha. Fechar sem responder anexa sem ler.
+    if (estado.perguntandoConsentimento) {
+        ModalBottomSheet(
+            onDismissRequest = { vm.consentimentoSemResposta() },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = coresTema.fundo,
+        ) {
+            ConsentimentoLeituraView(aoResponder = { vm.responderConsentimento(it) })
         }
     }
 }
@@ -218,33 +316,33 @@ private fun BarraVoltar(rotulo: String, aoVoltar: () -> Unit) {
     }
 }
 
-/** Miniatura (a caixa vazia da câmera na fase 4), o status e o valor grande com "R$". */
+/** Miniatura do comprovante, o status (com a leitura) e o valor grande com "R$". */
 @Composable
-private fun Cabecalho(estado: EstadoLancarGasto, aoMudarValor: (String) -> Unit) {
+private fun Cabecalho(estado: EstadoLancarGasto, aoMudarValor: (String) -> Unit, aoTocarMiniatura: () -> Unit) {
     val escala = LocalDensity.current.fontScale
-    val largura = (52 * escala).dp
     val tamanhoValor = (38 * escala).sp
-    val forma = RoundedCornerShape(Raio.selo)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Espaco.m),
         modifier = Modifier.fillMaxWidth().padding(top = Espaco.p),
     ) {
-        // Fase 4: sem comprovante, a miniatura é decorativa (a fase 5 liga o toque).
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .width(largura)
-                .heightIn(min = largura * 1.3f)
-                .clip(forma)
-                .background(coresTema.superficie)
-                .border(0.5.dp, coresTema.borda, forma)
-                .clearAndSetSemantics { },
-        ) {
-            Icon(Icons.Filled.PhotoCamera, contentDescription = null, tint = coresTema.textoFraco)
-        }
+        Miniatura(estado, aoTocar = aoTocarMiniatura)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(textoStatusLancar(estado.editando), fontSize = 15.sp, color = coresTema.textoFraco)
+            // Região ao vivo (educada): o TalkBack anuncia "Lendo…" e "Lido do comprovante. Confira.".
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            ) {
+                if (estado.lendo) {
+                    CircularProgressIndicator(
+                        color = coresTema.textoFraco,
+                        strokeWidth = 1.5.dp,
+                        modifier = Modifier.size(12.dp),
+                    )
+                }
+                Text(textoStatusLancar(estado), fontSize = 15.sp, color = coresTema.textoFraco)
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val estilo = TextStyle(fontSize = tamanhoValor, fontWeight = FontWeight.Bold, color = coresTema.texto)
                 Text("R$", style = estilo, maxLines = 1, modifier = Modifier.clearAndSetSemantics { })
@@ -269,6 +367,46 @@ private fun Cabecalho(estado: EstadoLancarGasto, aoMudarValor: (String) -> Unit)
                         .semantics { contentDescription = "Valor em reais" },
                 )
             }
+        }
+    }
+}
+
+/**
+ * A miniatura 52 × 68 dp à esquerda do valor: a foto, o "doc" do PDF, a nota
+ * salva, ou a câmera vazia. Toque: "Adicionar comprovante" ou, com nota,
+ * "Trocar/Remover". A foto do servidor (nota já enviada) chega na tarefa 5c.
+ */
+@Composable
+private fun Miniatura(estado: EstadoLancarGasto, aoTocar: () -> Unit) {
+    val escala = LocalDensity.current.fontScale
+    val largura = (52 * escala).dp
+    val forma = RoundedCornerShape(Raio.selo)
+    val imagem = estado.miniatura
+    val rotulo = rotuloMiniatura(estado)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .width(largura)
+            .heightIn(min = largura * 1.3f)
+            .clip(forma)
+            .background(if (estado.temComprovante) coresTema.superficie2 else coresTema.superficie)
+            .border(0.5.dp, coresTema.borda, forma)
+            .clickable(role = Role.Button, onClick = aoTocar)
+            .semantics { contentDescription = rotulo },
+    ) {
+        when {
+            imagem != null -> {
+                val bitmap = remember(imagem) { imagem.asImageBitmap() }
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize(),
+                )
+            }
+            estado.comprovanteEhPdf -> Icon(Icons.Filled.Description, contentDescription = null, tint = coresTema.textoFraco)
+            estado.temComprovante -> Icon(Icons.Outlined.Photo, contentDescription = null, tint = coresTema.textoFraco)
+            else -> Icon(Icons.Outlined.PhotoCamera, contentDescription = null, tint = coresTema.textoFraco)
         }
     }
 }

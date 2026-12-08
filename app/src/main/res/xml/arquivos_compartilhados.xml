@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- O que o FileProvider pode entregar a outro app: só os relatórios do
-     Fechar viagem, em cacheDir/relatorios/ (docs/telas-android.md §7.4).
+<!-- O que o FileProvider pode entregar a outro app: os relatórios do Fechar
+     viagem, em cacheDir/relatorios/ (docs/telas-android.md §7.4), e o arquivo
+     onde a câmera do sistema grava a foto do comprovante, em cacheDir/camera/
+     (docs/comprovante-android.md §7.4: lido, cifrado e apagado na hora).
      Nada de files/, do banco ou de outra pasta do cache. -->
 <paths>
     <cache-path name="relatorios" path="relatorios/" />
+    <cache-path name="camera" path="camera/" />
 </paths>
