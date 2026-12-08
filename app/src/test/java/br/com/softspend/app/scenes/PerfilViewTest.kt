@@ -106,12 +106,13 @@ class PerfilViewTest {
         fontScale: Float = 1f,
         consentimento: ConsentimentoEmMemoria = ConsentimentoEmMemoria(),
         avisos: BancadaDeAvisos? = null,
+        aoAbrirAtalho: () -> Unit = {},
     ): PerfilViewModel {
         val vm = PerfilViewModel(b.auth, b.tema, consentimento, avisos?.avisos)
         regra.setContent {
             SoftSpendTema {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-                    PerfilView(vm = vm, aoVoltar = {})
+                    PerfilView(vm = vm, aoVoltar = {}, aoAbrirAtalho = aoAbrirAtalho)
                 }
             }
         }
@@ -176,6 +177,15 @@ class PerfilViewTest {
         regra.onNode(hasText("Leitura automática (comprovante e fatura)") and isToggleable())
             .performScrollTo()
             .assertIsOn()
+    }
+
+    /** Fase 6b (§4.2): a linha "Atalho Registrar gasto" nas Preferências abre a ajuda. */
+    @Test fun linhaDoAtalhoAbreAAjuda() {
+        var abriu = 0
+        desenhar(logado(), aoAbrirAtalho = { abriu++ })
+
+        regra.onNodeWithText("Atalho Registrar gasto").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(1, abriu)
     }
 
     // region Avisos de diária (fase 6a, docs/open-finance-e-atalhos-android.md §3.3)

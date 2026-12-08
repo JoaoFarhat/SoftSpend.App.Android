@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- O atalho "Registrar gasto" do build debug: igual ao de src/main/res/xml/atalhos.xml,
+     com o targetPackage do applicationId de desenvolvimento (sufixo ".debug").
+     O targetClass continua o nome da classe (o namespace não muda). -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_atalho_registrar_gasto"
+        android:shortcutId="registrar_gasto"
+        android:shortcutLongLabel="@string/registrar_gasto_longo"
+        android:shortcutShortLabel="@string/registrar_gasto">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="br.com.softspend.app.scenes.RegistrarGastoActivity"
+            android:targetPackage="br.com.softspend.app.debug" />
+    </shortcut>
+</shortcuts>

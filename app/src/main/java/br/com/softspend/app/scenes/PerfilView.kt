@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.UnfoldMore
@@ -79,7 +80,7 @@ import br.com.softspend.app.viewmodels.PerfilViewModel
  * voltar); falhou, o alerta "Erro ao excluir conta" e a sessão continua.
  */
 @Composable
-fun PerfilView(vm: PerfilViewModel, aoVoltar: () -> Unit) {
+fun PerfilView(vm: PerfilViewModel, aoVoltar: () -> Unit, aoAbrirAtalho: () -> Unit = {}) {
     val estado by vm.estado.collectAsState()
     val abrirLink = LocalUriHandler.current
 
@@ -119,6 +120,9 @@ fun PerfilView(vm: PerfilViewModel, aoVoltar: () -> Unit) {
                         LinhaInterruptor("Avisos de diária", ligado = estado.avisosAtivos, aoMudar = vm::mudarAvisos)
                         Divisoria()
                     }
+                    // A ajuda do atalho (fase 6b), no lugar do "Apple Pay (atalho)" do iOS.
+                    LinhaNavegacao("Atalho Registrar gasto", aoTocar = aoAbrirAtalho)
+                    Divisoria()
                     LinhaInterruptor(
                         titulo = "Leitura automática (comprovante e fatura)",
                         ligado = estado.leituraAutomatica,
@@ -438,6 +442,27 @@ private fun LinhaTema(tema: PreferenciaTema, aoEscolher: (PreferenciaTema) -> Un
                 )
             }
         }
+    }
+}
+
+/** Uma linha que abre outra tela do app (o `NavigationLink` do iOS): seta para a direita. */
+@Composable
+private fun LinhaNavegacao(titulo: String, aoTocar: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 50.dp)
+            .clickable(role = Role.Button, onClick = aoTocar)
+            .padding(horizontal = Espaco.g),
+    ) {
+        Text(titulo, fontSize = 17.sp, color = coresTema.texto, modifier = Modifier.weight(1f))
+        Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = coresTema.textoFraco,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 

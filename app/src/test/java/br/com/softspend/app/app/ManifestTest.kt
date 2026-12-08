@@ -107,6 +107,70 @@ class ManifestTest {
         assertTrue(provedor.grantUriPermissions)
     }
 
+    // region Atalho "Registrar gasto" (fase 6b, docs/open-finance-e-atalhos-android.md §4.6)
+
+    private val androidNs = "http://schemas.android.com/apk/res/android"
+
+    private fun elementos(xml: File, tag: String): List<Element> {
+        val documento = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder().parse(xml)
+        val nos = documento.getElementsByTagName(tag)
+        return (0 until nos.length).map { nos.item(it) as Element }
+    }
+
+    /** O formulário rápido não é exportado: outro app do celular não o abre. */
+    @Test fun formularioRapidoNaoExportado() {
+        val contexto = RuntimeEnvironment.getApplication()
+        val info = contexto.packageManager.getActivityInfo(
+            android.content.ComponentName(contexto, "br.com.softspend.app.scenes.RegistrarGastoActivity"),
+            0,
+        )
+        assertFalse(info.exported)
+
+        val atividade = elementos(File("src/main/AndroidManifest.xml"), "activity")
+            .single { it.getAttributeNS(androidNs, "name") == ".scenes.RegistrarGastoActivity" }
+        assertEquals("false", atividade.getAttributeNS(androidNs, "exported"))
+        assertTrue(atividade.hasAttributeNS(androidNs, "taskAffinity"))
+        assertEquals("", atividade.getAttributeNS(androidNs, "taskAffinity"))
+        assertEquals("true", atividade.getAttributeNS(androidNs, "excludeFromRecents"))
+        // Sem intent-filter: nada de fora chega a ela.
+        assertEquals(0, atividade.getElementsByTagName("intent-filter").length)
+    }
+
+    /** O atalho estático do ícone está no MainActivity e aponta para o formulário, sem extra nenhum. */
+    @Test fun atalhoEstaticoApontaParaOFormulario() {
+        val contexto = RuntimeEnvironment.getApplication()
+        val principal = contexto.packageManager.getActivityInfo(
+            android.content.ComponentName(contexto, MainActivity::class.java),
+            PackageManager.GET_META_DATA,
+        )
+        assertTrue(principal.metaData?.containsKey("android.app.shortcuts") == true)
+
+        val pacotes = mapOf(
+            "src/main/res/xml/atalhos.xml" to "br.com.softspend.app",
+            "src/debug/res/xml/atalhos.xml" to "br.com.softspend.app.debug",
+        )
+        for ((caminho, pacote) in pacotes) {
+            val xml = File(caminho)
+            val intent = elementos(xml, "intent").single()
+            assertEquals(caminho, "br.com.softspend.app.scenes.RegistrarGastoActivity", intent.getAttributeNS(androidNs, "targetClass"))
+            assertEquals(caminho, pacote, intent.getAttributeNS(androidNs, "targetPackage"))
+            assertEquals(caminho, 0, elementos(xml, "extra").size)
+            assertEquals(caminho, "registrar_gasto", elementos(xml, "shortcut").single().getAttributeNS(androidNs, "shortcutId"))
+        }
+    }
+
+    /** O bloco das Configurações rápidas: só o sistema liga (BIND_QUICK_SETTINGS_TILE). */
+    @Test fun blocoDasConfiguracoesRapidasSoOSistemaLiga() {
+        val contexto = RuntimeEnvironment.getApplication()
+        val servico = contexto.packageManager.getServiceInfo(
+            android.content.ComponentName(contexto, RegistrarGastoTile::class.java),
+            0,
+        )
+        assertEquals("android.permission.BIND_QUICK_SETTINGS_TILE", servico.permission)
+    }
+
+    // endregion
+
     /**
      * O que o `FileProvider` entrega: só `cacheDir/relatorios/` e `cacheDir/camera/`
      * (a câmera do sistema, §7.4) — nada de `files/`, `no_backup/`, banco ou outro canto.

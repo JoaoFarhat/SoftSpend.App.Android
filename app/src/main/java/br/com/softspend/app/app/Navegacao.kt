@@ -45,6 +45,7 @@ import androidx.navigation.navigation
 import br.com.softspend.app.componentes.DialogoDeErro
 import br.com.softspend.app.componentes.larguraLegivel
 import br.com.softspend.app.models.textoAlteracoesAguardando
+import br.com.softspend.app.scenes.ComoUsarAtalhoView
 import br.com.softspend.app.scenes.DetalheGastoView
 import br.com.softspend.app.scenes.DetalheViagemView
 import br.com.softspend.app.scenes.FecharViagemView
@@ -100,6 +101,9 @@ object Rotas {
     const val FECHAR_VIAGEM = "fechar_viagem/{cicloId}"
     /** "Importar fatura do cartão" do menu da viagem: tela cheia, sem a barra de abas. */
     const val IMPORTAR_FATURA = "importar_fatura/{cicloId}"
+
+    /** A ajuda do atalho "Registrar gasto" (fase 6b), aberta pelo Perfil. */
+    const val COMO_USAR_ATALHO = "como_usar_atalho"
 
     /** Grafos das abas (uma pilha por aba). */
     const val ABA_INICIO = "aba_inicio"
@@ -418,7 +422,11 @@ private fun NavGraphBuilder.telasCompartilhadas(
     }
     composable(Rotas.PERFIL) {
         val vm: PerfilViewModel = viewModel(factory = fabrica)
-        PerfilView(vm = vm, aoVoltar = voltar)
+        PerfilView(vm = vm, aoVoltar = voltar, aoAbrirAtalho = { irPara(Rotas.COMO_USAR_ATALHO) })
+    }
+    // A ajuda do atalho "Registrar gasto" (fase 6b), aberta pelo Perfil.
+    composable(Rotas.COMO_USAR_ATALHO) {
+        ComoUsarAtalhoView(aoVoltar = voltar)
     }
 }
 
