@@ -7,9 +7,35 @@ plugins {
     alias(libs.plugins.room)
 }
 
+// Chave de envio da Play Store, nunca no Git: variável de ambiente ou entrada
+// no `~/.gradle/gradle.properties` (o README explica como gerar a chave). Sem
+// as quatro definidas, o release segue com a chave de debug para o CI compilar
+// — a loja só aceita o app assinado com a de envio.
+val chaveDeEnvio = listOf(
+    "SOFTSPEND_UPLOAD_KEYSTORE",
+    "SOFTSPEND_UPLOAD_KEYSTORE_SENHA",
+    "SOFTSPEND_UPLOAD_KEY_ALIAS",
+    "SOFTSPEND_UPLOAD_KEY_SENHA",
+).associateWith { (System.getenv(it) ?: findProperty(it)?.toString())?.takeIf(String::isNotBlank) }
+val chaveDeEnvioCompleta = chaveDeEnvio.values.all { it != null }
+if (!chaveDeEnvioCompleta && chaveDeEnvio.values.any { it != null }) {
+    logger.warn("Assinatura do release incompleta, faltam: ${chaveDeEnvio.filterValues { it == null }.keys}. O release sai com a chave de debug.")
+}
+
 android {
     namespace = "br.com.softspend.app"
     compileSdk = 36
+
+    signingConfigs {
+        if (chaveDeEnvioCompleta) {
+            create("release") {
+                storeFile = file(requireNotNull(chaveDeEnvio["SOFTSPEND_UPLOAD_KEYSTORE"]))
+                storePassword = chaveDeEnvio["SOFTSPEND_UPLOAD_KEYSTORE_SENHA"]
+                keyAlias = chaveDeEnvio["SOFTSPEND_UPLOAD_KEY_ALIAS"]
+                keyPassword = chaveDeEnvio["SOFTSPEND_UPLOAD_KEY_SENHA"]
+            }
+        }
+    }
 
     defaultConfig {
         applicationId = "br.com.softspend.app"
@@ -32,8 +58,9 @@ android {
             buildConfigField("String", "BASE_URL", "\"https://softspend.com.br\"")
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Sem chave de release ainda: assina com a de debug só para o build sair.
-            signingConfig = signingConfigs.getByName("debug")
+            // Sem as quatro SOFTSPEND_UPLOAD_* definidas, assina com a de debug
+            // só para o build sair (CI e desenvolvimento).
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 
