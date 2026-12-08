@@ -496,6 +496,24 @@ Porta de `ImportarFaturaViewModel.swift`, com o mesmo `Etapa`: `Escolhendo`, `Co
   "{resumo}\n\nOs gastos novos aparecem na viagem com os outros; o selo "Na fatura" confirma o vínculo." + "Fechar". `Erro`:
   "Não foi dessa vez" / mensagem + "Escolher outro arquivo" e "Fechar".
 
+### 9.4 Decidido na 5d
+
+- **Depois do `POST /api/faturas` nada vira "erro".** Conciliar, aplicar os selos, desvincular e confirmar que falham
+  só vão para o log (pela classe da exceção) e a tela termina em "Fatura importada", como os `try?` do iOS. Mostrar
+  "Não foi dessa vez" com a fatura já gravada levaria a pessoa a importar de novo e duplicar os gastos.
+- **A resposta da fatura gravada só exige o `id`.** Em `CreditCardBillDetailResponse` e `CreditCardTransactionResponse`
+  os campos que a tela não usa são opcionais e as datas ficam como texto: um formato inesperado ali não pode derrubar
+  o "Importar" depois de o servidor gravar. O iOS decodifica esses campos com tipo fixo.
+- **A senha do PDF zera no começo de cada leitura** (e ao sair da tela): ela vai só naquela requisição, e na volta
+  do 422 o campo aparece vazio, com "Senha incorreta…". O iOS mantém o texto digitado no campo.
+- **`403 subscription_required` na leitura** volta à escolha com o `AVISO_ASSINATURA` da leitura do comprovante (D9),
+  numa faixa abaixo do texto. A frase própria da fatura entra junto com a tela de planos, na fase 8.
+- **"Selos nos gastos"** = gravar os campos `openFinance*` do gasto (`Repositorio.aplicarOpenFinanceStatus`), achando o
+  gasto pelo `backendId` em qualquer viagem, sem mexer no estado de envio. Paridade: o iOS também não mostra esse
+  selo em nenhuma tela de gasto; mostrar seria melhoria nova nos dois apps.
+- **Texto do `Pronto`:** em vez de "o selo "Na fatura" confirma o vínculo." (selo que nenhuma tela mostra), "o vínculo
+  com a fatura foi registrado.".
+
 ## 10. Compras sem viagem
 
 ### 10.1 A fila (`services/ComprasAguardandoViagem.kt`)

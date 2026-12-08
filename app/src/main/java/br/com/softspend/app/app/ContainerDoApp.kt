@@ -12,6 +12,7 @@ import br.com.softspend.app.models.SoftSpendDatabase
 import br.com.softspend.app.network.ListasAPI
 import br.com.softspend.app.network.NetworkManager
 import br.com.softspend.app.services.AplicarLeitura
+import br.com.softspend.app.services.ArquivoFatura
 import br.com.softspend.app.services.AuthService
 import br.com.softspend.app.services.ComprasAguardandoViagem
 import br.com.softspend.app.services.Consentimento
@@ -29,6 +30,7 @@ import br.com.softspend.app.viewmodels.AbasViewModel
 import br.com.softspend.app.viewmodels.DetalheGastoViewModel
 import br.com.softspend.app.viewmodels.DetalheViagemViewModel
 import br.com.softspend.app.viewmodels.FecharViagemViewModel
+import br.com.softspend.app.viewmodels.ImportarFaturaViewModel
 import br.com.softspend.app.viewmodels.InicioViewModel
 import br.com.softspend.app.viewmodels.LancarGastoViewModel
 import br.com.softspend.app.viewmodels.NovaViagemViewModel
@@ -36,7 +38,9 @@ import br.com.softspend.app.viewmodels.PerfilViewModel
 import br.com.softspend.app.viewmodels.TodosGastosViewModel
 import br.com.softspend.app.viewmodels.ViagensViewModel
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -64,6 +68,8 @@ class ContainerDoApp(
     val filaCompras: ComprasAguardandoViagem? = null,
     /** A resposta à leitura automática (fase 5b): o Lançar pergunta, o Perfil liga e desliga. */
     val consentimento: Consentimento = ConsentimentoSalvo(contexto),
+    /** Escopo que vive o app inteiro: o "Importar" da fatura roda aqui (D7), não no da tela. */
+    private val escopoDoApp: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) {
     private var bancoCache: SoftSpendDatabase? = null
     var semEspacoNoDisco: Boolean = false
@@ -159,6 +165,8 @@ class ContainerDoApp(
                     ) as T
                 modelClass.isAssignableFrom(PerfilViewModel::class.java) ->
                     PerfilViewModel(authService, guardaTema, consentimento) as T
+                modelClass.isAssignableFrom(ImportarFaturaViewModel::class.java) ->
+                    importarFatura(repositorio, extras.createSavedStateHandle()) as T
                 else -> throw IllegalArgumentException("ViewModel desconhecido: $modelClass")
             }
         }
@@ -212,6 +220,25 @@ class ContainerDoApp(
             abrirArquivo = { uri -> withContext(Dispatchers.IO) { NotaFiscal.abrir(resolvedor, uri) } },
             baixarFoto = ::baixarFotoDoServidor,
             trabalho = Dispatchers.IO,
+        )
+    }
+
+    /**
+     * "Importar fatura do cartão" (fase 5d, §9): o sync roda no escopo do
+     * `SyncManager` (a tela só espera) e o "Importar" no [escopoDoApp] (D7:
+     * sair da tela não o cancela). O arquivo é lido fora da thread principal.
+     */
+    private fun importarFatura(repositorio: RepositorioViagens, salvo: SavedStateHandle): ImportarFaturaViewModel {
+        val resolvedor = contexto.contentResolver
+        return ImportarFaturaViewModel(
+            repositorio = repositorio,
+            api = authService.apiDeFatura ?: throw IllegalStateException("O AuthService não expõe as rotas da fatura"),
+            sincronizar = { syncManager.pedirSync(forcar = true) },
+            consentimento = consentimento,
+            escopoDoApp = escopoDoApp,
+            salvo = salvo,
+            hoje = { relogio.hoje.value },
+            abrirArquivo = { uri -> withContext(Dispatchers.IO) { ArquivoFatura.abrir(resolvedor, uri) } },
         )
     }
 

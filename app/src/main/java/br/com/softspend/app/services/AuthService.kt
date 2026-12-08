@@ -120,6 +120,9 @@ class AuthService(
     /** A leitura por IA do comprovante (`POST /gastos/extrair`, fase 5). Em
      *  produção é o mesmo `NetworkManager`; `null` nos testes. */
     val apiDeExtracao: ExtracaoAPI? = null,
+    /** A importação de fatura por arquivo (`/api/faturas`, fase 5d). Em
+     *  produção é o mesmo `NetworkManager`; `null` nos testes. */
+    val apiDeFatura: br.com.softspend.app.network.FaturaApi? = null,
 ) {
     private val _estado = MutableStateFlow(EstadoAutenticacao())
     val estado: StateFlow<EstadoAutenticacao> = _estado.asStateFlow()
@@ -405,6 +408,7 @@ class AuthService(
                 escopo = escopo,
                 apagarRelatorios = { PastaDeRelatorios.apagarTodos(contexto.cacheDir) },
                 apiDeExtracao = rede,
+                apiDeFatura = rede,
             )
             return auth
         }

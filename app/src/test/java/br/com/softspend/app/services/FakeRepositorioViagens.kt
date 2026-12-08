@@ -122,6 +122,29 @@ internal class FakeRepositorioViagens : Repositorio {
     }
 
     override suspend fun lerComprovante(gastoId: UUID): ResultadoLeitura? = leituraDoComprovante
+
+    /** O selo do Open Finance aplicado por `backendId` (o último ganha), como o `GastosDia` do iOS guardaria. */
+    data class SeloOpenFinance(val status: String, val matchBackendId: Long?, val confirmado: Boolean)
+    val selosOpenFinance = mutableMapOf<Long, SeloOpenFinance>()
+
+    /** `backendId`s que existem "no aparelho" (o teste põe os dos gastos já lançados). */
+    val backendIdsLocais = mutableSetOf<Long>()
+
+    override suspend fun aplicarOpenFinanceStatus(
+        gastoBackendId: Long,
+        status: String?,
+        match: br.com.softspend.app.models.ExpenseTransactionMatchResponse?,
+    ): Boolean {
+        val existe = gastoBackendId in backendIdsLocais ||
+            viagens.value.any { v -> v.dias.any { d -> d.gastos.any { it.backendId == gastoBackendId } } }
+        if (!existe) return false
+        selosOpenFinance[gastoBackendId] = SeloOpenFinance(
+            status = status ?: br.com.softspend.app.models.GastosDia.OPEN_FINANCE_STATUS_PADRAO,
+            matchBackendId = match?.id,
+            confirmado = match?.confirmedByUser ?: false,
+        )
+        return true
+    }
     override suspend fun editarGasto(gastoId: UUID, diaId: UUID, titulo: String, valor: BigDecimal, categoria: Categoria) {
         segurarEscrita?.await()
         falharSePreciso()
