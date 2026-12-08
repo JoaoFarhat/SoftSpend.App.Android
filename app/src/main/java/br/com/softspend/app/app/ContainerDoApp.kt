@@ -10,6 +10,7 @@ import androidx.lifecycle.viewmodel.CreationExtras
 import br.com.softspend.app.models.BancoLocal
 import br.com.softspend.app.models.SoftSpendDatabase
 import br.com.softspend.app.network.ListasAPI
+import br.com.softspend.app.network.NetworkManager
 import br.com.softspend.app.services.AplicarLeitura
 import br.com.softspend.app.services.AuthService
 import br.com.softspend.app.services.ComprasAguardandoViagem
@@ -34,11 +35,13 @@ import br.com.softspend.app.viewmodels.NovaViagemViewModel
 import br.com.softspend.app.viewmodels.PerfilViewModel
 import br.com.softspend.app.viewmodels.TodosGastosViewModel
 import br.com.softspend.app.viewmodels.ViagensViewModel
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import okhttp3.Request
 
 /**
  * O grafo de serviços das telas (docs/telas-android.md §4): sem Hilt/Koin,
@@ -138,7 +141,7 @@ class ContainerDoApp(
                 modelClass.isAssignableFrom(LancarGastoViewModel::class.java) ->
                     lancarGasto(repositorio, extras.createSavedStateHandle()) as T
                 modelClass.isAssignableFrom(DetalheGastoViewModel::class.java) ->
-                    DetalheGastoViewModel(repositorio, extras.createSavedStateHandle()) as T
+                    detalheGasto(repositorio, extras.createSavedStateHandle()) as T
                 modelClass.isAssignableFrom(TodosGastosViewModel::class.java) ->
                     TodosGastosViewModel(repositorio, relogio, extras.createSavedStateHandle()) as T
                 modelClass.isAssignableFrom(DetalheViagemViewModel::class.java) ->
@@ -189,7 +192,43 @@ class ContainerDoApp(
                         ?.let { NotaFiscal.decodificar(it.bytes) }
                 }
             },
+            baixarMiniatura = { url -> baixarFotoDoServidor(url)?.let { NotaFiscal.decodificar(it) } },
             trabalho = Dispatchers.IO,
         )
+    }
+
+    /**
+     * O Detalhe com o comprovante (fase 5c, §8.4): a nota local abre pela
+     * `lerComprovante`; a foto do servidor baixa pelo cliente OkHttp comum,
+     * **sem** cabeçalho de autorização (o `AsyncImage` do iOS também não manda
+     * token). Arquivo, nota e download rodam fora da thread principal.
+     */
+    private fun detalheGasto(repositorio: RepositorioViagens, salvo: SavedStateHandle): DetalheGastoViewModel {
+        val resolvedor = contexto.contentResolver
+        return DetalheGastoViewModel(
+            repositorio = repositorio,
+            salvo = salvo,
+            lerNotaSalva = { gastoId -> withContext(Dispatchers.IO) { repositorio.lerComprovante(gastoId) } },
+            abrirArquivo = { uri -> withContext(Dispatchers.IO) { NotaFiscal.abrir(resolvedor, uri) } },
+            baixarFoto = ::baixarFotoDoServidor,
+            trabalho = Dispatchers.IO,
+        )
+    }
+
+    /** O cliente das fotos do servidor: o mesmo pool do `NetworkManager`, sem autenticação. */
+    private val clienteFotos = NetworkManager.clientePadrao(leitura = 8.seconds, total = 60.seconds)
+
+    /**
+     * Baixa a `comprovanteUrl` sem cabeçalho de autorização (paridade com o
+     * `AsyncImage` do iOS). A URL nunca vai para log. `null` = falhou.
+     */
+    private suspend fun baixarFotoDoServidor(url: String): ByteArray? = withContext(Dispatchers.IO) {
+        try {
+            clienteFotos.newCall(Request.Builder().url(url).get().build()).execute().use { resposta ->
+                if (resposta.isSuccessful) resposta.body?.bytes() else null
+            }
+        } catch (e: Exception) {
+            null
+        }
     }
 }

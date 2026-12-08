@@ -171,9 +171,12 @@ internal fun gastoDeTeste(
     diaId: UUID,
     criadoEm: Instant = Instant.parse("2026-07-21T16:42:00Z"),
     comComprovante: Boolean = true,
+    comprovantePdf: Boolean = false,
+    comprovanteUrl: String? = null,
     syncStatus: SyncStatus = SyncStatus.SYNCED,
 ) = br.com.softspend.app.models.Gasto(
     id = UUID.randomUUID(), backendId = null, diaId = diaId, titulo = titulo, valor = valor,
     categoria = Categoria.ALIMENTACAO, criadoEm = criadoEm, syncStatus = syncStatus, syncError = null,
     comprovanteAnexado = comComprovante, syncErrorDaViagem = null,
+    comprovantePdf = comprovantePdf, comprovanteUrl = comprovanteUrl,
 )
