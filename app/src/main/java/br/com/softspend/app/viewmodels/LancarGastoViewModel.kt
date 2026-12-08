@@ -2,6 +2,7 @@ package br.com.softspend.app.viewmodels
 
 import android.graphics.Bitmap
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -19,6 +20,7 @@ import br.com.softspend.app.services.ComprovanteParaGravar
 import br.com.softspend.app.services.Consentimento
 import br.com.softspend.app.services.ConsentimentoEmMemoria
 import br.com.softspend.app.services.ErroDeComprovante
+import br.com.softspend.app.services.AvisosDeDiaria
 import br.com.softspend.app.services.ErroSemEspaco
 import br.com.softspend.app.services.FalhaComprovante
 import br.com.softspend.app.services.LeituraComprovante
@@ -38,6 +40,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -128,8 +131,10 @@ data class EstadoLancarGasto(
  */
 class LancarGastoViewModel(
     private val repositorio: Repositorio,
-    relogio: RelogioDoDia,
+    private val relogio: RelogioDoDia,
     private val salvo: SavedStateHandle,
+    /** O aviso de diária (fase 6a); `null` nos testes que não o usam. */
+    private val avisos: AvisosDeDiaria? = null,
     /** A resposta da pessoa à leitura automática (§5.4). */
     private val consentimento: Consentimento = ConsentimentoEmMemoria(),
     /** A leitura do comprovante (o `LeituraComprovante.ler`); `null` = sem leitura. */
@@ -324,6 +329,7 @@ class LancarGastoViewModel(
                 return@launch
             }
             limparSalvo()
+            avisarSeForDeHoje(diaId)
             _estado.update { it.copy(rascunho = it.rascunho.copy(salvando = false), concluido = true) }
         }
     }
@@ -422,6 +428,27 @@ class LancarGastoViewModel(
             val bytes = codificar(nota.imagem)
                 ?: throw ErroDeComprovante.FalhaAoProteger(IllegalStateException("foto não codificou"))
             ComprovanteParaGravar(bytes, NotaFiscal.MIME_JPEG)
+        }
+    }
+
+    /**
+     * O aviso de diária (docs/open-finance-e-atalhos-android.md §3.2): só
+     * quando o dia do gasto é hoje, com a viagem relida do repositório
+     * **depois** da gravação. Falha aqui não desfaz nem esconde o salvamento.
+     */
+    private suspend fun avisarSeForDeHoje(diaId: UUID) {
+        val avisos = avisos ?: return
+        val id = cicloId ?: return
+        try {
+            val hoje = relogio.hoje.value
+            val viagem = repositorio.observarViagem(id).first() ?: return
+            if (viagem.dias.firstOrNull { it.id == diaId }?.data != hoje) return
+            avisos.verificar(viagem, hoje)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Sem texto do gasto no log.
+            Log.w(TAG, "aviso de diária: falhou (${e::class.simpleName})")
         }
     }
 
@@ -541,6 +568,7 @@ class LancarGastoViewModel(
 
         /** O maior lado da miniatura do Confirmar (52 × 68 dp; folga para telas densas). */
         const val LADO_MINIATURA = 320
+        private const val TAG = "LancarGasto"
 
         private const val K_TITULO = "rascunho_titulo"
         private const val K_VALOR = "rascunho_valor"

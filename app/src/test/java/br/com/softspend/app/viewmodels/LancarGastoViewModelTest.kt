@@ -4,6 +4,7 @@ import androidx.lifecycle.SavedStateHandle
 import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.FaixaDiaria
 import br.com.softspend.app.models.Viagem
+import br.com.softspend.app.services.BancadaDeAvisos
 import br.com.softspend.app.services.ErroSemEspaco
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.RelogioDoDia
@@ -16,6 +17,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -266,6 +268,76 @@ class LancarGastoViewModelTest {
         val dias = lancar(viagem).estado.value.dias
         assertEquals(listOf(d(1), d(2), d(3)), dias.map { it.data })
         assertEquals(doServidor.id, dias[1].id)
+    }
+
+    // endregion
+
+    // region Aviso de diária (fase 6a, docs/open-finance-e-atalhos-android.md §3.2)
+
+    private fun comAvisos(viagem: Viagem, avisos: BancadaDeAvisos, gastoId: UUID? = null): LancarGastoViewModel {
+        repo.viagens.value = listOf(viagem)
+        repo.refletirGastosCriados = true
+        val salvo = SavedStateHandle()
+        salvo[LancarGastoViewModel.ARG_CICLO_ID] = viagem.id.toString()
+        gastoId?.let { salvo[LancarGastoViewModel.ARG_GASTO_ID] = it.toString() }
+        return LancarGastoViewModel(repo, relogio, salvo, avisos.avisos).also { scheduler.advanceUntilIdle() }
+    }
+
+    private fun bancadaDeAvisos() = BancadaDeAvisos(CoroutineScope(StandardTestDispatcher(scheduler)))
+
+    @Test fun salvarGastoDeHojeQueChegaA80PorCentoAvisa() {
+        val avisos = bancadaDeAvisos()
+        val vm = comAvisos(viagemComGastoHoje(), avisos)
+        preencher(vm, titulo = "Jantar", valor = "300") // 100 + 300 = 400 de 450
+        vm.salvar()
+        scheduler.advanceUntilIdle()
+
+        assertTrue(vm.estado.value.concluido)
+        val (_, conteudo) = avisos.notificador.enviadas.single()
+        assertEquals("Você usou 80% da diária de hoje", conteudo.titulo)
+        assertEquals("Ainda dá para gastar R$ 50,00 em Cuiabá.", conteudo.corpo)
+    }
+
+    @Test fun salvarGastoDeOntemNaoAvisa() {
+        val avisos = bancadaDeAvisos()
+        val viagem = viagemComGastoHoje()
+        val vm = comAvisos(viagem, avisos)
+        preencher(vm, titulo = "Jantar", valor = "400")
+        vm.escolherDia(viagem.dias.first { it.data == d(4) }.id)
+        vm.salvar()
+        scheduler.advanceUntilIdle()
+
+        assertTrue(vm.estado.value.concluido)
+        assertTrue(avisos.notificador.enviadas.isEmpty())
+        assertTrue(avisos.guarda.chaves.isEmpty())
+    }
+
+    @Test fun editarGastoDeHojeAvisaComAViagemRelida() {
+        val avisos = bancadaDeAvisos()
+        val base = viagemDeTeste(ida = d(1), volta = d(10))
+        val viagem = base.copy(
+            dias = base.dias.map { dia ->
+                if (dia.data == d(5)) dia.copy(gastos = listOf(gastoDeTeste(valor = dec("500"), diaId = dia.id))) else dia
+            },
+        )
+        val gasto = viagem.dias.first { it.data == d(5) }.gastos.single()
+        val vm = comAvisos(viagem, avisos, gastoId = gasto.id)
+        vm.mudarTitulo("Hotel")
+        vm.salvar()
+        scheduler.advanceUntilIdle()
+
+        val (_, conteudo) = avisos.notificador.enviadas.single()
+        assertEquals("Passou R$ 50,00 da diária", conteudo.titulo)
+    }
+
+    @Test fun falhaAoSalvarNaoAvisa() {
+        val avisos = bancadaDeAvisos()
+        val vm = comAvisos(viagemComGastoHoje(), avisos)
+        preencher(vm, valor = "300")
+        repo.erroNaProximaEscrita = IllegalStateException("qualquer")
+        vm.salvar()
+        scheduler.advanceUntilIdle()
+        assertTrue(avisos.notificador.enviadas.isEmpty())
     }
 
     // endregion

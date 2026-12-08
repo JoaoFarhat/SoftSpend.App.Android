@@ -105,6 +105,39 @@ class ApagarDadosLocaisTest {
         assertEquals(emptyList<String>(), cofre.nomes())
     }
 
+    /**
+     * Fase 6a (docs/open-finance-e-atalhos-android.md §3.3): as chaves dos
+     * avisos enviados e a marca "permissão já pedida" saem; a escolha
+     * "Avisos de diária" fica.
+     */
+    @Test fun apagaAsChavesDosAvisosEMantemAEscolha() = runTest {
+        val guarda = AvisosSalvos(contexto)
+        guarda.gravarAtivos(false)
+        guarda.registrar(setOf("80-c1-2025-07-21", "passou-c1-2025-07-21"))
+        guarda.permissaoPedida = true
+
+        ApagarDadosLocais.apagar("u1", contexto, CofreEmMemoria()) { aberturaNoArquivo() }
+
+        val depois = AvisosSalvos(contexto)
+        assertTrue(depois.avisados().isEmpty())
+        assertFalse(depois.permissaoPedida)
+        assertFalse("a escolha do interruptor fica", depois.ativos.value)
+        assertEquals(
+            setOf(AvisoDiaria.CHAVE_ATIVOS),
+            contexto.getSharedPreferences(AvisosSalvos.ARQUIVO, Context.MODE_PRIVATE).all.keys,
+        )
+    }
+
+    /** Sem escolha gravada, nada é criado (continua "ausente = ligada"). */
+    @Test fun semEscolhaDosAvisosNaoGravaNada() = runTest {
+        AvisosSalvos(contexto).registrar(setOf("80-c1-2025-07-21"))
+
+        ApagarDadosLocais.apagar("u1", contexto, CofreEmMemoria()) { aberturaNoArquivo() }
+
+        assertEquals(emptyMap<String, Any>(), contexto.getSharedPreferences(AvisosSalvos.ARQUIVO, Context.MODE_PRIVATE).all)
+        assertTrue(AvisosSalvos(contexto).ativos.value)
+    }
+
     /** Correção (3) da revisão da 2c: os relatórios exportados (dado financeiro) saem junto (§7.4). */
     @Test fun apagaOsRelatoriosExportados() = runTest {
         val relatorio = PastaDeRelatorios.gravar(contexto.cacheDir, "relatorio_Cuiaba.pdf", byteArrayOf(1, 2, 3))

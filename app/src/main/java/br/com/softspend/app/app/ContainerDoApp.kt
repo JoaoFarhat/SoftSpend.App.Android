@@ -14,6 +14,7 @@ import br.com.softspend.app.network.NetworkManager
 import br.com.softspend.app.services.AplicarLeitura
 import br.com.softspend.app.services.ArquivoFatura
 import br.com.softspend.app.services.AuthService
+import br.com.softspend.app.services.AvisosDeDiaria
 import br.com.softspend.app.services.ComprasAguardandoViagem
 import br.com.softspend.app.services.Consentimento
 import br.com.softspend.app.services.ConsentimentoSalvo
@@ -70,6 +71,8 @@ class ContainerDoApp(
     val consentimento: Consentimento = ConsentimentoSalvo(contexto),
     /** Escopo que vive o app inteiro: o "Importar" da fatura roda aqui (D7), não no da tela. */
     private val escopoDoApp: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+    /** O aviso de diária (fase 6a); `null` nos testes que não o usam. */
+    val avisos: AvisosDeDiaria? = null,
 ) {
     private var bancoCache: SoftSpendDatabase? = null
     var semEspacoNoDisco: Boolean = false
@@ -164,7 +167,7 @@ class ContainerDoApp(
                         salvo = extras.createSavedStateHandle(),
                     ) as T
                 modelClass.isAssignableFrom(PerfilViewModel::class.java) ->
-                    PerfilViewModel(authService, guardaTema, consentimento) as T
+                    PerfilViewModel(authService, guardaTema, consentimento, avisos) as T
                 modelClass.isAssignableFrom(ImportarFaturaViewModel::class.java) ->
                     importarFatura(repositorio, extras.createSavedStateHandle()) as T
                 else -> throw IllegalArgumentException("ViewModel desconhecido: $modelClass")
@@ -191,6 +194,7 @@ class ContainerDoApp(
             repositorio = repositorio,
             relogio = relogio,
             salvo = salvo,
+            avisos = avisos,
             consentimento = consentimento,
             lerComprovante = ler,
             abrirArquivo = { uri -> withContext(Dispatchers.IO) { NotaFiscal.abrir(resolvedor, uri) } },

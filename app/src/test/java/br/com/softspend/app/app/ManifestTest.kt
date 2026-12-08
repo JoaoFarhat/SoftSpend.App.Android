@@ -16,8 +16,9 @@ import org.robolectric.annotation.Config
 
 /**
  * O manifesto final só pode pedir INTERNET, ACCESS_NETWORK_STATE (a consulta
- * de conectividade do `MonitorDeRede`, fase 3c) e CAMERA (o comprovante, fase
- * 5b — com a câmera opcional), e fica com o backup desligado
+ * de conectividade do `MonitorDeRede`, fase 3c), CAMERA (o comprovante, fase
+ * 5b — com a câmera opcional) e POST_NOTIFICATIONS (o aviso de diária, fase
+ * 6a), e fica com o backup desligado
  * (`allowBackup="false"` + regras de extração vazias). O manifesto lido aqui é
  * o mesclado: o CameraX e o ML Kit não podem trazer permissão nenhuma.
  */
@@ -38,11 +39,13 @@ class ManifestTest {
             .filterNot { it.endsWith(".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION") }
             .toSet()
 
+        // POST_NOTIFICATIONS: o aviso de diária (fase 6a). Nenhuma outra entra.
         assertEquals(
             setOf(
                 "android.permission.INTERNET",
                 "android.permission.ACCESS_NETWORK_STATE",
                 "android.permission.CAMERA",
+                "android.permission.POST_NOTIFICATIONS",
             ),
             pedidas,
         )
@@ -68,6 +71,15 @@ class ManifestTest {
 
         assertEquals("false", recursos["android.hardware.camera"])
         assertEquals("false", recursos["android.hardware.camera.autofocus"])
+    }
+
+    /** O canal dos avisos é criado na abertura do app (sem canal, a notificação não aparece). */
+    @Test fun canalDosAvisosCriadoNaAbertura() {
+        val contexto = RuntimeEnvironment.getApplication()
+        val canal = contexto.getSystemService(android.app.NotificationManager::class.java)
+            .getNotificationChannel(br.com.softspend.app.services.NotificacoesDoAparelho.CANAL)
+        assertEquals("Avisos de diária", canal.name.toString())
+        assertEquals(android.app.NotificationManager.IMPORTANCE_DEFAULT, canal.importance)
     }
 
     @Test fun backupDesligado() {

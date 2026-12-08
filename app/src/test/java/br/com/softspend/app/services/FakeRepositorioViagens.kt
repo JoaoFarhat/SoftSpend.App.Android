@@ -98,7 +98,16 @@ internal class FakeRepositorioViagens : Repositorio {
         falharSePreciso()
         gastosGravados += GastoGravado(null, diaId, titulo, valor, categoria, criadoEm)
         if (comprovante != null) comprovantesAnexados += gastosGravados.size.toString() to comprovante.mime
+        if (refletirGastosCriados) {
+            val novo = gastoDeTeste(titulo = titulo, valor = valor, diaId = diaId)
+            viagens.value = viagens.value.map { v ->
+                v.copy(dias = v.dias.map { d -> if (d.id == diaId) d.copy(gastos = d.gastos + novo) else d })
+            }
+        }
     }
+
+    /** Com `true`, o gasto criado aparece na viagem emitida (como o banco de verdade faria). */
+    var refletirGastosCriados = false
 
     /** Notas anexadas (id do gasto ou a posição do gasto criado, mime) e removidas. */
     val comprovantesAnexados = mutableListOf<Pair<String, String>>()

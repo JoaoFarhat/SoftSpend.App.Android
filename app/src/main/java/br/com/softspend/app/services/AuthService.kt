@@ -2,6 +2,7 @@ package br.com.softspend.app.services
 
 import android.content.Context
 import android.util.Log
+import androidx.core.app.NotificationManagerCompat
 import br.com.softspend.app.models.AuthResponse
 import br.com.softspend.app.models.BancoLocal
 import br.com.softspend.app.models.LoginRequest
@@ -123,6 +124,8 @@ class AuthService(
     /** A importação de fatura por arquivo (`/api/faturas`, fase 5d). Em
      *  produção é o mesmo `NetworkManager`; `null` nos testes. */
     val apiDeFatura: br.com.softspend.app.network.FaturaApi? = null,
+    /** Tira da bandeja os avisos de diária (fase 6a) — toda saída de sessão chama. */
+    private val cancelarNotificacoes: () -> Unit = {},
 ) {
     private val _estado = MutableStateFlow(EstadoAutenticacao())
     val estado: StateFlow<EstadoAutenticacao> = _estado.asStateFlow()
@@ -213,6 +216,8 @@ class AuthService(
         usuario.apagar()
         // O relatório baixado tem dado financeiro da conta que saiu (§7.4).
         runCatching { apagarRelatorios() }
+        // Os avisos de diária têm valor de gasto: não ficam na bandeja de quem saiu.
+        runCatching { cancelarNotificacoes() }
         _estado.update { it.copy(usuarioAtual = null, autenticado = false) }
 
         if (revogandoNoServidor && refreshToken != null) {
@@ -409,6 +414,7 @@ class AuthService(
                 apagarRelatorios = { PastaDeRelatorios.apagarTodos(contexto.cacheDir) },
                 apiDeExtracao = rede,
                 apiDeFatura = rede,
+                cancelarNotificacoes = { NotificationManagerCompat.from(contexto).cancelAll() },
             )
             return auth
         }
