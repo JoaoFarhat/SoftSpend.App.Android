@@ -107,7 +107,11 @@ internal class FakeRepositorioViagens : Repositorio {
     /** O que [lerComprovante] devolve (a fase 5c troca). */
     var leituraDoComprovante: ResultadoLeitura? = null
 
+    /** Com valor, o próximo `anexarComprovante` falha com ele (a edição já gravou: `FalhaComprovante`). */
+    var erroAoAnexar: Exception? = null
+
     override suspend fun anexarComprovante(gastoId: UUID, bytes: ByteArray, mime: String) {
+        erroAoAnexar?.let { erroAoAnexar = null; throw it }
         falharSePreciso()
         comprovantesAnexados += gastoId.toString() to mime
     }

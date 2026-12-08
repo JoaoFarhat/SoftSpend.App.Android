@@ -1,6 +1,8 @@
 package br.com.softspend.app.app
 
 import android.content.Context
+import android.graphics.Bitmap
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.createSavedStateHandle
@@ -8,11 +10,17 @@ import androidx.lifecycle.viewmodel.CreationExtras
 import br.com.softspend.app.models.BancoLocal
 import br.com.softspend.app.models.SoftSpendDatabase
 import br.com.softspend.app.network.ListasAPI
+import br.com.softspend.app.services.AplicarLeitura
 import br.com.softspend.app.services.AuthService
 import br.com.softspend.app.services.ComprasAguardandoViagem
+import br.com.softspend.app.services.Consentimento
+import br.com.softspend.app.services.ConsentimentoSalvo
 import br.com.softspend.app.services.GuardaTema
+import br.com.softspend.app.services.LeituraComprovante
+import br.com.softspend.app.services.NotaFiscal
 import br.com.softspend.app.services.NotasCifradas
 import br.com.softspend.app.services.RelogioDoDia
+import br.com.softspend.app.services.ResultadoLeitura
 import br.com.softspend.app.services.RepositorioViagens
 import br.com.softspend.app.services.SyncManager
 import br.com.softspend.app.services.TemaSalvo
@@ -51,6 +59,8 @@ class ContainerDoApp(
     val notas: NotasCifradas? = null,
     /** A fila "sem viagem" (fase 5e); `null` nos testes que não a usam. */
     val filaCompras: ComprasAguardandoViagem? = null,
+    /** A resposta à leitura automática (fase 5b): o Lançar pergunta, o Perfil liga e desliga. */
+    val consentimento: Consentimento = ConsentimentoSalvo(contexto),
 ) {
     private var bancoCache: SoftSpendDatabase? = null
     var semEspacoNoDisco: Boolean = false
@@ -126,7 +136,7 @@ class ContainerDoApp(
                 modelClass.isAssignableFrom(NovaViagemViewModel::class.java) ->
                     NovaViagemViewModel(repositorio, relogio, extras.createSavedStateHandle()) as T
                 modelClass.isAssignableFrom(LancarGastoViewModel::class.java) ->
-                    LancarGastoViewModel(repositorio, relogio, extras.createSavedStateHandle()) as T
+                    lancarGasto(repositorio, extras.createSavedStateHandle()) as T
                 modelClass.isAssignableFrom(DetalheGastoViewModel::class.java) ->
                     DetalheGastoViewModel(repositorio, extras.createSavedStateHandle()) as T
                 modelClass.isAssignableFrom(TodosGastosViewModel::class.java) ->
@@ -145,8 +155,41 @@ class ContainerDoApp(
                         salvo = extras.createSavedStateHandle(),
                     ) as T
                 modelClass.isAssignableFrom(PerfilViewModel::class.java) ->
-                    PerfilViewModel(authService, guardaTema) as T
+                    PerfilViewModel(authService, guardaTema, consentimento) as T
                 else -> throw IllegalArgumentException("ViewModel desconhecido: $modelClass")
             }
         }
+
+    /**
+     * O Lançar com a leitura do comprovante (fase 5b): ML Kit no aparelho e
+     * `POST /gastos/extrair` (só com o "sim" do consentimento, que a própria
+     * [LeituraComprovante] confere). Arquivo, nota e cifra rodam fora da
+     * thread principal.
+     */
+    private fun lancarGasto(repositorio: RepositorioViagens, salvo: SavedStateHandle): LancarGastoViewModel {
+        val leitura = authService.apiDeExtracao?.let { api ->
+            LeituraComprovante(consentimento, extrair = { imagem -> api.extrairGastoDeImagem(imagem) })
+        }
+        val ler: (suspend (Bitmap, AplicarLeitura) -> String?)? = if (leitura == null) {
+            null
+        } else {
+            { imagem: Bitmap, aplicar: AplicarLeitura -> leitura.ler(imagem, aplicar) }
+        }
+        val resolvedor = contexto.contentResolver
+        return LancarGastoViewModel(
+            repositorio = repositorio,
+            relogio = relogio,
+            salvo = salvo,
+            consentimento = consentimento,
+            lerComprovante = ler,
+            abrirArquivo = { uri -> withContext(Dispatchers.IO) { NotaFiscal.abrir(resolvedor, uri) } },
+            abrirNotaSalva = { gastoId ->
+                withContext(Dispatchers.IO) {
+                    (repositorio.lerComprovante(gastoId) as? ResultadoLeitura.Aberta)
+                        ?.let { NotaFiscal.decodificar(it.bytes) }
+                }
+            },
+            trabalho = Dispatchers.IO,
+        )
+    }
 }

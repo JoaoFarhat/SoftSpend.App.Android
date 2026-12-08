@@ -8,8 +8,11 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -23,6 +26,7 @@ import br.com.softspend.app.network.APIError
 import br.com.softspend.app.network.CofreDeTokensFalso
 import br.com.softspend.app.network.FakeRedefinicaoSenhaAPI
 import br.com.softspend.app.services.AuthService
+import br.com.softspend.app.services.ConsentimentoEmMemoria
 import br.com.softspend.app.services.GuardaUsuarioEmMemoria
 import br.com.softspend.app.services.TemaEmMemoria
 import br.com.softspend.app.tema.PreferenciaTema
@@ -87,8 +91,12 @@ class PerfilViewTest {
         return b
     }
 
-    private fun desenhar(b: Bancada, fontScale: Float = 1f): PerfilViewModel {
-        val vm = PerfilViewModel(b.auth, b.tema)
+    private fun desenhar(
+        b: Bancada,
+        fontScale: Float = 1f,
+        consentimento: ConsentimentoEmMemoria = ConsentimentoEmMemoria(),
+    ): PerfilViewModel {
+        val vm = PerfilViewModel(b.auth, b.tema, consentimento)
         regra.setContent {
             SoftSpendTema {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
@@ -126,6 +134,37 @@ class PerfilViewTest {
         regra.onNodeWithText("Política de Privacidade").performScrollTo().assertIsDisplayed()
         regra.onNodeWithText("Suporte").performScrollTo().assertIsDisplayed()
         regra.onNodeWithText("Termos, privacidade e ajuda abrem no navegador.").performScrollTo().assertIsDisplayed()
+    }
+
+    /**
+     * "Leitura automática (comprovante e fatura)" (docs/comprovante-android.md
+     * §8.5): nunca perguntado = desligado; ligar grava `true`, desligar `false`.
+     */
+    @Test fun interruptorDaLeituraAutomaticaGravaOConsentimento() {
+        val c = ConsentimentoEmMemoria(leituraAutomatica = null)
+        desenhar(logado(), consentimento = c)
+        val linha = regra.onNode(hasText("Leitura automática (comprovante e fatura)") and isToggleable())
+        linha.performScrollTo().assertIsOff()
+        regra.onNodeWithText(
+            "Ligada, a foto ou o arquivo (comprovante ou fatura do cartão) é enviado para um serviço de leitura (Google Gemini).",
+        ).performScrollTo().assertIsDisplayed()
+
+        linha.performClick()
+        regra.waitForIdle()
+        assertEquals(true, c.leituraAutomatica)
+        linha.assertIsOn()
+
+        linha.performClick()
+        regra.waitForIdle()
+        assertEquals(false, c.leituraAutomatica)
+        linha.assertIsOff()
+    }
+
+    @Test fun interruptorLigadoQuandoJaPermitiu() {
+        desenhar(logado(), consentimento = ConsentimentoEmMemoria(leituraAutomatica = true))
+        regra.onNode(hasText("Leitura automática (comprovante e fatura)") and isToggleable())
+            .performScrollTo()
+            .assertIsOn()
     }
 
     @Test fun trocarOTemaValeNaHora() {
