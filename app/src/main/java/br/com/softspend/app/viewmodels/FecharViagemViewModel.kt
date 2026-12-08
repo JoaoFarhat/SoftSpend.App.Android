@@ -207,9 +207,14 @@ class FecharViagemViewModel(
             if (pendentes > 0) return ResultadoExportacao.Pendencias(pendentes)
         }
 
-        val conteudo = api.exportarCiclo(backendId, formato)
+        // O nome sai antes do download: o corpo já desce direto para o
+        // arquivo em `relatorios/` (streaming, sem `ByteArray` na memória).
         val nome = nomeArquivoExportacao(viagem.titulo, formato)
-        val arquivo = withContext(despachoDeArquivo) { PastaDeRelatorios.gravar(pastaCache, nome, conteudo) }
+        val arquivo = withContext(despachoDeArquivo) {
+            api.exportarCiclo(backendId, formato) { entrada, tamanho ->
+                PastaDeRelatorios.gravar(pastaCache, nome, entrada, tamanho)
+            }
+        }
         return ResultadoExportacao.Arquivo(ArquivoRelatorio(arquivo, formato))
     }
 

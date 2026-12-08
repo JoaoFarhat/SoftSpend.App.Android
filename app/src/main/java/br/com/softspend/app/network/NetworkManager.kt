@@ -21,13 +21,14 @@ import br.com.softspend.app.models.LogoutRequest
 import br.com.softspend.app.models.RedefinirSenhaRequest
 import br.com.softspend.app.models.RefreshTokenRequest
 import br.com.softspend.app.models.RegisterRequest
+import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.cancellation.CancellationException
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
+import kotlin.coroutines.coroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
@@ -41,22 +42,20 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
-import okhttp3.Call
-import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.Response
+import okhttp3.ResponseBody
+import okhttp3.ResponseBody.Companion.toResponseBody
 
 // Espelho de `SoftexVamo/Network/NetworkManager.swift`. As regras da sessão
 // são as do iOS: `docs/refresh-token-janela-tolerancia.md` e
@@ -369,6 +368,9 @@ class NetworkManager(
      * quando o corpo não veio da API); no 422 com `campos`, a frase de
      * [mensagem422]. O 401 (com [logout401]) renova o token pelas regras do
      * iOS; [permitirRenovar] é falso no reenvio, que acontece uma vez só.
+     *
+     * O corpo 2xx é lido inteiro na memória; o export usa [executarComCorpo]
+     * para descê-lo por streaming direto para o arquivo.
      */
     internal suspend fun executar(
         pedido: Request,
@@ -377,7 +379,24 @@ class NetworkManager(
         permitirRenovar: Boolean = true,
         refreshDaSessao: String? = null,
         mensagem422: (List<String>?) -> String? = CampoRecusado::mensagem,
-    ): ByteArray = withContext(despachante) {
+    ): ByteArray = executarComCorpo(
+        pedido, cliente, logout401, permitirRenovar, refreshDaSessao, mensagem422,
+    ) { it.bytes() }
+
+    /**
+     * O [executar] que entrega o corpo 2xx a [lerCorpo] com a resposta ainda
+     * aberta, em vez de carregá-lo na memória. Cancelar a corrotina no meio
+     * da leitura aborta o pedido (o `invokeOnCompletion` cancela a chamada).
+     */
+    internal suspend fun <T : Any> executarComCorpo(
+        pedido: Request,
+        cliente: OkHttpClient = this.cliente,
+        logout401: Boolean = true,
+        permitirRenovar: Boolean = true,
+        refreshDaSessao: String? = null,
+        mensagem422: (List<String>?) -> String? = CampoRecusado::mensagem,
+        lerCorpo: suspend (ResponseBody) -> T,
+    ): T = withContext(despachante) {
         val caminho = pedido.url.encodedPath
         registrar("execute: ${pedido.method} $caminho")
         // O token que vai neste pedido: no 401, decide se o cofre ainda é da mesma sessão.
@@ -387,92 +406,112 @@ class NetworkManager(
         val sessaoDoPedido = if (permitirRenovar) null else (refreshDaSessao ?: buscarRefreshToken().token)
         val inicio = System.nanoTime()
 
-        val resposta = cliente.newCall(pedido).executarSuspenso()
-
-        registrar("execute: status ${resposta.status} em ${(System.nanoTime() - inicio) / 1_000_000} ms para $caminho")
-
-        if (deveRenovarToken(resposta.status, logout401)) {
-            if (!permitirRenovar) {
-                // 401 do reenvio: se o cofre já tem outra sessão (a conta mudou
-                // no meio), não desloga quem está logado agora.
-                val refreshAgora = buscarRefreshToken()
-                if (refreshAgora is ResultadoLeituraToken.Ilegivel) {
-                    deslogarPorLoginIlegivel()
-                    throw APIError.LoginIlegivel()
+        // O `call.cancel()` cobre também a leitura do corpo dentro do `use`:
+        // sem ele, uma corrotina cancelada continuaria baixando até o fim.
+        val chamada = cliente.newCall(pedido)
+        val registroCancelamento = coroutineContext.job.invokeOnCompletion { chamada.cancel() }
+        val corpo: T? = try {
+            chamada.execute().use { resposta ->
+                registrar(
+                    "execute: status ${resposta.code} " +
+                        "em ${(System.nanoTime() - inicio) / 1_000_000} ms para $caminho",
+                )
+                when {
+                    deveRenovarToken(resposta.code, logout401) -> null
+                    resposta.code !in 200..299 -> {
+                        val decodificado = try {
+                            jsonDaAPI.decodeFromString(
+                                APIErrorResponse.serializer(),
+                                (resposta.body?.bytes() ?: ByteArray(0)).decodeToString(),
+                            )
+                        } catch (e: Exception) {
+                            null
+                        }
+                        // O 422 de validação traz `campos`: a frase diz o que
+                        // editar em vez do genérico. Sem `campos`, segue a
+                        // mensagem do servidor.
+                        val mensagem = (if (resposta.code == 422) mensagem422(decodificado?.campos) else null)
+                            ?: decodificado?.error
+                            ?: "Erro no servidor"
+                        throw APIError.ServerError(mensagem, decodificado?.requestId ?: "-", resposta.code)
+                    }
+                    else -> resposta.body?.let { lerCorpo(it) } ?: lerCorpo("".toResponseBody())
                 }
-                if (refreshAgora.token != sessaoDoPedido) throw APIError.SessaoTrocada()
-                aoDeslogar()
-                throw APIError.Authentication()
             }
+        } finally {
+            registroCancelamento.dispose()
+        }
+        if (corpo != null) return@withContext corpo
 
-            // Lidos juntos, sem suspensão no meio: o refresh token entregue à
-            // renovação é da mesma sessão do access token comparado.
-            val buscaAccess = buscarAccessToken()
-            val buscaRefresh = buscarRefreshToken()
-            if (buscaAccess is ResultadoLeituraToken.Ilegivel || buscaRefresh is ResultadoLeituraToken.Ilegivel) {
+        // 401: a resposta já fechou (o `use` libera a conexão) e aqui valem as
+        // regras de sessão do iOS.
+        if (!permitirRenovar) {
+            // 401 do reenvio: se o cofre já tem outra sessão (a conta mudou
+            // no meio), não desloga quem está logado agora.
+            val refreshAgora = buscarRefreshToken()
+            if (refreshAgora is ResultadoLeituraToken.Ilegivel) {
                 deslogarPorLoginIlegivel()
                 throw APIError.LoginIlegivel()
             }
-            val refreshAtual = buscaRefresh.token
-
-            return@withContext when (val decisao = decidirApos401(tokenEnviado, buscaAccess.token)) {
-                // Sem renovar, sem reenviar e sem deslogar: o pedido era de outra conta.
-                DecisaoApos401.SessaoTrocada -> throw APIError.SessaoTrocada()
-
-                // Outra renovação da mesma conta já trocou o token.
-                is DecisaoApos401.ReenviarCom ->
-                    reenviarUmaVez(pedido, decisao.token, refreshAtual, cliente, mensagem422)
-
-                DecisaoApos401.Renovar -> {
-                    // O refresh que a renovação devolveu: é a sessão do reenvio.
-                    var refreshRenovado: String? = null
-                    renovandoEReenviando(
-                        renovar = {
-                            val par = refresher.renovar(refreshAtual)
-                            refreshRenovado = par.refreshToken
-                            par.accessToken
-                        },
-                        reenviar = { token -> reenviarUmaVez(pedido, token, refreshRenovado, cliente, mensagem422) },
-                        deslogar = {
-                            // A conta mudou entre a falha e aqui: não desloga a nova.
-                            if (buscarRefreshToken() == ResultadoLeituraToken.de(refreshAtual)) aoDeslogar()
-                        },
-                    )
-                }
-            }
+            if (refreshAgora.token != sessaoDoPedido) throw APIError.SessaoTrocada()
+            aoDeslogar()
+            throw APIError.Authentication()
         }
 
-        if (resposta.status !in 200..299) {
-            val decodificado = try {
-                jsonDaAPI.decodeFromString(APIErrorResponse.serializer(), resposta.corpo.decodeToString())
-            } catch (e: Exception) {
-                null
-            }
-            // O 422 de validação traz `campos`: a frase diz o que editar em vez
-            // do genérico. Sem `campos`, segue a mensagem do servidor.
-            val mensagem = (if (resposta.status == 422) mensagem422(decodificado?.campos) else null)
-                ?: decodificado?.error
-                ?: "Erro no servidor"
-            throw APIError.ServerError(mensagem, decodificado?.requestId ?: "-", resposta.status)
+        // Lidos juntos, sem suspensão no meio: o refresh token entregue à
+        // renovação é da mesma sessão do access token comparado.
+        val buscaAccess = buscarAccessToken()
+        val buscaRefresh = buscarRefreshToken()
+        if (buscaAccess is ResultadoLeituraToken.Ilegivel || buscaRefresh is ResultadoLeituraToken.Ilegivel) {
+            deslogarPorLoginIlegivel()
+            throw APIError.LoginIlegivel()
         }
-        resposta.corpo
+        val refreshAtual = buscaRefresh.token
+
+        when (val decisao = decidirApos401(tokenEnviado, buscaAccess.token)) {
+            // Sem renovar, sem reenviar e sem deslogar: o pedido era de outra conta.
+            DecisaoApos401.SessaoTrocada -> throw APIError.SessaoTrocada()
+
+            // Outra renovação da mesma conta já trocou o token.
+            is DecisaoApos401.ReenviarCom ->
+                reenviarUmaVez(pedido, decisao.token, refreshAtual, cliente, mensagem422, lerCorpo)
+
+            DecisaoApos401.Renovar -> {
+                // O refresh que a renovação devolveu: é a sessão do reenvio.
+                var refreshRenovado: String? = null
+                renovandoEReenviando(
+                    renovar = {
+                        val par = refresher.renovar(refreshAtual)
+                        refreshRenovado = par.refreshToken
+                        par.accessToken
+                    },
+                    reenviar = { token -> reenviarUmaVez(pedido, token, refreshRenovado, cliente, mensagem422, lerCorpo) },
+                    deslogar = {
+                        // A conta mudou entre a falha e aqui: não desloga a nova.
+                        if (buscarRefreshToken() == ResultadoLeituraToken.de(refreshAtual)) aoDeslogar()
+                    },
+                )
+            }
+        }
     }
 
     /** Reenvia o pedido uma vez com [token], sem nova renovação. O 401 dele
      *  desloga só se o cofre ainda tem [refreshDaSessao]. */
-    private suspend fun reenviarUmaVez(
+    private suspend fun <T : Any> reenviarUmaVez(
         pedido: Request,
         token: String,
         refreshDaSessao: String?,
         cliente: OkHttpClient,
         mensagem422: (List<String>?) -> String?,
-    ): ByteArray = executar(
+        lerCorpo: suspend (ResponseBody) -> T,
+    ): T = executarComCorpo(
         pedido.newBuilder().header("Authorization", "Bearer $token").build(),
         cliente = cliente,
         logout401 = true,
         permitirRenovar = false,
         refreshDaSessao = refreshDaSessao,
         mensagem422 = mensagem422,
+        lerCorpo = lerCorpo,
     )
 
     // endregion
@@ -555,12 +594,20 @@ class NetworkManager(
 
     /** O servidor monta o PDF com as fotos e pode demorar: vai pelo cliente
      *  de upload (90 s de leitura), como o `executeUpload` do iOS.
-     *  `comprovantes` fixo em `imagem`, como o iOS. */
-    override suspend fun exportarCiclo(cicloId: Long, formato: FormatoExportacao): ByteArray =
-        executar(
-            montarPedido("/ciclos/$cicloId/export?formato=${formato.valor}&comprovantes=imagem"),
-            cliente = clienteUpload,
-        )
+     *  `comprovantes` fixo em `imagem`, como o iOS. O corpo não passa por
+     *  `ByteArray`: desce por streaming direto para [gravar] (o
+     *  `PastaDeRelatorios.gravar` da tela), que recebe o `Content-Length`
+     *  anunciado (-1 se não veio) para conferir o teto antes de escrever. */
+    override suspend fun exportarCiclo(
+        cicloId: Long,
+        formato: FormatoExportacao,
+        gravar: suspend (entrada: InputStream, tamanhoAnunciado: Long) -> File,
+    ): File = executarComCorpo(
+        montarPedido("/ciclos/$cicloId/export?formato=${formato.valor}&comprovantes=imagem"),
+        cliente = clienteUpload,
+    ) { corpo ->
+        corpo.byteStream().use { gravar(it, corpo.contentLength()) }
+    }
 
     // endregion
 
@@ -726,27 +773,4 @@ class NetworkManager(
             .callTimeout(total.toJavaDuration())
             .build()
     }
-}
-
-/** Status e corpo de uma resposta já lida. */
-private class RespostaHttp(val status: Int, val corpo: ByteArray)
-
-/** Envia sem bloquear a coroutine; cancelar a coroutine cancela o pedido. */
-private suspend fun Call.executarSuspenso(): RespostaHttp = suspendCancellableCoroutine { continuacao ->
-    continuacao.invokeOnCancellation { cancel() }
-    enqueue(object : Callback {
-        override fun onFailure(call: Call, e: IOException) {
-            continuacao.resumeWithException(e)
-        }
-
-        override fun onResponse(call: Call, response: Response) {
-            val lida = try {
-                response.use { RespostaHttp(it.code, it.body?.bytes() ?: ByteArray(0)) }
-            } catch (e: IOException) {
-                continuacao.resumeWithException(e)
-                return
-            }
-            continuacao.resume(lida)
-        }
-    })
 }
