@@ -1,0 +1,67 @@
+package br.com.softspend.app.app
+
+import androidx.biometric.BiometricPrompt
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import br.com.softspend.app.services.Biometria
+import br.com.softspend.app.services.ResultadoBiometria
+import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+
+/**
+ * O suporte ao `BiometricPrompt` de uma Activity: espera ela chegar a
+ * `RESUMED` (o prompt do sistema não abre antes), acompanha o pedido aberto e,
+ * se a tela morrer no meio, responde "cancelou" para ninguém ficar esperando.
+ * Vale para qualquer entrada coberta pelo bloqueio — não só a `MainActivity`.
+ */
+class PedidoDeBiometria(private val atividade: FragmentActivity) {
+    private var desbloqueioPendente: CancellableContinuation<ResultadoBiometria?>? = null
+    private var promptAberto: BiometricPrompt? = null
+
+    /** Pede ao sistema uma prova de digital, rosto ou senha; `null` = nenhum pedido abriu. */
+    val pedir: suspend () -> ResultadoBiometria? = {
+        // O pedido automático pode nascer antes do primeiro RESUMED (a máquina
+        // tranca quando o processo sobe): espera a tela ficar pronta, porque o
+        // BiometricPrompt se recusa a abrir antes disso.
+        atividade.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+        withContext(Dispatchers.Main.immediate) {
+            if (!Biometria.celularTemTrava(atividade)) {
+                ResultadoBiometria.SemTrava
+            } else {
+                suspendCancellableCoroutine<ResultadoBiometria?> { continuacao ->
+                    desbloqueioPendente = continuacao
+                    val prompt = Biometria.pedir(atividade) { resultado ->
+                        promptAberto = null
+                        if (desbloqueioPendente === continuacao) desbloqueioPendente = null
+                        if (continuacao.isActive) continuacao.resume(resultado)
+                    }
+                    if (prompt == null) {
+                        if (desbloqueioPendente === continuacao) desbloqueioPendente = null
+                        if (continuacao.isActive) continuacao.resume(null)
+                    } else if (continuacao.isActive) {
+                        promptAberto = prompt
+                        continuacao.invokeOnCancellation {
+                            if (desbloqueioPendente === continuacao) desbloqueioPendente = null
+                            promptAberto = null
+                            runCatching { prompt.cancelAuthentication() }
+                        }
+                    } else {
+                        runCatching { prompt.cancelAuthentication() }
+                    }
+                }
+            }
+        }
+    }
+
+    /** A tela morreu ou saiu: fecha o pedido e acorda quem esperava como cancelado. */
+    fun cancelar() {
+        desbloqueioPendente?.takeIf { it.isActive }?.resume(ResultadoBiometria.Cancelou)
+        desbloqueioPendente = null
+        promptAberto?.let { runCatching { it.cancelAuthentication() } }
+        promptAberto = null
+    }
+}

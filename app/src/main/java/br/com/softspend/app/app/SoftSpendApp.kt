@@ -3,6 +3,9 @@ package br.com.softspend.app.app
 import android.app.Application
 import android.os.SystemClock
 import android.util.Log
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
 import br.com.softspend.app.models.SoftSpendDatabase
 import br.com.softspend.app.network.MonitorDeRede
 import br.com.softspend.app.services.ApagarDadosLocais
@@ -22,12 +25,15 @@ import br.com.softspend.app.services.PastaDeRelatorios
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.SyncManager
 import br.com.softspend.app.widget.AvisadorDoGlance
+import br.com.softspend.app.widget.redesenharWidgets
 import java.io.File
 import java.time.Instant
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -67,6 +73,36 @@ class SoftSpendApp : Application() {
             PastaDeRelatorios.apagarTodos(cacheDir)
             File(cacheDir, ApagarDadosLocais.PASTA_CAMERA).deleteRecursively()
         }.start()
+        // O tempo "fora do app" é do processo, não de uma Activity: abrir ou
+        // fechar o formulário do atalho dentro do SoftSpend não reinicia os 30 s.
+        ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onStart(owner: LifecycleOwner) {
+                bloqueio.aoComecar()
+                observarMudancasDoBloqueio()
+            }
+            override fun onStop(owner: LifecycleOwner) = bloqueio.aoParar()
+        })
+    }
+
+    private var observandoBloqueio = false
+
+    /** O widget acompanha a chave do Perfil; o coletor só nasce quando há tela (não numa acordada só do widget). */
+    private fun observarMudancasDoBloqueio() {
+        if (observandoBloqueio) return
+        observandoBloqueio = true
+        escopoDoApp.launch {
+            bloqueio.ativo.drop(1).collect {
+                withContext(Dispatchers.IO) {
+                    try {
+                        redesenharWidgets(this@SoftSpendApp)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "widget não redesenhou na troca do bloqueio (${e::class.simpleName})")
+                    }
+                }
+            }
+        }
     }
 
     /**

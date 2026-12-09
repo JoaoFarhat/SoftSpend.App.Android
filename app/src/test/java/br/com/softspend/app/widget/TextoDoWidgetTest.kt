@@ -91,4 +91,28 @@ class TextoDoWidgetTest {
         assertEquals("<84>", t.principal)
         assertEquals("Gasto hoje <96>", t.gastoHoje)
     }
+
+    @Test fun comBloqueioDesligadoOsValoresContinuam() {
+        val situacao = SituacaoHoje.Durante(BigDecimal("84"), BigDecimal("96"), 2, 3)
+
+        assertEquals(
+            textosDoWidget(situacao, "Cuiabá, MT"),
+            textosDoWidgetComBloqueio(situacao, "Cuiabá, MT", bloqueioAtivo = false),
+        )
+    }
+
+    @Test fun comBloqueioLigadoOAvisoTomaOLugarDosValores() {
+        val t = textosDoWidgetComBloqueio(
+            SituacaoHoje.Durante(BigDecimal("84"), BigDecimal("96"), 2, 3),
+            "Cuiabá, MT",
+            bloqueioAtivo = true,
+        )
+
+        assertEquals("SoftSpend", t.cidade)
+        assertEquals("Abra o SoftSpend para ver", t.principal)
+        assertEquals("", t.rodape)
+        assertNull(t.gastoHoje)
+        assertFalse(t.passouDaDiaria)
+        assertEquals("SoftSpend. Abra o SoftSpend para ver.", t.descricao)
+    }
 }

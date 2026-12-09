@@ -2,7 +2,6 @@ package br.com.softspend.app.scenes
 
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -52,10 +51,13 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.CreationExtras
+import br.com.softspend.app.app.ConteudoComBloqueio
 import br.com.softspend.app.app.MainActivity
+import br.com.softspend.app.app.PedidoDeBiometria
 import br.com.softspend.app.app.SoftSpendApp
 import br.com.softspend.app.componentes.BotaoPrincipal
 import br.com.softspend.app.componentes.BotaoPrincipalCarregando
@@ -83,14 +85,15 @@ import kotlinx.coroutines.delay
  * pessoa digita vira gasto, e só depois do toque em "Registrar".
  * `taskAffinity=""` e `excludeFromRecents`: o valor não fica na lista de recentes.
  */
-class RegistrarGastoActivity : ComponentActivity() {
+class RegistrarGastoActivity : FragmentActivity() {
 
-    private val vm: RegistrarGastoViewModel by viewModels { fabrica(application as SoftSpendApp) }
+    private val app: SoftSpendApp get() = application as SoftSpendApp
+    private val pedidoDeBiometria = PedidoDeBiometria(this)
+    private val vm: RegistrarGastoViewModel by viewModels { fabrica(app) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val app = application as SoftSpendApp
         setContent {
             val preferencia by app.container.guardaTema.tema.collectAsState()
             SoftSpendTema(
@@ -100,9 +103,21 @@ class RegistrarGastoActivity : ComponentActivity() {
                     PreferenciaTema.automatico -> isSystemInDarkTheme()
                 },
             ) {
-                RegistrarGastoView(vm = vm, aoFechar = ::finish, aoAbrirApp = ::abrirApp)
+                ConteudoComBloqueio(
+                    bloqueio = app.bloqueio,
+                    pedido = pedidoDeBiometria,
+                    aoVoltar = { moveTaskToBack(true) },
+                    aoSair = { app.authService.logout() },
+                ) {
+                    RegistrarGastoView(vm = vm, aoFechar = ::finish, aoAbrirApp = ::abrirApp)
+                }
             }
         }
+    }
+
+    override fun onDestroy() {
+        pedidoDeBiometria.cancelar()
+        super.onDestroy()
     }
 
     /** "Abrir o SoftSpend": o app inteiro, para entrar na conta. */

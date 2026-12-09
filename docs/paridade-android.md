@@ -176,6 +176,8 @@ de data/fuso abaixo. Arquivo `res/xml/widget_hoje_info.xml`: `minWidth`/`minHeig
   R$ 96,00." à da tabela, e no valor negativo diz "Passei R$ 20,00 da diária hoje, em Cuiabá.". O 2×1 esconde a linha do gasto de
   hoje (aparece a partir de 100 dp de altura).
 - O toque abre o app como o ícone do launcher (se já estiver aberto, volta para a tela onde estava, sem empilhar outra).
+- Com o bloqueio do app ligado, o widget não mostra cidade, dia nem valores: todo o conteúdo vira "Abra o SoftSpend
+  para ver" até a chave ser desligada (`docs/bloqueio-do-app.md`).
 
 **Privacidade (para o usuário saber):** o widget mostra **valores** (quanto sobra e quanto gastou hoje) na tela inicial. Não mostra
 título de compra, estabelecimento nem lista de gastos. Em celulares com widget na tela de bloqueio (Android 16 em tablets e alguns

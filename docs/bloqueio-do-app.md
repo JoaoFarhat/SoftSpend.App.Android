@@ -16,6 +16,10 @@ Decisão do usuário de 08/12: opcional, ligado no Perfil, **só no Android por 
 
 A `MainActivity` virou `FragmentActivity` (o `BiometricPrompt` vive num fragmento) e ganhou o tema `Tema.SoftSpend`
 (AppCompat): no Android 8 (API 26 e 27) o pedido de digital é um diálogo do AppCompat, que exige esse tema.
+Os `onStart`/`onStop` que alimentam a máquina são os do `ProcessLifecycleOwner`, não os de uma Activity: abrir ou
+fechar o formulário do atalho dentro do app não zera nem reinicia a contagem dos 30 s. O pedido automático nasce na
+própria cortina (`ConteudoComBloqueio`) e espera a entrada ficar em `RESUMED`, então qualquer Activity coberta por
+ela recebe o mesmo comportamento.
 
 ## Regras da máquina de estados
 
@@ -25,7 +29,7 @@ A `MainActivity` virou `FragmentActivity` (o `BiometricPrompt` vive num fragment
 4. O `onStop` causado pelo próprio pedido não conta (no Android 8 a 10 a senha do celular abre outra tela):
    durante o pedido ele fica guardado à parte e só some se o pedido **desbloquear**. Se o pedido cancelar (Home
    com o pedido do Perfil aberto, por exemplo), conta como um `onStop` comum e a regra dos 30 s vale.
-5. Trancou: o `onResume` pede sozinho **uma vez**. Cancelou: continua trancado e espera o toque em "Desbloquear".
+5. Trancou: a cortina pede sozinha **uma vez** quando a entrada fica em `RESUMED`. Cancelou: continua trancado e espera o toque em "Desbloquear".
 6. Sair da conta e apagar a conta desligam (o `logout` chama `desligar`; o `ApagarDadosLocais` limpa as preferências).
 7. O pedido responde "sem bloqueio de tela" (a pessoa tirou o PIN do celular): desliga e abre — sem isso a
    pessoa ficaria presa fora do app, e quem segura o celular destravado já teria acesso a ele.
@@ -41,6 +45,16 @@ A `MainActivity` virou `FragmentActivity` (o `BiometricPrompt` vive num fragment
 - "Voltar" manda o app para o fundo (`moveTaskToBack`); não destranca.
 - Limite conhecido: um diálogo que **abrir depois** de trancar (um erro que chega da rede, por exemplo) fica acima
   da cortina. Hoje nenhum diálogo do app abre sozinho com valor de gasto.
+
+## Entradas fora da tela principal
+
+- O formulário rápido do atalho (`RegistrarGastoActivity`) é envolvido pela mesma cortina, sem sair da composição:
+  trancado, nem o rascunho nem os valores entram na árvore de acessibilidade; destrancado, volta como estava.
+  Ele passa o próprio pedido biométrico na hora (`desbloquear(pedidorNaHora)`), porque não é a `MainActivity` —
+  e também vira `FragmentActivity` por causa do `BiometricPrompt`.
+- O widget "hoje", com a chave ligada, troca todo o conteúdo da viagem por "Abra o SoftSpend para ver" — sem
+  cidade, dia, valor livre nem gasto do dia. Ele lê a mesma preferência `bloqueioAtivo` a cada composição, e o
+  app redesenha os widgets quando a chave muda no Perfil.
 
 ## Perfil
 
@@ -62,3 +76,6 @@ Nenhuma chave muda: `setUserAuthenticationRequired(false)` continua. O bloqueio 
 2. Emulador sem bloqueio de tela: a chave não liga e o apoio explica.
 3. Android 8 (API 26 ou 27) com PIN e digital: pedido de digital abre sem travar; "Usar senha" abre a tela do
    sistema e, ao voltar, o app não tranca de novo; recentes em branco (`FLAG_SECURE`).
+4. Com a chave ligada: o atalho "Registrar gasto" abre já coberto pela cortina e pelo pedido; depois do desbloqueio
+   o formulário volta como estava. O widget mostra só "Abra o SoftSpend para ver". Desligando a chave no Perfil,
+   o formulário volta a abrir direto e o widget volta a mostrar os valores na hora.

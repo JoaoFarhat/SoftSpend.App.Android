@@ -8,8 +8,9 @@
 
     <!-- O formulário rápido "Registrar gasto" (fase 6b): o mesmo tema sem
          barra do app, translúcido para abrir sobre o que estava na tela. O
-         véu e o cartão são desenhados pelo Compose. -->
-    <style name="Tema.SoftSpend.Registro" parent="@android:style/Theme.Material.Light.NoActionBar">
+         véu e o cartão são desenhados pelo Compose. Herda o tema AppCompat
+         porque o pedido de digital do bloqueio também pode abrir aqui. -->
+    <style name="Tema.SoftSpend.Registro" parent="Tema.SoftSpend">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowNoTitle">true</item>

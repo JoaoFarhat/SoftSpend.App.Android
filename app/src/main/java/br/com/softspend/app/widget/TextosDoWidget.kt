@@ -27,6 +27,28 @@ data class TextosDoWidget(
 )
 
 /**
+ * Os textos do widget com a privacidade do bloqueio aplicada. Ligado, nenhum
+ * dado da viagem aparece — nem cidade, dia nem valores: só o aviso para abrir
+ * o app. Desligado, são os textos comuns de [textosDoWidget].
+ */
+fun textosDoWidgetComBloqueio(
+    situacao: SituacaoHoje,
+    cidade: String?,
+    bloqueioAtivo: Boolean,
+    formatar: (BigDecimal) -> String = { formatarBRL(it) },
+): TextosDoWidget {
+    if (!bloqueioAtivo) return textosDoWidget(situacao, cidade, formatar)
+    return TextosDoWidget(
+        cidade = NOME_APP,
+        principal = ABRA_PARA_VER,
+        rodape = "",
+        gastoHoje = null,
+        passouDaDiaria = false,
+        descricao = "$NOME_APP. $ABRA_PARA_VER.",
+    )
+}
+
+/**
  * Os textos de [situacao] para a viagem de [cidade] (o título da viagem, como
  * gravado no resumo; `null` sem resumo). [formatar] é a função de moeda do app
  * ([formatarBRL]).
@@ -98,3 +120,4 @@ internal fun diasPorExtenso(n: Int): String = if (n == 1) "1 dia" else "$n dias"
 private fun frase(cidade: String?, resto: String): String = if (cidade == null) resto else "$cidade. $resto"
 
 private const val NOME_APP = "SoftSpend"
+internal const val ABRA_PARA_VER = "Abra o SoftSpend para ver"

@@ -51,10 +51,10 @@ class BloqueioEmMemoria(var ativo: Boolean = false) : GuardaBloqueio {
 }
 
 /**
- * A máquina de estados do bloqueio, sem Android: a `MainActivity` avisa o
- * `onStart` ([aoComecar]) e o `onStop` ([aoParar]) e liga quem sabe pedir a
- * digital ([ligarPedido]); a cortina ([trancado]) e o Perfil ([ativo]) leem
- * daqui. Tudo na thread principal.
+ * A máquina de estados do bloqueio, sem Android: o `ProcessLifecycleOwner`
+ * avisa o `onStart` ([aoComecar]) e o `onStop` ([aoParar]) do processo; a
+ * `MainActivity` liga quem sabe pedir a digital no Perfil ([ligarPedido]); a
+ * cortina ([trancado]) e o Perfil ([ativo]) leem daqui. Tudo na thread principal.
  *
  * Regras:
  * - desligado ([ativo] `false`) nunca tranca;
@@ -107,7 +107,7 @@ class BloqueioDoApp(
     /** A tela já voltou (`onStart`) depois desse `onStop`, ainda com o pedido aberto. */
     private var voltouDuranteOPedido = false
 
-    /** O `onStart` da `MainActivity`. */
+    /** O `onStart` do processo. */
     fun aoComecar() {
         if (pedindo) {
             // A volta da tela de senha do Android 8 a 10 (ou do Home com o pedido
@@ -128,7 +128,7 @@ class BloqueioDoApp(
     }
 
     /**
-     * O `onStop` da `MainActivity`. Durante um pedido fica guardado à parte: o
+     * O `onStop` do processo. Durante um pedido fica guardado à parte: o
      * causado pelo próprio pedido (a senha do celular no Android 8 a 10) some
      * se o pedido desbloquear; se cancelar, conta como um `onStop` comum.
      */
@@ -141,10 +141,10 @@ class BloqueioDoApp(
         paradoEm = agora()
     }
 
-    /** O `onResume` pede sozinho só uma vez por trancada (cancelou = espera o toque em "Desbloquear"). */
+    /** A cortina pede sozinho só uma vez por trancada (cancelou = espera o toque em "Desbloquear"). */
     fun devePedirSozinho(): Boolean = _trancado.value && pedirSozinho && !pedindo
 
-    /** A `MainActivity` liga quem pede ao sistema (`null` = a tela não está em primeiro plano). */
+    /** A `MainActivity` liga quem pede ao sistema no Perfil; as outras entradas passam o seu na hora. */
     fun ligarPedido(pedidor: suspend () -> ResultadoBiometria?) {
         this.pedidor = pedidor
     }
@@ -153,10 +153,10 @@ class BloqueioDoApp(
         if (this.pedidor === pedidor) this.pedidor = null
     }
 
-    /** "Desbloquear" da cortina (e o pedido sozinho do `onResume`). Destrancado, não faz nada. */
-    suspend fun desbloquear(): ResultadoBiometria? {
+    /** "Desbloquear" da cortina (e o pedido sozinho dela). Destrancado, não faz nada. */
+    suspend fun desbloquear(pedidorNaHora: (suspend () -> ResultadoBiometria?)? = null): ResultadoBiometria? {
         if (!_trancado.value) return null
-        return pedir()
+        return pedir(pedidorNaHora)
     }
 
     /**
@@ -192,8 +192,8 @@ class BloqueioDoApp(
         paradoEm = null
     }
 
-    private suspend fun pedir(): ResultadoBiometria? {
-        val quem = pedidor ?: return null
+    private suspend fun pedir(pedidorNaHora: (suspend () -> ResultadoBiometria?)? = null): ResultadoBiometria? {
+        val quem = pedidorNaHora ?: pedidor ?: return null
         if (pedindo) return null
         pedindo = true
         pedirSozinho = false
