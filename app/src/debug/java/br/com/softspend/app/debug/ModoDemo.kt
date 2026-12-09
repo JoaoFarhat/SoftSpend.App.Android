@@ -1,5 +1,7 @@
 package br.com.softspend.app.debug
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -61,6 +63,7 @@ import br.com.softspend.app.viewmodels.NovaViagemViewModel
 import br.com.softspend.app.viewmodels.TodosGastosViewModel
 import br.com.softspend.app.viewmodels.UsuarioMenu
 import br.com.softspend.app.widget.AvisadorDoGlance
+import br.com.softspend.app.widget.SoftSpendHojeReceiver
 import java.io.File
 import java.io.InputStream
 import java.math.BigDecimal
@@ -109,7 +112,9 @@ object ModoDemo {
     /** Prepara o estado pedido; `false` quando o extra não é de captura. */
     fun preparar(activity: ComponentActivity, estadoTexto: String?): Boolean {
         val estado = EstadoCaptura.de(estadoTexto) ?: return false
-        contexto?.banco?.close()
+        // Uma abertura nova não fecha o banco da anterior: na pilha de
+        // atividades a tela anterior ainda pode existir. Como tudo é em
+        // memória e o modo só serve às capturas, o processo leva o resto.
         contexto = ContextoDemo(activity, estado)
         return true
     }
@@ -181,6 +186,17 @@ private class ContextoDemo(activity: ComponentActivity, val estado: EstadoCaptur
         )
         PainelHoje.gravar(painel, PainelHoje.arquivo(activity.applicationContext))
         escopo.launch { AvisadorDoGlance(activity.applicationContext).avisar() }
+
+        // Pede a inclusão na tela inicial pelo fluxo do próprio Android: a
+        // captura só precisa confirmar o diálogo "Adicionar" uma vez.
+        val gerente = AppWidgetManager.getInstance(activity.applicationContext)
+        if (gerente.isRequestPinAppWidgetSupported) {
+            gerente.requestPinAppWidget(
+                ComponentName(activity.applicationContext, SoftSpendHojeReceiver::class.java),
+                null,
+                null,
+            )
+        }
     }
 }
 
@@ -398,18 +414,18 @@ private fun comprovanteExemplo(): Bitmap {
 
     val texto = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.rgb(45, 45, 48)
-        textSize = 28f
+        textSize = 23f
         typeface = android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.NORMAL)
     }
     val forte = Paint(texto).apply {
         typeface = android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD)
-        textSize = 31f
+        textSize = 26f
     }
     canvas.drawText("SPOLETO CUIABÁ", 92f, 92f, forte)
     canvas.drawText("23/07/2026  13:42", 92f, 148f, texto)
-    canvas.drawText("PRATO DO DIA      38,90", 92f, 280f, texto)
-    canvas.drawText("SUCO               4,20", 92f, 330f, texto)
-    canvas.drawText("TOTAL       R$   43,10", 92f, 430f, forte)
+    canvas.drawText("PRATO DO DIA   38,90", 92f, 280f, texto)
+    canvas.drawText("SUCO            4,20", 92f, 330f, texto)
+    canvas.drawText("TOTAL     R$   43,10", 92f, 430f, forte)
     canvas.drawText("OBRIGADO!", 92f, 540f, texto)
     return bitmap
 }

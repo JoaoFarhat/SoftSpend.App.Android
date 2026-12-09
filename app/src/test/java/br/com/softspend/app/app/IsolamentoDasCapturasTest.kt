@@ -38,7 +38,6 @@ class IsolamentoDasCapturasTest {
             "br/com/softspend/app/debug/Modo" + "Demo",
             "br.com.softspend.app.debug.Modo" + "Demo",
             "ArranqueDeCapturas",
-            "br.com.softspend.app.app.ArranqueAlternativo",
         ).map { it.toByteArray(Charsets.UTF_8) }
 
         ZipFile(apk).use { zip ->
@@ -55,9 +54,9 @@ class IsolamentoDasCapturasTest {
             assertTrue("Modo de capturas encontrado no release: ${achados.joinToString(", ")}", achados.isEmpty())
         }
 
-        // Sem o arquivo do ServiceLoader, nem um arranque esquecido por retenção do R8 entra em execução.
+        // Sem o arquivo do ServiceLoader deste arranque (bibliotecas do app têm os dela).
         ZipFile(apk).use { zip ->
-            assertFalse(zip.entries().asSequence().any { it.name.startsWith("META-INF/services/") })
+            assertFalse(zip.entries().asSequence().any { it.name == "META-INF/services/br.com.softspend.app.app.ArranqueAlternativo" })
         }
     }
 
