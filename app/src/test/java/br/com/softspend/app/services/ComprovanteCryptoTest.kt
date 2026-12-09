@@ -176,6 +176,18 @@ class ComprovanteCryptoTest {
         }
     }
 
+    @Test fun idaEVoltaNosTamanhosDeBordaDoPedaco() {
+        armazem.chave = ArmazemDeChaveEmMemoria.gerarChave()
+        for (tamanho in listOf(0, 1, 16_383, 16_384, 16_385, 32_768, 131_073)) {
+            val original = ByteArray(tamanho) { indice -> (indice % 251).toByte() }
+
+            val cifrado = crypto.criptografar(original)
+
+            assertEquals("tamanho cifrado de $tamanho bytes", 12 + tamanho + 16, cifrado.size)
+            assertArrayEquals("ida e volta de $tamanho bytes", original, abrir(cifrado))
+        }
+    }
+
     /** O formato é `nonce(12) ‖ cifrado ‖ tag(16)`: um vetor feito com `javax.crypto` puro abre, e o contrário. */
     @Test fun formatoIgualAoDoIos() {
         val chave = ArmazemDeChaveEmMemoria.gerarChave()
