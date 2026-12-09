@@ -142,6 +142,25 @@ fun PerfilView(vm: PerfilViewModel, aoVoltar: () -> Unit, aoAbrirAtalho: () -> U
                     modifier = Modifier.padding(horizontal = Espaco.p).padding(top = Espaco.p),
                 )
 
+                // O bloqueio do app (decisão de 08/12, só no Android por enquanto).
+                if (estado.temBloqueio) {
+                    Spacer(Modifier.height(Espaco.g))
+                    Grupo {
+                        LinhaInterruptor(
+                            titulo = TextosPerfil.BLOQUEAR_APP,
+                            ligado = estado.bloqueioAtivo,
+                            aoMudar = vm::mudarBloqueio,
+                            habilitado = estado.bloqueioAtivo || !estado.semTravaNoCelular,
+                        )
+                    }
+                    Text(
+                        text = if (estado.semTravaNoCelular) TextosPerfil.BLOQUEAR_APP_SEM_TRAVA else TextosPerfil.BLOQUEAR_APP_APOIO,
+                        fontSize = 13.sp,
+                        color = coresTema.textoFraco,
+                        modifier = Modifier.padding(horizontal = Espaco.p).padding(top = Espaco.p),
+                    )
+                }
+
                 Secao("Sobre")
                 Grupo {
                     LinhaLink("Termos de Uso") { abrirLink.openUri(LinksLegais.termos) }
@@ -226,6 +245,14 @@ fun PerfilView(vm: PerfilViewModel, aoVoltar: () -> Unit, aoAbrirAtalho: () -> U
 
     // O `errorManager?.show` do iOS: a exclusão falhou, a sessão continua.
     DialogoDeErro(erro = estado.erro, aoFechar = vm::erroLido)
+}
+
+/** Textos da linha "Bloquear o app". */
+object TextosPerfil {
+    const val BLOQUEAR_APP = "Bloquear o app"
+    const val BLOQUEAR_APP_APOIO = "Pede a digital, o rosto ou a senha do celular ao abrir o SoftSpend."
+    /** Regra 2: o celular sem bloqueio de tela (a chave fica apagada). */
+    const val BLOQUEAR_APP_SEM_TRAVA = "Ligue o bloqueio de tela do celular para usar esta opção."
 }
 
 // MARK: Partes (mesmo desenho do PerfilView.swift)
@@ -346,20 +373,31 @@ private fun LinhaValor(titulo: String, valor: String, valorAcessivel: String? = 
  * alvo de toque e um nó só para o TalkBack ("Leitura automática…, ligado").
  */
 @Composable
-private fun LinhaInterruptor(titulo: String, ligado: Boolean, aoMudar: (Boolean) -> Unit) {
+private fun LinhaInterruptor(
+    titulo: String,
+    ligado: Boolean,
+    aoMudar: (Boolean) -> Unit,
+    habilitado: Boolean = true,
+) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Espaco.m),
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 50.dp)
-            .toggleable(value = ligado, role = Role.Switch, onValueChange = aoMudar)
+            .toggleable(value = ligado, enabled = habilitado, role = Role.Switch, onValueChange = aoMudar)
             .padding(horizontal = Espaco.g, vertical = Espaco.p),
     ) {
-        Text(titulo, fontSize = 17.sp, color = coresTema.texto, modifier = Modifier.weight(1f))
+        Text(
+            titulo,
+            fontSize = 17.sp,
+            color = coresTema.texto.copy(alpha = if (habilitado) 1f else 0.45f),
+            modifier = Modifier.weight(1f),
+        )
         Switch(
             checked = ligado,
             onCheckedChange = null,
+            enabled = habilitado,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = coresTema.sobreCor,
                 checkedTrackColor = coresTema.marcaBotao,

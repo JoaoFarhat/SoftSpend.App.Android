@@ -133,6 +133,11 @@ class AuthService(
      * tela inicial. Lança quando o arquivo não sai.
      */
     private val apagarResumoDoWidget: () -> Unit = {},
+    /**
+     * Desliga o "Bloquear o app" (`BloqueioDoApp.desligar`): toda saída de
+     * sessão chama — a escolha é de quem saiu, não da próxima conta.
+     */
+    private val desligarBloqueio: () -> Unit = {},
 ) {
     private val _estado = MutableStateFlow(EstadoAutenticacao())
     val estado: StateFlow<EstadoAutenticacao> = _estado.asStateFlow()
@@ -225,6 +230,8 @@ class AuthService(
         runCatching { apagarRelatorios() }
         // Os avisos de diária têm valor de gasto: não ficam na bandeja de quem saiu.
         runCatching { cancelarNotificacoes() }
+        // O bloqueio desliga junto (e a cortina abre para a tela de entrada).
+        runCatching { desligarBloqueio() }
         _estado.update { it.copy(usuarioAtual = null, autenticado = false) }
         // O resumo do widget sai depois de a sessão já estar sem usuário: um
         // resumo que o atualizador montou antes não é regravado por cima (ele
@@ -399,6 +406,7 @@ class AuthService(
         fun doAparelho(
             contexto: Context,
             avisadorDoWidget: AvisadorDoWidget = AvisadorDoWidget.Nenhum,
+            desligarBloqueio: () -> Unit = {},
         ): AuthService {
             val escopo = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
             val cofre = CofreKeystore(contexto)
@@ -440,6 +448,7 @@ class AuthService(
                     PainelHoje.apagar(PainelHoje.arquivo(contexto))
                     escopo.launch { runCatching { avisadorDoWidget.avisar() } }
                 },
+                desligarBloqueio = desligarBloqueio,
             )
             return auth
         }

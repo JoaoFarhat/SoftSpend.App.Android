@@ -36,8 +36,9 @@ object ApagarDadosLocais {
      *   a limpeza por `userId` não tocaria o `softspend.db` do disco — onde os
      *   dados da conta excluída ficariam gravados — então o arquivo sai com o
      *   `-wal` e o `-shm`;
-     * - as SharedPreferences do app (`usuario`, com o `user_data`, o tema e as
-     *   chaves dos avisos de diária; só a escolha "Avisos de diária" fica);
+     * - as SharedPreferences do app (`usuario`, com o `user_data`, o tema, o
+     *   "Bloquear o app" (`bloqueioAtivo`) e as chaves dos avisos de diária;
+     *   só a escolha "Avisos de diária" fica);
      * - todos os segredos do [cofre] (hoje os dois tokens da sessão);
      * - os relatórios exportados no Fechar viagem (`cacheDir/relatorios/`,
      *   fase 4e): têm dado financeiro e só existem enquanto a folha de

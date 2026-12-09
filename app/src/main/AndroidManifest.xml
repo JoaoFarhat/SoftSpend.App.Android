@@ -51,7 +51,8 @@
         <activity
             android:name=".app.MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|fontScale|density"
-            android:exported="true">
+            android:exported="true"
+            android:theme="@style/Tema.SoftSpend">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
