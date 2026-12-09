@@ -5,6 +5,8 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
 import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import br.com.softspend.app.services.DiaDoCalendario
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.temporal.ChronoUnit
@@ -36,10 +38,37 @@ abstract class SoftSpendDatabase : RoomDatabase() {
     abstract fun gastoDao(): GastoDao
 
     companion object {
-        const val VERSAO = 1
+        const val VERSAO = 2
 
-        /** As migrações escritas à mão, da mais velha para a mais nova. Vazia na versão 1. */
-        val MIGRACOES: Array<Migration> = emptyArray()
+        /** As migrações escritas à mão, da mais velha para a mais nova. */
+        val MIGRACOES: Array<Migration> = arrayOf(MigracaoDiaEmUtc)
+    }
+}
+
+/**
+ * Versão 1 → 2 (docs/fuso-horario.md §4.1, item 7): `dia.data` deixa de ser a
+ * meia-noite do fuso do celular na hora da gravação e passa a ser a
+ * **meia-noite UTC** da data de calendário. O esquema não muda; só o valor da
+ * coluna. A data de cada linha sai de [DiaDoCalendario.diaDeCalendario], que
+ * não precisa saber o fuso antigo e deixa 00:00Z como está (rodar de novo não
+ * muda nada). Não mexe no `syncStatusRaw`: dia já enviado não volta a pendente
+ * (a próxima sincronização manda o mesmo `data_local` de antes).
+ */
+object MigracaoDiaEmUtc : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        val novos = mutableListOf<Pair<String, Long>>()
+        db.query("SELECT id, data FROM dia").use { cursor ->
+            while (cursor.moveToNext()) {
+                val antigo = cursor.getLong(1)
+                val novo = DiaDoCalendario.instanteDoDia(
+                    DiaDoCalendario.diaDeCalendario(Instant.ofEpochMilli(antigo)),
+                ).toEpochMilli()
+                if (novo != antigo) novos += cursor.getString(0) to novo
+            }
+        }
+        for ((id, data) in novos) {
+            db.execSQL("UPDATE dia SET data = ? WHERE id = ?", arrayOf<Any>(data, id))
+        }
     }
 }
 

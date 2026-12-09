@@ -13,7 +13,6 @@ import br.com.softspend.app.viewmodels.EtapaFatura
 import br.com.softspend.app.viewmodels.ImportarFaturaViewModel
 import java.math.BigDecimal
 import java.time.LocalDate
-import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -53,7 +52,7 @@ class ImportarFaturaNoBancoTest {
 
     @After fun fechar() = s.close()
 
-    private fun inicio(data: LocalDate) = data.atStartOfDay(ZoneId.systemDefault()).toInstant()
+    private fun inicio(data: LocalDate) = DiaDoCalendario.instanteDoDia(data)
 
     /** Viagem sincronizada de 20 a 22/07 com o gasto 7 (já enviado) no dia 21. */
     private suspend fun viagemComGastoLancado(): UUID {
@@ -151,7 +150,7 @@ class ImportarFaturaNoBancoTest {
         val novo = s.gastos().single { it.backendId == null }
         assertEquals("Loja Central (parcela 2 de 3)", novo.titulo)
         assertEquals(SyncStatus.PENDING, novo.syncStatus)
-        assertEquals(LocalDate.of(2026, 7, 22), s.dia(novo.diaId)!!.data.atZone(ZoneId.systemDefault()).toLocalDate())
+        assertEquals(LocalDate.of(2026, 7, 22), DiaDoCalendario.dataDoInstante(s.dia(novo.diaId)!!.data))
         assertEquals(0, BigDecimal("200").compareTo(s.ciclo(cicloId)!!.gastoTotal))
         assertEquals("AUTO_MATCHED", s.gastos().single { it.backendId == 7L }.openFinanceStatusRaw)
         assertTrue(envios > 0)

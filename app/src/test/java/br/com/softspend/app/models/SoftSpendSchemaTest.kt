@@ -35,12 +35,12 @@ class SoftSpendSchemaTest {
 
     // MARK: - Versão, tabelas, colunas
 
-    /** `instalacaoNovaAbreDiretoNoV2` do iOS: instalação nova abre direto na versão atual (1), no arquivo de verdade. */
-    @Test fun instalacaoNovaAbreDiretoNaVersao1() = runTest {
+    /** `instalacaoNovaAbreDiretoNoV2` do iOS: instalação nova abre direto na versão atual (2), no arquivo de verdade. */
+    @Test fun instalacaoNovaAbreDiretoNaVersaoAtual() = runTest {
         val noArquivo = BancoLocal.construir(contexto)
         try {
-            assertEquals(1, noArquivo.openHelper.writableDatabase.version)
-            assertEquals(1, SoftSpendDatabase.VERSAO)
+            assertEquals(2, noArquivo.openHelper.writableDatabase.version)
+            assertEquals(2, SoftSpendDatabase.VERSAO)
             assertTrue(contexto.getDatabasePath(BancoLocal.NOME_ARQUIVO).exists())
 
             val ciclo = CicloSoftex(

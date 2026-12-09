@@ -40,7 +40,7 @@ class ViagensViewTest {
     private val fuso: ZoneId = ZoneId.of("America/Sao_Paulo")
     private val relogio = RelogioDoDia(
         relogio = Clock.fixed(Instant.parse("2026-07-05T12:00:00Z"), ZoneId.of("UTC")),
-        fuso = fuso,
+        fuso = { fuso },
     )
 
     private fun d(n: Int) = LocalDate.of(2026, 7, n)

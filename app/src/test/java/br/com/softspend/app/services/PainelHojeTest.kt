@@ -69,7 +69,6 @@ class PainelHojeTest {
         usuarioAtual = { userId },
         estaConectado = { false },
         semEspaco = { false },
-        fuso = fuso,
     )
 
     // region Apoio (os mesmos do teste do iOS)

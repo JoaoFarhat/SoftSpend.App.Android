@@ -5,7 +5,7 @@ import br.com.softspend.app.network.FakeSyncApi
 import br.com.softspend.app.network.FakeSyncApi.Endpoint.POST_CICLO
 import br.com.softspend.app.network.FakeSyncApi.Endpoint.POST_DIAS_LOTE
 import java.math.BigDecimal
-import java.time.ZoneId
+import java.time.ZoneOffset
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -50,7 +50,7 @@ class DiasEmLoteTest {
         }
     }
 
-    /** Cada pedido do lote leva o `data_local` do dia no fuso do aparelho, e o servidor o devolve. */
+    /** Cada pedido do lote leva o `data_local` do dia (a data da meia-noite UTC guardada), e o servidor o devolve. */
     @Test fun loteEnviaDataLocalDeCadaDia() = runTest {
         cenario.criarViagem(qtdDias = 3)
 
@@ -59,7 +59,8 @@ class DiasEmLoteTest {
         val lote = api.lotesDias.single()
         assertEquals(3, lote.size)
         for (pedido in lote) {
-            assertEquals(DiaDoCalendario.texto(pedido.data, ZoneId.systemDefault()), pedido.dataLocal)
+            assertEquals(DiaDoCalendario.texto(pedido.data, ZoneOffset.UTC), pedido.dataLocal)
+            assertEquals(0, pedido.data.atZone(ZoneOffset.UTC).toLocalTime().toSecondOfDay())
         }
         assertEquals(lote.map { it.dataLocal }.toSet(), api.dias.map { it.dataLocal }.toSet())
     }

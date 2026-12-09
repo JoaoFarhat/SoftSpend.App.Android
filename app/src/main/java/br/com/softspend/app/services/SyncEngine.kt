@@ -485,7 +485,7 @@ class SyncEngine(
                             gravarDia(envio.id, "syncDias-ausente") { it.com(falha(it.estadoSync, ERRO_DIA_AUSENTE)) }
                             continue
                         }
-                        val dataRemota = remoto.dataNoAparelho().truncatedTo(ChronoUnit.MILLIS)
+                        val dataRemota = remoto.dataDoDia().truncatedTo(ChronoUnit.MILLIS)
                         gravarDia(envio.id, "syncDias") { atual ->
                             // A foto compara o que o usuário tem agora com o que foi enviado,
                             // ANTES de aplicar a resposta: a data do servidor é o início do

@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import java.time.Clock
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.TimeZone
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,23 +19,40 @@ import kotlinx.coroutines.flow.asStateFlow
  * testes injetam o [relogio]). Atualiza em [atualizar] — chamado no
  * `ON_RESUME` da atividade — e nos broadcasts `ACTION_DATE_CHANGED`,
  * `ACTION_TIME_CHANGED` e `ACTION_TIMEZONE_CHANGED` ([registrar]).
+ *
+ * O fuso **não é guardado** (docs/fuso-horario.md §3, item 2): [fuso] é lido a
+ * cada conta, então depois de trocar de fuso o "hoje" é o dia do fuso novo. O
+ * [relogio] entra só como fonte do instante.
  */
 class RelogioDoDia(
-    private val relogio: Clock = Clock.systemDefaultZone(),
-    private val fuso: ZoneId = ZoneId.systemDefault(),
+    private val relogio: Clock = Clock.systemUTC(),
+    private val fuso: () -> ZoneId = { ZoneId.systemDefault() },
 ) {
-    private val _hoje = MutableStateFlow(LocalDate.now(relogio.withZone(fuso)))
+    private val _hoje = MutableStateFlow(lerHoje())
     val hoje: StateFlow<LocalDate> = _hoje.asStateFlow()
 
-    /** Relê o relógio (retomada do app, virada do dia, troca de fuso). */
+    private fun lerHoje(): LocalDate = relogio.instant().atZone(fuso()).toLocalDate()
+
+    /** Relê o relógio e o fuso (retomada do app, virada do dia, troca de fuso). */
     fun atualizar() {
-        _hoje.value = LocalDate.now(relogio.withZone(fuso))
+        // O StateFlow não emite valor igual: trocar de fuso sem mudar a data não refaz as telas.
+        _hoje.value = lerHoje()
     }
 
     /** Liga os broadcasts de data/hora/fuso; devolve o receiver para desligar se precisar. */
     fun registrar(contexto: Context): BroadcastReceiver {
         val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) = atualizar()
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == Intent.ACTION_TIMEZONE_CHANGED) {
+                    // O java.util.TimeZone guarda o fuso padrão em cache no processo; sem
+                    // limpar, o ZoneId.systemDefault() pode devolver o fuso antigo até o
+                    // app reiniciar. Com null, a próxima leitura busca o fuso do sistema.
+                    // Conferência no emulador (docs/fuso-horario.md §4.3, item 1): o
+                    // Devin local registra no PR se a tela mudava sem esta linha.
+                    TimeZone.setDefault(null)
+                }
+                atualizar()
+            }
         }
         contexto.registerReceiver(
             receiver,

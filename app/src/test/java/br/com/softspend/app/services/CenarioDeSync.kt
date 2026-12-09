@@ -75,10 +75,9 @@ internal class CenarioDeSync(val userId: String = "usuario-teste") : AutoCloseab
     /** Sync em segundo plano, para mexer no banco com a requisição parada no portão. */
     fun CoroutineScope.iniciarSync(forcar: Boolean = false): Deferred<Int> = async { sync(forcar) }
 
-    /** O início do dia de hoje (+[mais] dias) no fuso do aparelho. */
+    /** O `dia.data` de hoje (+[mais] dias): a meia-noite UTC da data de hoje no fuso do aparelho. */
     fun hoje(mais: Long = 0): Instant =
-        LocalDate.ofInstant(relogio.instant(), ZoneId.systemDefault()).plusDays(mais)
-            .atStartOfDay(ZoneId.systemDefault()).toInstant()
+        DiaDoCalendario.instanteDoDia(LocalDate.ofInstant(relogio.instant(), ZoneId.systemDefault()).plusDays(mais))
 
     private fun criadoEm(): Instant = proximoCriadoEm.also { proximoCriadoEm = it.plusSeconds(1) }
 

@@ -191,7 +191,6 @@ class RepositorioViagens(
     /** `true` quando o banco abriu só em memória por falta de espaço (`BancoLocal.semEspacoNoDisco`). */
     private val semEspaco: () -> Boolean,
     private val relogio: Clock = Clock.systemUTC(),
-    private val fuso: ZoneId = ZoneId.systemDefault(),
     /** Pedido de envio depois de cada alteração local (produção: `SyncManager.pedirSync()`). */
     private val pedirEnvio: () -> Unit = {},
     /** As notas cifradas no aparelho (fase 5a); `null` nos testes que não mexem em nota. */
@@ -279,12 +278,15 @@ class RepositorioViagens(
             if (id == null) flow { emit(null as T) } else transform(id)
         }.flowOn(Dispatchers.Default)
 
-    /** O `intervaloViagem` sem dias: primeiro ao último dia vivo; sem eles, o `periodo`. */
+    /**
+     * O `intervaloViagem` sem dias: primeiro ao último dia vivo (no [FusoDoDia]);
+     * sem eles, o `periodo` no ano do `criadoEm` lido no fuso do celular agora.
+     */
     private fun CicloComIntervalo.paraIntervaloDeViagem(): IntervaloDeViagem {
         val intervalo = if (primeiroDia != null && ultimoDia != null) {
-            primeiroDia.atZone(fuso).toLocalDate() to ultimoDia.atZone(fuso).toLocalDate()
+            DiaDoCalendario.dataDoInstante(primeiroDia) to DiaDoCalendario.dataDoInstante(ultimoDia)
         } else {
-            intervaloDoPeriodo(ciclo.periodo, ciclo.criadoEm, fuso)
+            intervaloDoPeriodo(ciclo.periodo, ciclo.criadoEm, ZoneId.systemDefault())
         }
         return IntervaloDeViagem(id = ciclo.id, criadoEm = ciclo.criadoEm, intervalo = intervalo)
     }
@@ -298,7 +300,7 @@ class RepositorioViagens(
                 Dia(
                     id = d.dia.id,
                     backendId = d.dia.backendId,
-                    data = d.dia.data.atZone(fuso).toLocalDate(),
+                    data = DiaDoCalendario.dataDoInstante(d.dia.data),
                     saldo = d.dia.saldo,
                     gastos = d.gastos.filter { it.deletadoEm == null }
                         .sortedWith(compareBy({ it.criadoEm }, { it.id }))
@@ -570,7 +572,7 @@ class RepositorioViagens(
             diaDao.atualizar(
                 existente.copy(
                     backendId = resp.id ?: existente.backendId,
-                    data = resp.dataNoAparelho(fuso), saldo = resp.saldo,
+                    data = resp.dataDoDia(), saldo = resp.saldo,
                     cicloId = ciclo.id, syncStatusRaw = SyncStatus.SYNCED.valor, syncError = null,
                 ),
                 userId,
@@ -582,7 +584,7 @@ class RepositorioViagens(
         }
         val dia = DiaSoftex(
             cicloId = ciclo.id, clientId = resp.clientId ?: UUID.randomUUID().toString(),
-            backendId = resp.id, data = resp.dataNoAparelho(fuso), saldo = resp.saldo,
+            backendId = resp.id, data = resp.dataDoDia(), saldo = resp.saldo,
             syncStatusRaw = SyncStatus.SYNCED.valor,
         )
         diaDao.inserir(dia, userId)
@@ -686,7 +688,7 @@ class RepositorioViagens(
             check(cicloDao.inserir(ciclo, userId))
             repeat(dias) { i ->
                 diaDao.inserir(
-                    DiaSoftex(cicloId = ciclo.id, data = ida.plusDays(i.toLong()).atStartOfDay(fuso).toInstant(), saldo = saldo),
+                    DiaSoftex(cicloId = ciclo.id, data = DiaDoCalendario.instanteDoDia(ida.plusDays(i.toLong())), saldo = saldo),
                     userId,
                 )
             }
@@ -706,7 +708,7 @@ class RepositorioViagens(
             val existentes = diaDao.listarDaViagem(cicloId, userId)
             val agora = Instant.now(relogio)
             for (dia in existentes.filter { it.deletadoEm == null }) {
-                if (dia.data.atZone(fuso).toLocalDate() !in datasNovas) {
+                if (DiaDoCalendario.dataDoInstante(dia.data) !in datasNovas) {
                     // Marca mesmo sem backendId (T7): o syncDeletions decide o que enviar.
                     diaDao.atualizar(dia.copy(deletadoEm = agora, syncStatusRaw = SyncStatus.PENDING.valor), userId)
                     for (g in gastoDao.listarDoDia(dia.id, userId).filter { it.deletadoEm == null }) {
@@ -715,10 +717,10 @@ class RepositorioViagens(
                     }
                 }
             }
-            val vivas = existentes.filter { it.deletadoEm == null }.map { it.data.atZone(fuso).toLocalDate() }.toSet()
+            val vivas = existentes.filter { it.deletadoEm == null }.map { DiaDoCalendario.dataDoInstante(it.data) }.toSet()
             for (nova in datasNovas - vivas) {
                 diaDao.inserir(
-                    DiaSoftex(cicloId = cicloId, data = nova.atStartOfDay(fuso).toInstant(), saldo = saldo),
+                    DiaSoftex(cicloId = cicloId, data = DiaDoCalendario.instanteDoDia(nova), saldo = saldo),
                     userId,
                 )
             }

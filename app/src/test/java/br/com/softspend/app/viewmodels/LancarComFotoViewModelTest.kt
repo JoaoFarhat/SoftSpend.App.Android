@@ -58,7 +58,7 @@ class LancarComFotoViewModelTest {
     private val relogio by lazy {
         RelogioDoDia(
             relogio = Clock.fixed(Instant.parse("2026-07-05T12:00:00Z"), ZoneId.of("UTC")),
-            fuso = ZoneId.of("America/Sao_Paulo"),
+            fuso = { ZoneId.of("America/Sao_Paulo") },
         )
     }
 

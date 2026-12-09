@@ -42,7 +42,8 @@ class NovaViagemNoRepositorioTest {
 
     @After fun fechar() = s.close()
 
-    private fun inst(d: LocalDate): Instant = d.atStartOfDay(fuso).toInstant()
+    /** O `dia.data` do Room para a data [d] (meia-noite UTC, docs/fuso-horario.md §3). */
+    private fun inst(d: LocalDate): Instant = DiaDoCalendario.instanteDoDia(d)
     private fun setembro(dia: Int): LocalDate = LocalDate.of(2026, 9, dia)
 
     // region FormularioViagemTests (os que salvam)
