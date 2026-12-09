@@ -22,6 +22,7 @@ import br.com.softspend.app.services.BloqueioDoApp
 import br.com.softspend.app.services.ComprasAguardandoViagem
 import br.com.softspend.app.services.Consentimento
 import br.com.softspend.app.services.ConsentimentoSalvo
+import br.com.softspend.app.services.FotoDoServidor
 import br.com.softspend.app.services.GuardaTema
 import br.com.softspend.app.services.LeituraComprovante
 import br.com.softspend.app.services.NotaFiscal
@@ -62,7 +63,6 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
-import okhttp3.Request
 
 /**
  * O grafo de serviços das telas (docs/telas-android.md §4): sem Hilt/Koin,
@@ -286,7 +286,7 @@ class ContainerDoApp(
                         ?.let { NotaFiscal.decodificar(it.bytes) }
                 }
             },
-            baixarMiniatura = { url -> baixarFotoDoServidor(url)?.let { NotaFiscal.decodificar(it) } },
+            baixarMiniatura = { url -> FotoDoServidor.baixar(clienteFotos, url)?.let { NotaFiscal.decodificar(it) } },
             trabalho = Dispatchers.IO,
         )
     }
@@ -304,7 +304,7 @@ class ContainerDoApp(
             salvo = salvo,
             lerNotaSalva = { gastoId -> withContext(Dispatchers.IO) { repositorio.lerComprovante(gastoId) } },
             abrirArquivo = { uri -> withContext(Dispatchers.IO) { NotaFiscal.abrir(resolvedor, uri) } },
-            baixarFoto = ::baixarFotoDoServidor,
+            baixarFoto = { url -> FotoDoServidor.baixar(clienteFotos, url) },
             trabalho = Dispatchers.IO,
         )
     }
@@ -330,18 +330,4 @@ class ContainerDoApp(
 
     /** O cliente das fotos do servidor: o mesmo pool do `NetworkManager`, sem autenticação. */
     private val clienteFotos = NetworkManager.clientePadrao(leitura = 8.seconds, total = 60.seconds)
-
-    /**
-     * Baixa a `comprovanteUrl` sem cabeçalho de autorização (paridade com o
-     * `AsyncImage` do iOS). A URL nunca vai para log. `null` = falhou.
-     */
-    private suspend fun baixarFotoDoServidor(url: String): ByteArray? = withContext(Dispatchers.IO) {
-        try {
-            clienteFotos.newCall(Request.Builder().url(url).get().build()).execute().use { resposta ->
-                if (resposta.isSuccessful) resposta.body?.bytes() else null
-            }
-        } catch (e: Exception) {
-            null
-        }
-    }
 }

@@ -30,6 +30,21 @@ class RegraSenhaTest {
         assertFalse(RegraSenha("A#1" + "a".repeat(126)).cabeNoMaximo)
     }
 
+    @Test fun tamanhoContaCaracteresUnicode() {
+        assertFalse(RegraSenha("Aa#1ab😀").temMinimo)
+        assertTrue(RegraSenha("Aa#1abcd").temMinimo)
+        assertTrue(RegraSenha("A#1" + "a".repeat(124) + "😀").cabeNoMaximo)
+        assertFalse(RegraSenha("A#1" + "a".repeat(125) + "😀").cabeNoMaximo)
+    }
+
+    @Test fun digitosUnicodeEspeciaisSeguemServidor() {
+        val comDigitoArabico = RegraSenha("Senha#٣abc")
+        assertTrue(comDigitoArabico.temNumero)
+        assertTrue(comDigitoArabico.valida)
+        assertFalse(RegraSenha("Senha#²abc").temNumero)
+        assertFalse(RegraSenha("SenhaÇ٣abc").temEspecial)
+    }
+
     @Test fun especiaisAceitosSaoOsDoServidor() {
         // Os mesmos do `ESPECIAIS` do iOS/servidor; um caractere fora da
         // lista não conta como especial.

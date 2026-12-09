@@ -1,11 +1,13 @@
 package br.com.softspend.app.viewmodels
 
+import android.os.Looper
 import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.EstadoViagem
 import br.com.softspend.app.network.APIError
 import br.com.softspend.app.services.CompraAguardandoViagem
 import br.com.softspend.app.services.ComprasAguardandoViagem
 import br.com.softspend.app.services.FakeRepositorioViagens
+import br.com.softspend.app.services.FilaDeComprasAguardandoViagem
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
@@ -16,31 +18,44 @@ import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.Collections
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * §9.1 de `docs/telas-android.md`: os estados da tela do Início, a virada do
  * dia recalculando, o puxar para atualizar chamando `sync(forcar = true)` e o
  * apagar com falha mostrando o diálogo.
  */
+@RunWith(RobolectricTestRunner::class)
+// O build roda em Java 17; o SDK 36 do targetSdk pediria Java 21 no Robolectric.
+@Config(sdk = [34])
 @OptIn(ExperimentalCoroutinesApi::class)
 class InicioViewModelTest {
 
     private val fuso: ZoneId = ZoneId.of("America/Sao_Paulo")
     private val scheduler = TestCoroutineScheduler()
+    private val dispatcher = StandardTestDispatcher(scheduler)
     private val repo = FakeRepositorioViagens()
     private var agora = Instant.parse("2026-07-05T12:00:00Z")
     private val relogio by lazy {
@@ -53,7 +68,7 @@ class InicioViewModelTest {
     private var chamadasSync = 0
 
     @Before fun preparar() {
-        Dispatchers.setMain(StandardTestDispatcher(scheduler))
+        Dispatchers.setMain(dispatcher)
         repo.viagens.value = emptyList()
         chamadasSync = 0
         agora = Instant.parse("2026-07-05T12:00:00Z")
@@ -62,12 +77,87 @@ class InicioViewModelTest {
     @After fun limpar() = Dispatchers.resetMain()
 
     private fun vm(): InicioViewModel {
-        val vm = InicioViewModel(repo, relogio) { chamadasSync++ }
+        val vm = InicioViewModel(repo, relogio, despachanteIO = dispatcher) { chamadasSync++ }
         scheduler.advanceUntilIdle()
         return vm
     }
 
     private fun dia(n: Int) = LocalDate.of(2026, 7, n)
+
+    private fun compraDaFila(
+        recebidaEm: Instant = Instant.parse("2026-07-05T15:00:00Z"),
+    ) = CompraAguardandoViagem(
+        id = UUID.randomUUID(), userId = "u1", valor = BigDecimal("43.10"),
+        estabelecimento = "Padaria", cartao = "Nubank", categoria = Categoria.ALIMENTACAO,
+        recebidaEm = recebidaEm,
+    )
+
+    private data class ChamadaDaFila(val metodo: String, val naPrincipal: Boolean)
+
+    /** Fila em memória que anota se cada método foi chamado na thread principal. */
+    private class FilaFalsa(comprasIniciais: List<CompraAguardandoViagem>) : FilaDeComprasAguardandoViagem {
+        private val compras = comprasIniciais.toMutableList()
+        private val trava = Any()
+        private val chamadas = Collections.synchronizedList(mutableListOf<ChamadaDaFila>())
+
+        private fun registrar(metodo: String) {
+            chamadas.add(ChamadaDaFila(metodo, Looper.myLooper() == Looper.getMainLooper()))
+        }
+
+        override fun ler(userId: String): List<CompraAguardandoViagem> {
+            registrar("ler")
+            return synchronized(trava) { compras.filter { it.userId == userId } }
+        }
+
+        override fun contem(id: UUID): Boolean {
+            registrar("contem")
+            return synchronized(trava) { compras.any { it.id == id } }
+        }
+
+        override fun remover(id: UUID): Boolean {
+            registrar("remover")
+            synchronized(trava) { compras.removeAll { item -> item.id == id } }
+            return true
+        }
+
+        fun quantas(metodo: String): Int = synchronized(chamadas) { chamadas.count { it.metodo == metodo } }
+
+        fun algumaNaPrincipal(): Boolean = synchronized(chamadas) { chamadas.any { it.naPrincipal } }
+
+        fun quantidade(): Int = synchronized(trava) { compras.size }
+    }
+
+    /** IO de verdade numa thread de fundo; o `StandardTestDispatcher` da tela rodaria na própria thread do teste. */
+    private fun despachanteDeFundo() = Executors.newSingleThreadExecutor { tarefa ->
+        Thread(tarefa, "fila-teste").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
+
+    /** Bombeia o escalonador da tela enquanto o IO de verdade termina. */
+    private fun esperarAte(descricao: String, condicao: () -> Boolean) {
+        val limite = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (!condicao() && System.nanoTime() < limite) {
+            scheduler.runCurrent()
+            Thread.sleep(5)
+        }
+        scheduler.runCurrent()
+        assertTrue(descricao, condicao())
+    }
+
+    private fun vmComFilaFalsa(
+        fila: FilaFalsa,
+        io: CoroutineDispatcher,
+    ): InicioViewModel {
+        val vm = InicioViewModel(
+            repo,
+            relogio,
+            fila = fila,
+            usuarioId = { "u1" },
+            despachanteIO = io,
+            sincronizar = {},
+        )
+        esperarAte("a leitura inicial da fila não terminou") { vm.estado.value.comprasFila.isNotEmpty() }
+        return vm
+    }
 
     @Test fun semViagemMostraVazio() {
         val vm = vm()
@@ -178,7 +268,14 @@ class InicioViewModelTest {
             fila.adicionar(compra)
             repo.viagens.value = listOf(viagemDeTeste(ida = dia(20), volta = dia(21)))
             var fusoAgora: ZoneId = ZoneId.of("America/Sao_Paulo")
-            val vm = InicioViewModel(repo, relogio, fila = fila, usuarioId = { "u1" }, fuso = { fusoAgora }) {}
+            val vm = InicioViewModel(
+                repo,
+                relogio,
+                fila = fila,
+                usuarioId = { "u1" },
+                fuso = { fusoAgora },
+                despachanteIO = dispatcher,
+            ) {}
             scheduler.advanceUntilIdle()
 
             vm.abrirFila()
@@ -192,6 +289,81 @@ class InicioViewModelTest {
             assertEquals(dia(21), vm.estado.value.destinosCompras[compra.id]?.dia?.data)
         } finally {
             pasta.deleteRecursively()
+        }
+    }
+
+    /** `recarregarFila` lê no IO injetado e segue da mais recente para a mais antiga. */
+    @Test fun recarregarFilaNaoLeNaThreadPrincipal() {
+        val antiga = compraDaFila(Instant.parse("2026-07-05T12:00:00Z"))
+        val recente = compraDaFila(Instant.parse("2026-07-05T15:00:00Z"))
+        val fila = FilaFalsa(listOf(antiga, recente))
+        val io = despachanteDeFundo()
+        try {
+            val vm = vmComFilaFalsa(fila, io)
+            assertEquals(listOf(recente.id, antiga.id), vm.estado.value.comprasFila.map { it.id })
+
+            val leiturasAntes = fila.quantas("ler")
+            vm.recarregarFila()
+            esperarAte("recarregarFila não releu a fila") { fila.quantas("ler") == leiturasAntes + 1 }
+            assertFalse("a fila foi chamada na thread principal", fila.algumaNaPrincipal())
+        } finally {
+            io.close()
+        }
+    }
+
+    /** `descartar` grava a remoção no IO injetado e relê fora da principal. */
+    @Test fun descartarNaoGravaNaThreadPrincipal() {
+        val compra = compraDaFila()
+        val fila = FilaFalsa(listOf(compra))
+        val io = despachanteDeFundo()
+        try {
+            val vm = vmComFilaFalsa(fila, io)
+            val leiturasAntes = fila.quantas("ler")
+
+            vm.descartar(compra)
+            esperarAte("descartar não esvaziou a fila publicada") {
+                fila.quantas("remover") == 1 &&
+                    fila.quantas("ler") == leiturasAntes + 1 &&
+                    fila.quantidade() == 0 &&
+                    vm.estado.value.comprasFila.isEmpty()
+            }
+            assertFalse("a fila foi chamada na thread principal", fila.algumaNaPrincipal())
+        } finally {
+            io.close()
+        }
+    }
+
+    /** `lancar` confere e tira da fila no IO injetado, gravando o gasto como antes. */
+    @Test fun lancarNaoTocaAFilaNaThreadPrincipal() {
+        val compra = compraDaFila()
+        val viagem = viagemDeTeste(ida = dia(1), volta = dia(10))
+        val diaDaCompra = viagem.dias.first { it.data == dia(5) }
+        repo.viagens.value = listOf(viagem)
+        val gastosAntes = repo.gastosGravados.size
+        val fila = FilaFalsa(listOf(compra))
+        val io = despachanteDeFundo()
+        try {
+            val vm = vmComFilaFalsa(fila, io)
+            vm.abrirFila()
+            esperarAte("o destino da compra não abriu") { compra.id in vm.estado.value.destinosCompras }
+            val leiturasAntes = fila.quantas("ler")
+
+            vm.lancar(compra)
+            esperarAte("lancar não gravou nem esvaziou a fila publicada") {
+                repo.gastosGravados.size == gastosAntes + 1 &&
+                    fila.quantas("contem") == 1 &&
+                    fila.quantas("remover") == 1 &&
+                    fila.quantas("ler") == leiturasAntes + 1 &&
+                    fila.quantidade() == 0 &&
+                    vm.estado.value.comprasFila.isEmpty()
+            }
+
+            val gravado = repo.gastosGravados.last()
+            assertEquals(diaDaCompra.id, gravado.diaId)
+            assertEquals(compra.recebidaEm, gravado.criadoEm)
+            assertFalse("a fila foi chamada na thread principal", fila.algumaNaPrincipal())
+        } finally {
+            io.close()
         }
     }
 

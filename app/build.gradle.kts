@@ -1,3 +1,6 @@
+import br.com.softspend.versao.calcularVersionCode
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -22,6 +25,19 @@ if (!chaveDeEnvioCompleta && chaveDeEnvio.values.any { it != null }) {
     logger.warn("Assinatura do release incompleta, faltam: ${chaveDeEnvio.filterValues { it == null }.keys}. O release sai com a chave de debug.")
 }
 
+// Versão da loja (docs/lancamento-play-store.md §3): os quatro números moram
+// no `version.properties` da raiz; trocar de versão é um PR que só mexe nele.
+// Nada de GITHUB_RUN_NUMBER: o mesmo commit gera sempre o mesmo versionCode.
+val arquivoDeVersao = Properties().apply {
+    rootProject.file("version.properties").reader().use { load(it) }
+}
+fun numeroDeVersao(chave: String) = arquivoDeVersao.getProperty(chave)?.toIntOrNull()
+    ?: throw GradleException("$chave ausente ou inválida em version.properties")
+val versaoMajor = numeroDeVersao("MAJOR")
+val versaoMinor = numeroDeVersao("MINOR")
+val versaoPatch = numeroDeVersao("PATCH")
+val versaoRebuild = numeroDeVersao("REBUILD")
+
 android {
     namespace = "br.com.softspend.app"
     compileSdk = 36
@@ -41,8 +57,8 @@ android {
         applicationId = "br.com.softspend.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = calcularVersionCode(versaoMajor, versaoMinor, versaoPatch, versaoRebuild)
+        versionName = "$versaoMajor.$versaoMinor.$versaoPatch"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -61,6 +77,11 @@ android {
             // Sem as quatro SOFTSPEND_UPLOAD_* definidas, assina com a de debug
             // só para o build sair (CI e desenvolvimento).
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            // Símbolos nativos no AAB (docs/lancamento-play-store.md §4): o ML
+            // Kit traz .so próprias; sem eles o Android vitals sai ilegível.
+            ndk {
+                debugSymbolLevel = "SYMBOL_TABLE"
+            }
         }
     }
 
@@ -79,6 +100,13 @@ android {
         unitTests.isReturnDefaultValues = true
         // O Robolectric precisa do manifesto mesclado (a atividade do ui-test-manifest) nos testes de tela.
         unitTests.isIncludeAndroidResources = true
+    }
+    sourceSets {
+        named("test") {
+            // O VersaoTest exercita a mesma `calcularVersionCode` que este
+            // script usa; o arquivo mora no buildSrc, único lugar comum aos dois.
+            java.srcDir(rootProject.file("buildSrc/src/main/kotlin"))
+        }
     }
 }
 

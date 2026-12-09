@@ -324,6 +324,7 @@ class RepositorioViagens(
         comprovantePdf = comprovanteMime == NotaFiscal.MIME_PDF ||
             (comprovanteDataCriptografado == null && comprovanteUrl?.contains(".pdf") == true),
         comprovanteUrl = comprovanteUrl,
+        ponteiroDoComprovante = comprovanteDataCriptografado,
     )
 
     // MARK: Atualizar (leitura do resumo)

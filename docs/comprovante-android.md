@@ -369,7 +369,8 @@ Volta o bloco da foto, **no topo**, antes do nome (o `telas-android.md` §7.6 j�
 - **Sem nota local, com `comprovanteUrl`** (enviada de outro aparelho ou depois do upload): carrega a imagem da URL pelo cliente
   OkHttp comum, **sem** cabeçalho de autorização (o iOS abre a URL com `AsyncImage`, que também não manda token; se o servidor
   exigir token, parar e perguntar no PR), cache só em memória, indicador enquanto carrega, ícone de "doc com imagem" se falhar.
-  A URL nunca vai para log.
+  O download tem teto de 15 MB (acima dos 9 MB que a nota aceita): `Content-Length` maior recusa sem ler o corpo;
+  sem `Content-Length`, a leitura em pedaços desiste ao passar do teto. A URL nunca vai para log.
 - **Sem comprovante:** caixa tracejada "Adicionar comprovante" (câmera, 140 dp), e a linha "Comprovante" da lista ganha o botão
   **"Adicionar comprovante"** (no lugar do "sem foto" da fase 4).
 - **Nota que não abre** (`NaoAbre`): no lugar da foto, "A nota não abre neste aparelho" e **"Descartar nota"** (destrutivo);

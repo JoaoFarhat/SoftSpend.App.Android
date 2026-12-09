@@ -28,10 +28,14 @@ e `*.keystore`).
 ```
 keytool -genkeypair -v \
     -keystore softspend-upload.jks \
+    -storetype JKS \
     -alias upload \
     -keyalg RSA -keysize 2048 -validity 10000 \
     -storepass <senha-do-keystore> -keypass <senha-da-chave>
 ```
+
+O `-storetype JKS` é necessário: sem ele o JDK gera PKCS12, que não aceita
+senha da chave diferente da senha do keystore.
 
 ### Onde guardar
 
@@ -68,6 +72,43 @@ apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk
 
 O `Signer #1 certificate DN` tem que ser o da chave de envio — nunca
 `CN=Android Debug`.
+
+### Secrets do workflow de lançamento
+
+O workflow manual `.github/workflows/lancamento.yml` roda no ambiente `release`
+do GitHub. Antes da primeira execução, crie esse ambiente com aprovação
+obrigatória e cadastre nele estes quatro secrets:
+
+- `SOFTSPEND_UPLOAD_KEYSTORE`: o conteúdo do `softspend-upload.jks` em base64
+  (não o caminho do arquivo).
+- `SOFTSPEND_UPLOAD_KEYSTORE_SENHA`: a senha do keystore.
+- `SOFTSPEND_UPLOAD_KEY_ALIAS`: o alias da chave (`upload`, se a chave foi
+  gerada com o comando acima).
+- `SOFTSPEND_UPLOAD_KEY_SENHA`: a senha da chave.
+
+O workflow decodifica o primeiro secret para um arquivo temporário, apaga esse
+arquivo ao final mesmo em caso de falha e passa ao Gradle as quatro variáveis
+com os nomes acima. Nesse ponto há uma diferença proposital: no secret,
+`SOFTSPEND_UPLOAD_KEYSTORE` é o `.jks` em base64; dentro do passo de build e no
+uso local, a variável é o caminho do arquivo decodificado. O workflow só gera e
+publica o AAB e o `mapping.txt` como artefatos (retenção de 90 dias); ele nunca
+envia nada à Play.
+
+### Certificado público da chave de envio
+
+O Play Console pede o certificado público da chave de envio ao configurar o
+Play App Signing. Exporte com:
+
+```
+keytool -export -rfc \
+    -keystore softspend-upload.jks \
+    -alias upload \
+    -file softspend-upload-certificado.pem
+```
+
+O `keytool` pede a senha do keystore; não use `-storepass` na linha de comando
+para ela não ficar no histórico do terminal. O `softspend-upload-certificado.pem`
+é público. O `.jks` e as senhas continuam secretos.
 
 ## CI
 
