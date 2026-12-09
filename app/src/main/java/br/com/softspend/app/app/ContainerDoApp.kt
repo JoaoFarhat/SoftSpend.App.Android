@@ -17,6 +17,8 @@ import br.com.softspend.app.services.ArquivoFatura
 import br.com.softspend.app.services.AuthService
 import br.com.softspend.app.services.AvisosDeDiaria
 import br.com.softspend.app.services.AvisadorDoWidget
+import br.com.softspend.app.services.Biometria
+import br.com.softspend.app.services.BloqueioDoApp
 import br.com.softspend.app.services.ComprasAguardandoViagem
 import br.com.softspend.app.services.Consentimento
 import br.com.softspend.app.services.ConsentimentoSalvo
@@ -89,6 +91,10 @@ class ContainerDoApp(
     val avisos: AvisosDeDiaria? = null,
     /** Quem avisa o widget que o resumo mudou (fase 9b: nenhum; a 9c liga o Glance). */
     private val avisadorDoWidget: AvisadorDoWidget = AvisadorDoWidget.Nenhum,
+    /** O bloqueio do app (a linha "Bloquear o app" do Perfil); `null` esconde a linha nos testes. */
+    val bloqueio: BloqueioDoApp? = null,
+    /** O celular tem bloqueio de tela (sem ele, "Bloquear o app" não liga). */
+    private val celularTemTrava: () -> Boolean = { Biometria.celularTemTrava(contexto) },
 ) {
     private var painelHoje: Job? = null
 
@@ -243,7 +249,7 @@ class ContainerDoApp(
                         salvo = extras.createSavedStateHandle(),
                     ) as T
                 modelClass.isAssignableFrom(PerfilViewModel::class.java) ->
-                    PerfilViewModel(authService, guardaTema, consentimento, avisos) as T
+                    PerfilViewModel(authService, guardaTema, consentimento, avisos, bloqueio, celularTemTrava) as T
                 modelClass.isAssignableFrom(ImportarFaturaViewModel::class.java) ->
                     importarFatura(repositorio, extras.createSavedStateHandle()) as T
                 else -> throw IllegalArgumentException("ViewModel desconhecido: $modelClass")

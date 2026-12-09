@@ -130,6 +130,19 @@ class ApagarDadosLocaisTest {
         )
     }
 
+    /** O "Bloquear o app" (`bloqueioAtivo` nas preferências `softspend`) sai com a conta: volta desligado. */
+    @Test fun apagaOBloqueioDoApp() = runTest {
+        BloqueioSalvo(contexto).gravar(true)
+        check(BloqueioSalvo(contexto).ler())
+
+        ApagarDadosLocais.apagar("u1", contexto, CofreEmMemoria()) { aberturaNoArquivo() }
+
+        assertFalse(BloqueioSalvo(contexto).ler())
+        assertFalse(
+            contexto.getSharedPreferences(TemaSalvo.ARQUIVO, Context.MODE_PRIVATE).contains(BloqueioDoApp.CHAVE),
+        )
+    }
+
     /** Sem escolha gravada, nada é criado (continua "ausente = ligada"). */
     @Test fun semEscolhaDosAvisosNaoGravaNada() = runTest {
         AvisosSalvos(contexto).registrar(setOf("80-c1-2025-07-21"))
