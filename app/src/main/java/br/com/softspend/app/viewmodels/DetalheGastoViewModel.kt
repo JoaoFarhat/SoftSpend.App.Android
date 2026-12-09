@@ -85,9 +85,10 @@ data class EstadoDetalheGasto(
 /**
  * O ViewModel do Detalhe do gasto (`DetalheGastoView.swift` do iOS). Observa o
  * gasto no Room: apagado no sync enquanto a tela está aberta vira "Gasto não
- * encontrado". A nota cifrada fica em cache enquanto `comprovanteAnexado`, o
- * ponteiro e a URL não mudam; a foto do servidor baixa uma vez por URL e fica
- * só em memória.
+ * encontrado". A nota lida fica em cache enquanto `comprovanteAnexado`, o
+ * ponteiro e a URL não mudam — menos a indisponibilidade passageira do
+ * Keystore, que tenta de novo na emissão seguinte. A foto do servidor baixa
+ * uma vez por URL e fica só em memória.
  */
 class DetalheGastoViewModel(
     private val repositorio: Repositorio,
@@ -128,8 +129,14 @@ class DetalheGastoViewModel(
 
     private data class NotaEmCache(val chave: ChaveDaNota, val nota: NotaLocalLida)
 
-    /** A última nota lida; emissões que só mudam o sync não decifram de novo. */
+    /** A última nota definitiva lida; emissões que só mudam o sync não decifram de novo. */
     private var notaLida: NotaEmCache? = null
+
+    /**
+     * A chave da última tentativa, inclusive quando o Keystore estava indisponível:
+     * a tentativa seguinte não esconde a explicação da tela atrás de um "carregando".
+     */
+    private var chaveDaUltimaTentativa: ChaveDaNota? = null
 
     /** A foto do servidor já baixada — o "cache só em memória" (§8.4). */
     private var urlBaixada: String? = null
@@ -150,7 +157,7 @@ class DetalheGastoViewModel(
                         limparNotaLida()
                         EstadoNotaDetalhe.Carregando to null
                     } else {
-                        if (precisaLerNota(atual.gasto)) {
+                        if (trocouAChaveDaNota(atual.gasto)) {
                             _estado.update { it.copy(gasto = atual, carregando = false, nota = EstadoNotaDetalhe.Carregando) }
                         }
                         notaPara(atual.gasto)
@@ -185,10 +192,14 @@ class DetalheGastoViewModel(
         }
     }
 
-    /** Lê e decodifica a nota uma vez por gasto/ponteiro/URL; o sync mudando de status reusa a leitura. */
+    /**
+     * Lê e decodifica os resultados definitivos uma vez por gasto/ponteiro/URL.
+     * `Indisponivel` não entra no cache: a emissão seguinte tenta abrir de novo.
+     */
     private suspend fun notaLocalPara(gasto: Gasto): NotaLocalLida {
         val chave = chaveDaNota(gasto)
         notaLida?.takeIf { it.chave == chave }?.let { return it.nota }
+        notaLida = null
         val leitura = lerNotaSalva(gasto.id)
         val nota = when (leitura) {
             is ResultadoLeitura.NaoAbre -> NotaLocalLida.Ilegivel
@@ -204,12 +215,13 @@ class DetalheGastoViewModel(
                 }
             }
         }
-        notaLida = NotaEmCache(chave, nota)
+        chaveDaUltimaTentativa = chave
+        if (nota != NotaLocalLida.Indisponivel) notaLida = NotaEmCache(chave, nota)
         return nota
     }
 
-    private fun precisaLerNota(gasto: Gasto): Boolean =
-        gasto.comprovanteAnexado && notaLida?.chave != chaveDaNota(gasto)
+    private fun trocouAChaveDaNota(gasto: Gasto): Boolean =
+        gasto.comprovanteAnexado && chaveDaUltimaTentativa != chaveDaNota(gasto)
 
     private fun chaveDaNota(gasto: Gasto) = ChaveDaNota(
         gastoId = gasto.id,
@@ -220,6 +232,7 @@ class DetalheGastoViewModel(
 
     private fun limparNotaLida() {
         notaLida = null
+        chaveDaUltimaTentativa = null
     }
 
     private fun fotoServidor(url: String): Pair<EstadoNotaDetalhe, String?> = when {

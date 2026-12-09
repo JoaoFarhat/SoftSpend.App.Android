@@ -256,6 +256,36 @@ class DetalheGastoViewModelTest {
         assertEquals(EstadoNotaDetalhe.Indisponivel, abrir(id).estado.value.nota)
     }
 
+    @Test fun notaIndisponivelTentaDeNovoNaEmissaoSeguinte() {
+        val (viagem, id) = viagemComGasto()
+        val original = viagem.dias[1].gastos.single()
+        val base = original.copy(syncStatus = SyncStatus.PENDING)
+        repo.viagens.value = listOf(viagem.comGasto(base))
+        var chamadas = 0
+        val vm = abrir(
+            id,
+            lerNotaSalva = {
+                chamadas++
+                if (chamadas == 1) {
+                    ResultadoLeitura.Indisponivel(IllegalStateException("ocupado"))
+                } else {
+                    ResultadoLeitura.Aberta(byteArrayOf(1, 2, 3))
+                }
+            },
+        )
+        assertEquals(1, chamadas)
+        assertEquals(EstadoNotaDetalhe.Indisponivel, vm.estado.value.nota)
+
+        repo.viagens.value = listOf(viagem.comGasto(base.copy(syncStatus = SyncStatus.SYNCING)))
+        scheduler.advanceUntilIdle()
+        assertEquals(2, chamadas)
+        assertTrue(vm.estado.value.nota is EstadoNotaDetalhe.FotoLocal)
+
+        repo.viagens.value = listOf(viagem.comGasto(base.copy(syncStatus = SyncStatus.SYNCED)))
+        scheduler.advanceUntilIdle()
+        assertEquals(2, chamadas)
+    }
+
     @Test fun semComprovanteViraSemComprovante() {
         val (viagem, id) = viagemComGasto()
         repo.viagens.value = listOf(
