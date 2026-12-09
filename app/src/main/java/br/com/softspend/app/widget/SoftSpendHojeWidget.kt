@@ -33,6 +33,7 @@ import br.com.softspend.app.app.MainActivity
 import br.com.softspend.app.models.PainelHoje
 import br.com.softspend.app.models.SituacaoHoje
 import br.com.softspend.app.services.AvisadorDoWidget
+import br.com.softspend.app.services.BloqueioSalvo
 import br.com.softspend.app.tema.Cores
 import br.com.softspend.app.tema.CoresDoTema
 import java.io.File
@@ -60,11 +61,13 @@ class SoftSpendHojeWidget : GlanceAppWidget() {
     override val sizeMode: SizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val arquivo = PainelHoje.arquivo(context.applicationContext)
+        val contexto = context.applicationContext
+        val arquivo = PainelHoje.arquivo(contexto)
+        val guardaBloqueio = BloqueioSalvo(contexto)
         // A versão do sinal é anotada antes da leitura: um aviso que chegue
         // depois dela ainda faz reler; a própria versão lida não relê.
         val versaoLida = SinalDoWidget.versao.value
-        val inicial = withContext(Dispatchers.IO) { Leitura.de(arquivo) }
+        val inicial = withContext(Dispatchers.IO) { Leitura.de(arquivo, guardaBloqueio.ler()) }
         provideContent {
             // Uma sessão do Glance pode continuar viva entre dois `update`: o
             // sinal faz a composição reler o arquivo e o relógio a cada aviso
@@ -72,7 +75,7 @@ class SoftSpendHojeWidget : GlanceAppWidget() {
             val fluxo = remember(arquivo) {
                 SinalDoWidget.versao
                     .filter { it != versaoLida }
-                    .map { Leitura.de(arquivo) }
+                    .map { Leitura.de(arquivo, guardaBloqueio.ler()) }
                     .flowOn(Dispatchers.IO)
             }
             val leitura by fluxo.collectAsState(initial = inicial)
@@ -81,12 +84,16 @@ class SoftSpendHojeWidget : GlanceAppWidget() {
     }
 
     /** O resumo lido e o instante da leitura: a situação de "hoje" sai dos dois. */
-    private class Leitura(val painel: PainelHoje?, val agora: Instant) {
+    private class Leitura(val painel: PainelHoje?, val agora: Instant, val bloqueioAtivo: Boolean) {
         val textos: TextosDoWidget
-            get() = textosDoWidget(painel?.situacao(agora) ?: SituacaoHoje.SemViagem, painel?.cidade)
+            get() = textosDoWidgetComBloqueio(
+                painel?.situacao(agora) ?: SituacaoHoje.SemViagem,
+                painel?.cidade,
+                bloqueioAtivo,
+            )
 
         companion object {
-            fun de(arquivo: File) = Leitura(PainelHoje.ler(arquivo), Instant.now())
+            fun de(arquivo: File, bloqueioAtivo: Boolean) = Leitura(PainelHoje.ler(arquivo), Instant.now(), bloqueioAtivo)
         }
     }
 
@@ -119,11 +126,13 @@ class SoftSpendHojeWidget : GlanceAppWidget() {
                     fontWeight = FontWeight.Bold,
                 ),
             )
-            Text(
-                text = textos.rodape,
-                maxLines = 1,
-                style = TextStyle(color = Paleta.textoFraco, fontSize = 12.sp),
-            )
+            if (textos.rodape.isNotEmpty()) {
+                Text(
+                    text = textos.rodape,
+                    maxLines = 1,
+                    style = TextStyle(color = Paleta.textoFraco, fontSize = 12.sp),
+                )
+            }
             val gasto = textos.gastoHoje
             if (gasto != null && altura >= ALTURA_PARA_GASTO) {
                 Text(
