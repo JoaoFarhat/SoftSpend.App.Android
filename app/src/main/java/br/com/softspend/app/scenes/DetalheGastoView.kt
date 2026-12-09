@@ -152,13 +152,14 @@ fun DetalheGastoView(
         }
 
         // A foto em tela cheia por cima de tudo (o fullScreenCover do iOS).
-        if (ampliada) {
-            val imagem = when (val n = estado.nota) {
-                is EstadoNotaDetalhe.FotoLocal -> n.imagem
-                is EstadoNotaDetalhe.FotoServidor -> n.imagem
-                else -> null
-            }
-            FotoAmpliadaView(imagem = imagem, aoFechar = { ampliada = false })
+        val imagemAmpliada = when (val n = estado.nota) {
+            is EstadoNotaDetalhe.FotoLocal -> n.imagem
+            is EstadoNotaDetalhe.FotoServidor -> n.imagem
+            else -> null
+        }
+        LaunchedEffect(imagemAmpliada) { if (imagemAmpliada == null) ampliada = false }
+        if (ampliada && imagemAmpliada != null) {
+            FotoAmpliadaView(imagem = imagemAmpliada, aoFechar = { ampliada = false })
         }
     }
 
@@ -414,8 +415,8 @@ private fun Modifier.drawTracejado(cor: Color, estilo: Stroke, forma: RoundedCor
 
 /**
  * A foto de 230 dp alinhada pelo topo (onde ficam loja, data e total), a foto
- * do servidor em cada fase ou o ícone de "doc com imagem" — sempre com o selo
- * "Ampliar"; o toque abre a `FotoAmpliadaView`.
+ * do servidor em cada fase ou o ícone de "doc com imagem". Só com imagem a
+ * caixa é botão, mostra o selo "Ampliar" e abre a `FotoAmpliadaView`.
  */
 @Composable
 private fun CaixaFoto(
@@ -430,14 +431,27 @@ private fun CaixaFoto(
         is EstadoNotaDetalhe.FotoServidor -> nota.imagem
         else -> null
     }
+    val carregando = nota is EstadoNotaDetalhe.Carregando ||
+        (nota is EstadoNotaDetalhe.FotoServidor && !nota.falhou)
+    val descricao = when {
+        imagem != null -> "Foto do comprovante. Ampliar"
+        carregando -> "Carregando comprovante"
+        else -> "Comprovante sem imagem"
+    }
     Box(
         modifier = margem
             .fillMaxWidth()
             .height(altura)
             .clip(forma)
             .background(coresTema.superficie)
-            .clickable(role = Role.Button, onClick = aoAmpliar)
-            .semantics(mergeDescendants = true) { contentDescription = "Foto do comprovante. Ampliar" },
+            .then(
+                if (imagem != null) {
+                    Modifier.clickable(role = Role.Button, onClick = aoAmpliar)
+                } else {
+                    Modifier
+                },
+            )
+            .semantics(mergeDescendants = true) { contentDescription = descricao },
     ) {
         when {
             imagem != null -> Image(
@@ -447,26 +461,26 @@ private fun CaixaFoto(
                 alignment = Alignment.TopCenter,
                 modifier = Modifier.fillMaxSize(),
             )
-            nota is EstadoNotaDetalhe.Carregando ||
-                (nota is EstadoNotaDetalhe.FotoServidor && !nota.falhou) ->
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = coresTema.marca)
-                }
+            carregando -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = coresTema.marca)
+            }
             else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Icon(Icons.AutoMirrored.Outlined.Article, contentDescription = null, tint = coresTema.textoFraco)
             }
         }
-        Text(
-            "Ampliar",
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            color = Color.White,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(Espaco.m)
-                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(Raio.selo))
-                .padding(horizontal = Espaco.p, vertical = 4.dp),
-        )
+        if (imagem != null) {
+            Text(
+                "Ampliar",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color.White,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(Espaco.m)
+                    .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(Raio.selo))
+                    .padding(horizontal = Espaco.p, vertical = 4.dp),
+            )
+        }
     }
 }
 
@@ -475,7 +489,7 @@ private fun CaixaFoto(
  * (1× a 6×), arrasto quando ampliada e toque duplo (2,5× / volta a 1×).
  */
 @Composable
-private fun FotoAmpliadaView(imagem: Bitmap?, aoFechar: () -> Unit) {
+private fun FotoAmpliadaView(imagem: Bitmap, aoFechar: () -> Unit) {
     var escala by remember { mutableFloatStateOf(1f) }
     var deslocamento by remember { mutableStateOf(Offset.Zero) }
     var animacao by remember { mutableStateOf<Job?>(null) }
@@ -513,16 +527,12 @@ private fun FotoAmpliadaView(imagem: Bitmap?, aoFechar: () -> Unit) {
                     }
                 },
         ) {
-            if (imagem != null) {
-                Image(
-                    bitmap = remember(imagem) { imagem.asImageBitmap() },
-                    contentDescription = "Foto do comprovante",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                CircularProgressIndicator(color = Color.White)
-            }
+            Image(
+                bitmap = remember(imagem) { imagem.asImageBitmap() },
+                contentDescription = "Foto do comprovante",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
 
         TextButton(

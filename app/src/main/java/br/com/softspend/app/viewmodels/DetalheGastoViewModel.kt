@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import br.com.softspend.app.models.ComprovanteCifrado
 import br.com.softspend.app.models.Gasto
 import br.com.softspend.app.models.GastoComViagem
 import br.com.softspend.app.models.MensagemDeErro
@@ -84,9 +85,10 @@ data class EstadoDetalheGasto(
 /**
  * O ViewModel do Detalhe do gasto (`DetalheGastoView.swift` do iOS). Observa o
  * gasto no Room: apagado no sync enquanto a tela está aberta vira "Gasto não
- * encontrado". A cada emissão relê a nota cifrada (o ponteiro pode ter mudado
- * sem nada visível na linha); a foto do servidor baixa uma vez por URL e fica
- * só em memória.
+ * encontrado". A nota lida fica em cache enquanto `comprovanteAnexado`, o
+ * ponteiro e a URL não mudam — menos a indisponibilidade passageira do
+ * Keystore, que tenta de novo na emissão seguinte. A foto do servidor baixa
+ * uma vez por URL e fica só em memória.
  */
 class DetalheGastoViewModel(
     private val repositorio: Repositorio,
@@ -110,9 +112,31 @@ class DetalheGastoViewModel(
 
     private val gastoId: UUID? = salvo.get<String>(ARG_GASTO_ID)?.let { runCatching { UUID.fromString(it) }.getOrNull() }
 
-    /** A nota local lida por último (deduplica decodificação entre emissões do mesmo gasto). */
-    private var bytesLidos: ByteArray? = null
-    private var imagemLida: Bitmap? = null
+    private data class ChaveDaNota(
+        val gastoId: UUID,
+        val anexado: Boolean,
+        val ponteiro: ComprovanteCifrado?,
+        val url: String?,
+    )
+
+    private sealed interface NotaLocalLida {
+        data object Ilegivel : NotaLocalLida
+        data object Indisponivel : NotaLocalLida
+        data object Pdf : NotaLocalLida
+        class Foto(val imagem: Bitmap) : NotaLocalLida
+        data object SemImagem : NotaLocalLida
+    }
+
+    private data class NotaEmCache(val chave: ChaveDaNota, val nota: NotaLocalLida)
+
+    /** A última nota definitiva lida; emissões que só mudam o sync não decifram de novo. */
+    private var notaLida: NotaEmCache? = null
+
+    /**
+     * A chave da última tentativa, inclusive quando o Keystore estava indisponível:
+     * a tentativa seguinte não esconde a explicação da tela atrás de um "carregando".
+     */
+    private var chaveDaUltimaTentativa: ChaveDaNota? = null
 
     /** A foto do servidor já baixada — o "cache só em memória" (§8.4). */
     private var urlBaixada: String? = null
@@ -120,9 +144,6 @@ class DetalheGastoViewModel(
     private var urlFalhou: String? = null
     private var download: Job? = null
     private var urlEmDownload: String? = null
-
-    /** Anexar/remover/descartar em andamento. */
-    private var operacao: Job? = null
 
     private val _estado = MutableStateFlow(EstadoDetalheGasto(carregando = gastoId != null))
     val estado: StateFlow<EstadoDetalheGasto> = _estado.asStateFlow()
@@ -133,8 +154,12 @@ class DetalheGastoViewModel(
             viewModelScope.launch {
                 repositorio.observarGasto(id).collect { atual ->
                     val (nota, urlPendente) = if (atual == null) {
+                        limparNotaLida()
                         EstadoNotaDetalhe.Carregando to null
                     } else {
+                        if (trocouAChaveDaNota(atual.gasto)) {
+                            _estado.update { it.copy(gasto = atual, carregando = false, nota = EstadoNotaDetalhe.Carregando) }
+                        }
                         notaPara(atual.gasto)
                     }
                     _estado.update { it.copy(gasto = atual, carregando = false, nota = nota) }
@@ -151,28 +176,63 @@ class DetalheGastoViewModel(
      * se a foto do servidor ainda não está na memória.
      */
     private suspend fun notaPara(gasto: Gasto): Pair<EstadoNotaDetalhe, String?> {
-        if (!gasto.comprovanteAnexado) return EstadoNotaDetalhe.SemComprovante to null
-        val leitura = lerNotaSalva(gasto.id)
-        when (leitura) {
-            is ResultadoLeitura.NaoAbre -> return EstadoNotaDetalhe.Ilegivel to null
-            is ResultadoLeitura.Indisponivel -> return EstadoNotaDetalhe.Indisponivel to null
-            else -> {}
+        if (!gasto.comprovanteAnexado) {
+            limparNotaLida()
+            return EstadoNotaDetalhe.SemComprovante to null
         }
-        if (gasto.comprovantePdf) return EstadoNotaDetalhe.Pdf to null
-        val imagem = (leitura as? ResultadoLeitura.Aberta)?.let { bitmapDe(it.bytes) }
-        if (imagem != null) return EstadoNotaDetalhe.FotoLocal(imagem) to null
-        val url = gasto.comprovanteUrl ?: return EstadoNotaDetalhe.SemImagem to null
-        return fotoServidor(url)
+        return when (val local = notaLocalPara(gasto)) {
+            NotaLocalLida.Ilegivel -> EstadoNotaDetalhe.Ilegivel to null
+            NotaLocalLida.Indisponivel -> EstadoNotaDetalhe.Indisponivel to null
+            NotaLocalLida.Pdf -> EstadoNotaDetalhe.Pdf to null
+            is NotaLocalLida.Foto -> EstadoNotaDetalhe.FotoLocal(local.imagem) to null
+            NotaLocalLida.SemImagem -> {
+                val url = gasto.comprovanteUrl
+                if (url == null) EstadoNotaDetalhe.SemImagem to null else fotoServidor(url)
+            }
+        }
     }
 
-    /** Decodifica a nota aberta uma vez por conteúdo (o ponteiro pode mudar sem mudar os bytes). */
-    private suspend fun bitmapDe(bytes: ByteArray): Bitmap? {
-        val lidos = bytesLidos
-        if (lidos != null && lidos.contentEquals(bytes)) return imagemLida
-        val imagem = withContext(trabalho) { decodificar(bytes) }
-        bytesLidos = bytes
-        imagemLida = imagem
-        return imagem
+    /**
+     * Lê e decodifica os resultados definitivos uma vez por gasto/ponteiro/URL.
+     * `Indisponivel` não entra no cache: a emissão seguinte tenta abrir de novo.
+     */
+    private suspend fun notaLocalPara(gasto: Gasto): NotaLocalLida {
+        val chave = chaveDaNota(gasto)
+        notaLida?.takeIf { it.chave == chave }?.let { return it.nota }
+        notaLida = null
+        val leitura = lerNotaSalva(gasto.id)
+        val nota = when (leitura) {
+            is ResultadoLeitura.NaoAbre -> NotaLocalLida.Ilegivel
+            is ResultadoLeitura.Indisponivel -> NotaLocalLida.Indisponivel
+            else -> {
+                if (gasto.comprovantePdf) {
+                    NotaLocalLida.Pdf
+                } else {
+                    val imagem = (leitura as? ResultadoLeitura.Aberta)?.let {
+                        withContext(trabalho) { decodificar(it.bytes) }
+                    }
+                    if (imagem != null) NotaLocalLida.Foto(imagem) else NotaLocalLida.SemImagem
+                }
+            }
+        }
+        chaveDaUltimaTentativa = chave
+        if (nota != NotaLocalLida.Indisponivel) notaLida = NotaEmCache(chave, nota)
+        return nota
+    }
+
+    private fun trocouAChaveDaNota(gasto: Gasto): Boolean =
+        gasto.comprovanteAnexado && chaveDaUltimaTentativa != chaveDaNota(gasto)
+
+    private fun chaveDaNota(gasto: Gasto) = ChaveDaNota(
+        gastoId = gasto.id,
+        anexado = gasto.comprovanteAnexado,
+        ponteiro = gasto.ponteiroDoComprovante,
+        url = gasto.comprovanteUrl,
+    )
+
+    private fun limparNotaLida() {
+        notaLida = null
+        chaveDaUltimaTentativa = null
     }
 
     private fun fotoServidor(url: String): Pair<EstadoNotaDetalhe, String?> = when {
@@ -218,7 +278,7 @@ class DetalheGastoViewModel(
      */
     fun receberComprovante(resultado: ResultadoComprovante) {
         val id = gastoId ?: return
-        operacao = viewModelScope.launch {
+        viewModelScope.launch {
             val frase = tentarAnexar(id, resultado)
             if (frase != null) _estado.update { it.copy(erro = MensagemDeErro(titulo = "Não deu certo", mensagem = frase)) }
         }
@@ -284,7 +344,7 @@ class DetalheGastoViewModel(
 
     private fun remover(frase: String) {
         val id = gastoId ?: return
-        operacao = viewModelScope.launch {
+        viewModelScope.launch {
             val erro = try {
                 withContext(trabalho) { repositorio.removerComprovante(id) }
                 null

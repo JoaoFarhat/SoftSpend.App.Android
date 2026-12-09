@@ -3,7 +3,10 @@ package br.com.softspend.app.viewmodels
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
+import br.com.softspend.app.models.ComprovanteCifrado
+import br.com.softspend.app.models.Gasto
 import br.com.softspend.app.models.ResultadoComprovante
+import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.NotaFiscal
@@ -67,15 +70,19 @@ class DetalheGastoViewModelTest {
         return base.copy(dias = base.dias.map { if (it.id == gasto.diaId) it.copy(gastos = listOf(gasto)) else it }) to gasto.id
     }
 
+    private fun Viagem.comGasto(gasto: Gasto): Viagem =
+        copy(dias = dias.map { if (it.id == gasto.diaId) it.copy(gastos = listOf(gasto)) else it })
+
     private fun abrir(
         gastoId: UUID,
+        lerNotaSalva: suspend (UUID) -> ResultadoLeitura? = { repo.lerComprovante(it) },
         baixarFoto: suspend (String) -> ByteArray? = { null },
         abrirArquivo: suspend (Uri) -> NotaFiscal.Arquivo = { NotaFiscal.Arquivo.Erro(NotaFiscal.ERRO_LER) },
     ): DetalheGastoViewModel =
         DetalheGastoViewModel(
             repo,
             SavedStateHandle(mapOf(DetalheGastoViewModel.ARG_GASTO_ID to gastoId.toString())),
-            lerNotaSalva = { repo.lerComprovante(it) },
+            lerNotaSalva = lerNotaSalva,
             abrirArquivo = abrirArquivo,
             decodificar = { bitmap },
             baixarFoto = baixarFoto,
@@ -185,6 +192,49 @@ class DetalheGastoViewModelTest {
         assertEquals(bitmap, (e.nota as EstadoNotaDetalhe.FotoLocal).imagem)
     }
 
+    @Test fun emissoesDeSyncNaoReleemANotaMasTrocaDeComprovanteRele() {
+        val (viagem, id) = viagemComGasto()
+        val original = viagem.dias[1].gastos.single()
+        val ponteiro = ComprovanteCifrado(byteArrayOf(1))
+        val base = original.copy(syncStatus = SyncStatus.PENDING, ponteiroDoComprovante = ponteiro)
+        repo.viagens.value = listOf(viagem.comGasto(base))
+        var chamadas = 0
+        val vm = abrir(
+            id,
+            lerNotaSalva = {
+                chamadas++
+                ResultadoLeitura.Aberta(byteArrayOf(1, 2, 3))
+            },
+        )
+        assertEquals(1, chamadas)
+        assertTrue(vm.estado.value.nota is EstadoNotaDetalhe.FotoLocal)
+
+        repo.viagens.value = listOf(viagem.comGasto(base.copy(syncStatus = SyncStatus.SYNCING)))
+        scheduler.advanceUntilIdle()
+        repo.viagens.value = listOf(viagem.comGasto(base.copy(syncStatus = SyncStatus.SYNCED)))
+        scheduler.advanceUntilIdle()
+        assertEquals(1, chamadas)
+
+        val ponteiroNovo = ComprovanteCifrado(byteArrayOf(2))
+        repo.viagens.value = listOf(
+            viagem.comGasto(base.copy(syncStatus = SyncStatus.PENDING, ponteiroDoComprovante = ponteiroNovo)),
+        )
+        scheduler.advanceUntilIdle()
+        assertEquals(2, chamadas)
+
+        repo.viagens.value = listOf(
+            viagem.comGasto(
+                base.copy(
+                    syncStatus = SyncStatus.PENDING,
+                    ponteiroDoComprovante = ponteiroNovo,
+                    comprovanteUrl = "https://x/comprovantes/trocada.jpg",
+                ),
+            ),
+        )
+        scheduler.advanceUntilIdle()
+        assertEquals(3, chamadas)
+    }
+
     @Test fun notaPdfViraCaixaPdf() {
         val (viagem, id) = viagemComGasto(comprovantePdf = true)
         repo.viagens.value = listOf(viagem)
@@ -204,6 +254,36 @@ class DetalheGastoViewModelTest {
         repo.viagens.value = listOf(viagem)
         repo.leituraDoComprovante = ResultadoLeitura.Indisponivel(IllegalStateException("ocupado"))
         assertEquals(EstadoNotaDetalhe.Indisponivel, abrir(id).estado.value.nota)
+    }
+
+    @Test fun notaIndisponivelTentaDeNovoNaEmissaoSeguinte() {
+        val (viagem, id) = viagemComGasto()
+        val original = viagem.dias[1].gastos.single()
+        val base = original.copy(syncStatus = SyncStatus.PENDING)
+        repo.viagens.value = listOf(viagem.comGasto(base))
+        var chamadas = 0
+        val vm = abrir(
+            id,
+            lerNotaSalva = {
+                chamadas++
+                if (chamadas == 1) {
+                    ResultadoLeitura.Indisponivel(IllegalStateException("ocupado"))
+                } else {
+                    ResultadoLeitura.Aberta(byteArrayOf(1, 2, 3))
+                }
+            },
+        )
+        assertEquals(1, chamadas)
+        assertEquals(EstadoNotaDetalhe.Indisponivel, vm.estado.value.nota)
+
+        repo.viagens.value = listOf(viagem.comGasto(base.copy(syncStatus = SyncStatus.SYNCING)))
+        scheduler.advanceUntilIdle()
+        assertEquals(2, chamadas)
+        assertTrue(vm.estado.value.nota is EstadoNotaDetalhe.FotoLocal)
+
+        repo.viagens.value = listOf(viagem.comGasto(base.copy(syncStatus = SyncStatus.SYNCED)))
+        scheduler.advanceUntilIdle()
+        assertEquals(2, chamadas)
     }
 
     @Test fun semComprovanteViraSemComprovante() {
