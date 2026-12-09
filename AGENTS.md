@@ -1,6 +1,6 @@
 # Convenções do projeto
 
-- Referência de comportamento: o app iOS (`C:/Users/joaof/Documents/GitHub/SoftSpend/SoftexVamo`) e o servidor (`C:/Users/joaof/Documents/GitHub/SoftSpend/Python`). Telas, fluxos, textos e regras seguem o iOS; os arquivos Kotlin têm o mesmo nome dos arquivos Swift sempre que fizer sentido, para facilitar repetir no Android uma mudança feita no iOS.
+- Referência de comportamento: o app iOS (`C:/Users/joaof/Documents/GitHub/SoftSpend/SoftexVamo`) e o servidor (`C:/Users/joaof/Documents/GitHub/SoftSpend.App.Backend/Python`). Telas, fluxos, textos e regras seguem o iOS; os arquivos Kotlin têm o mesmo nome dos arquivos Swift sempre que fizer sentido, para facilitar repetir no Android uma mudança feita no iOS.
 - Organização: pacotes em `br.com.softspend.app` espelhando as pastas do iOS (`app`, `network`, `models`, `services`, `scenes`, `componentes`, `tema`).
 - Cores: usar `coresSoftSpend` (de `tema/Tema.kt`), com os mesmos nomes dos colorsets do iOS (`accentColor`, `cardBackground`, `cinza`, `surfaceBackground`, `textPrimary`, `textSecondary`) — nunca `Color(0xFF...)` solto nas telas.
 - Nomenclatura: identificadores novos (componentes de UI, recursos) em português camelCase; tipos de domínio já existentes no iOS seguem em inglês (`User`, `CicloSoftex`, `GastosDia`...).
