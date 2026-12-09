@@ -31,7 +31,7 @@ if (!chaveDeEnvioCompleta && chaveDeEnvio.values.any { it != null }) {
 val arquivoDeVersao = Properties().apply {
     rootProject.file("version.properties").reader().use { load(it) }
 }
-fun numeroDeVersao(chave: String) = arquivoDeVersao.getProperty(chave)?.toIntOrNull()
+fun numeroDeVersao(chave: String) = arquivoDeVersao.getProperty(chave)?.trim()?.toIntOrNull()
     ?: throw GradleException("$chave ausente ou inválida em version.properties")
 val versaoMajor = numeroDeVersao("MAJOR")
 val versaoMinor = numeroDeVersao("MINOR")
