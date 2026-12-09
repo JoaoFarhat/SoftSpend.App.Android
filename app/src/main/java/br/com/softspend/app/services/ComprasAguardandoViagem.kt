@@ -87,6 +87,22 @@ private object CategoriaDaFila : KSerializer<Categoria> {
 }
 
 /**
+ * O que o Início e o "Lançar" precisam da fila "sem viagem". A implementação
+ * de produção é o arquivo JSON [ComprasAguardandoViagem]; os testes usam uma
+ * fila falsa em memória.
+ */
+interface FilaDeComprasAguardandoViagem {
+    /** Itens do usuário, na ordem da fila (quem mostra ordena por `recebidaEm`). */
+    fun ler(userId: String): List<CompraAguardandoViagem>
+
+    /** O [id] ainda está na fila? */
+    fun contem(id: UUID): Boolean
+
+    /** Tira o item da fila e devolve se saiu de verdade. */
+    fun remover(id: UUID): Boolean
+}
+
+/**
  * A fila é um arquivo JSON (`noBackupFilesDir/compras-aguardando-viagem.json`)
  * com escrita atômica pelo [gravarArquivoAtomico] do cofre.
  *
@@ -109,13 +125,13 @@ class ComprasAguardandoViagem(
     private val registrar: (String) -> Unit = { Log.w(TAG, it) },
     /** O carimbo da quarentena (o teste fixa para provar a unicidade do nome). */
     private val agora: () -> Instant = { Instant.now() },
-) {
+) : FilaDeComprasAguardandoViagem {
 
     /** Serializa ler+regravar o arquivo inteiro. */
     private val trava = Any()
 
     /** Itens do usuário, na ordem do arquivo (quem mostra ordena por `recebidaEm`). */
-    fun ler(userId: String): List<CompraAguardandoViagem> = todas().filter { it.userId == userId }
+    override fun ler(userId: String): List<CompraAguardandoViagem> = todas().filter { it.userId == userId }
 
     /** Todos os itens, de todos os usuários (a limpeza e os testes usam). */
     fun todas(): List<CompraAguardandoViagem> = synchronized(trava) {
@@ -133,7 +149,7 @@ class ComprasAguardandoViagem(
      * vezes. Falha na leitura devolve `false` — o `lancar` vira no-op em vez
      * de criar um gasto sem conseguir tirar o item da fila.
      */
-    fun contem(id: UUID): Boolean = synchronized(trava) {
+    override fun contem(id: UUID): Boolean = synchronized(trava) {
         runCatching { todasTrancado() }.getOrDefault(emptyList()).any { it.id == id }
     }
 
@@ -164,7 +180,7 @@ class ComprasAguardandoViagem(
      * se a compra ficou para trás (o `lancar`, o `apagarDadosLocais`) olha o
      * retorno; quem só descarta ignora.
      */
-    fun remover(id: UUID): Boolean = synchronized(trava) {
+    override fun remover(id: UUID): Boolean = synchronized(trava) {
         val lista = try {
             todasTrancado()
         } catch (e: Exception) {

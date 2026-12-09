@@ -11,7 +11,7 @@ import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.comoLocalDate
 import br.com.softspend.app.models.paraErro
 import br.com.softspend.app.services.CompraAguardandoViagem
-import br.com.softspend.app.services.ComprasAguardandoViagem
+import br.com.softspend.app.services.FilaDeComprasAguardandoViagem
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.Repositorio
 import br.com.softspend.app.services.ViagemDoDia
@@ -19,6 +19,8 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,6 +29,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /** O que a tela do Início desenha (um `data class` imutável, §4). */
 data class EstadoInicio(
@@ -61,19 +66,24 @@ class InicioViewModel(
     private val repositorio: Repositorio,
     relogio: RelogioDoDia,
     /** A fila "sem viagem" (§10.1); `null` nos testes que não a usam. */
-    private val fila: ComprasAguardandoViagem? = null,
+    private val fila: FilaDeComprasAguardandoViagem? = null,
     /** O usuário logado (`AuthService.usuarioAtual?.id`); sem usuário, a fila lê como vazia. */
     private val usuarioId: () -> String? = { null },
     /** `BancoLocal.Abertura.semEspacoNoDisco` — recusa do "Lançar" antes de gravar. */
     private val semEspaco: () -> Boolean = { false },
     /** O fuso do celular, lido na hora de cada conta (nunca guardado: docs/fuso-horario.md §3). */
     private val fuso: () -> ZoneId = { ZoneId.systemDefault() },
+    /** Onde roda a leitura/gravação do JSON da fila (o teste troca). */
+    private val despachanteIO: CoroutineDispatcher = Dispatchers.IO,
     /** `sync(forcar = true)` (do `SyncManager` em produção; contável nos testes). */
     private val sincronizar: suspend () -> Unit,
 ) : ViewModel() {
 
     private val _estado = MutableStateFlow(EstadoInicio(hoje = relogio.hoje.value))
     val estado: StateFlow<EstadoInicio> = _estado.asStateFlow()
+
+    /** Serializa reler+publicar a fila para uma releitura antiga não pisar numa nova. */
+    private val travaDaFila = Mutex()
 
     private var escondeDiaTocado: kotlinx.coroutines.Job? = null
 
@@ -111,13 +121,24 @@ class InicioViewModel(
      * mais recente à mais antiga, como o `recarregarFila` do iOS.
      */
     fun recarregarFila() {
-        val id = usuarioId()
-        val compras = if (id == null || fila == null) {
-            emptyList()
-        } else {
-            fila.ler(id).sortedByDescending { it.recebidaEm }
+        viewModelScope.launch { relerEPublicarFila() }
+    }
+
+    /** Lê o JSON no [despachanteIO]; a ordenação da tela continua da mais recente à mais antiga. */
+    private suspend fun lerComprasDaFila(): List<CompraAguardandoViagem> {
+        val f = fila ?: return emptyList()
+        val id = usuarioId() ?: return emptyList()
+        return withContext(despachanteIO) {
+            f.ler(id).sortedByDescending { it.recebidaEm }
         }
-        _estado.update { it.copy(comprasFila = compras) }
+    }
+
+    /** Relê e publica numa trava: uma leitura antiga não pisa no resultado de uma mais nova. */
+    private suspend fun relerEPublicarFila() {
+        travaDaFila.withLock {
+            val compras = lerComprasDaFila()
+            _estado.update { it.copy(comprasFila = compras) }
+        }
     }
 
     /**
@@ -144,8 +165,12 @@ class InicioViewModel(
 
     /** "Descartar" confirmado: sai da fila; a tela fecha a folha quando a fila esvazia. */
     fun descartar(compra: CompraAguardandoViagem) {
-        fila?.remover(compra.id)
-        recarregarFila()
+        viewModelScope.launch {
+            fila?.let { f ->
+                withContext(despachanteIO) { f.remover(compra.id) }
+            }
+            relerEPublicarFila()
+        }
     }
 
     /**
@@ -157,14 +182,16 @@ class InicioViewModel(
         val dia = _estado.value.destinosCompras[compra.id]?.dia ?: return
         viewModelScope.launch {
             try {
-                ViagemDoDia.lancar(compra, dia, repositorio, f, semEspaco)
+                withContext(despachanteIO) {
+                    ViagemDoDia.lancar(compra, dia, repositorio, f, semEspaco)
+                }
                 sincronizar()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _estado.update { it.copy(erro = e.paraErro()) }
             }
-            recarregarFila()
+            relerEPublicarFila()
         }
     }
 

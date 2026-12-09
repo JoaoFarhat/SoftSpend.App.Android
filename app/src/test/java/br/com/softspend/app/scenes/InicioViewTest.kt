@@ -7,6 +7,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -102,6 +103,13 @@ class InicioViewTest {
             }
         }
         regra.waitForIdle()
+    }
+
+    /** A fila "sem viagem" lê arquivo em segundo plano: espera o aviso aparecer. */
+    private fun esperarTexto(texto: String) {
+        regra.waitUntil(30_000) {
+            regra.onAllNodesWithText(texto).fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     @Test fun semViagemMostraVazioENovaViagem() {
@@ -227,6 +235,7 @@ class InicioViewTest {
         val fila = fila()
         fila.adicionar(compra())
         desenhar(vm(repo, 5, fila = fila, usuarioId = { "u1" }))
+        esperarTexto("1 compra esperando uma viagem")
         regra.onNodeWithText("1 compra esperando uma viagem").assertIsDisplayed()
         regra.onNodeWithText("Ver").assertIsDisplayed()
     }
@@ -238,6 +247,7 @@ class InicioViewTest {
         val fila = fila()
         repeat(3) { fila.adicionar(compra()) }
         desenhar(vm(repo, 5, fila = fila, usuarioId = { "u1" }))
+        esperarTexto("3 compras esperando uma viagem")
         // O aviso fica abaixo do CartaoPassagem; rola até ele na tela pequena do teste.
         regra.onNodeWithText("3 compras esperando uma viagem").performScrollTo().assertIsDisplayed()
         regra.onNodeWithText("Ver").assertIsDisplayed()
@@ -259,6 +269,7 @@ class InicioViewTest {
         fila.adicionar(compra())
         desenhar(vm(repo, 5, fila = fila, usuarioId = { "u1" }))
 
+        esperarTexto("1 compra esperando uma viagem")
         regra.onNodeWithText("Ver").performClick()
         regra.waitForIdle()
 
