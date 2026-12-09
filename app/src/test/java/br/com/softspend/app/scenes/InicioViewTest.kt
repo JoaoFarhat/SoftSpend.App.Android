@@ -119,8 +119,8 @@ class InicioViewTest {
         regra.onNodeWithText("Ainda dá para gastar hoje").assertIsDisplayed()
         regra.onNodeWithText("Hoje").performScrollTo().assertIsDisplayed()
         regra.onNodeWithText("Nenhum gasto hoje").performScrollTo().assertIsDisplayed()
-        regra.onNodeWithText("Fotografar comprovante").performScrollTo().assertIsDisplayed()
-        regra.onNode(lancarSemFoto).performScrollTo().assertIsDisplayed()
+        regra.onNodeWithText("Fotografar comprovante").assertIsDisplayed()
+        regra.onNode(lancarSemFoto).assertIsDisplayed()
     }
 
     /** "Lançar sem foto": o "+" redondo (rótulo) lado a lado, ou a pílula com o texto em coluna. */
@@ -134,8 +134,8 @@ class InicioViewTest {
         repo.viagens.value = listOf(viagem)
         val destinos = mutableListOf<String>()
         desenhar(vm(repo, 5)) { destinos += it }
-        regra.onNodeWithText("Fotografar comprovante").performScrollTo().performClick()
-        regra.onNode(lancarSemFoto).performScrollTo().performClick()
+        regra.onNodeWithText("Fotografar comprovante").performClick()
+        regra.onNode(lancarSemFoto).performClick()
         assert(destinos == listOf("lancar/${viagem.id}?comFoto=true", "lancar/${viagem.id}")) { destinos.toString() }
     }
 
@@ -145,7 +145,7 @@ class InicioViewTest {
         val repo = FakeRepositorioViagens()
         repo.viagens.value = listOf(viagemDeTeste(ida = LocalDate.of(2026, 7, 1), volta = LocalDate.of(2026, 7, 10)))
         desenhar(vm(repo, 5))
-        regra.onNode(hasContentDescription("Lançar sem foto") and hasClickAction()).performScrollTo().assertIsDisplayed()
+        regra.onNode(hasContentDescription("Lançar sem foto") and hasClickAction()).assertIsDisplayed()
         assert(regra.onAllNodes(hasText("Lançar sem foto")).fetchSemanticsNodes().isEmpty())
     }
 
@@ -154,8 +154,8 @@ class InicioViewTest {
         val repo = FakeRepositorioViagens()
         repo.viagens.value = listOf(viagemDeTeste(ida = LocalDate.of(2026, 7, 1), volta = LocalDate.of(2026, 7, 10)))
         desenhar(vm(repo, 5), fontScale = 1.5f)
-        regra.onNodeWithText("Fotografar comprovante").performScrollTo().assertIsDisplayed()
-        regra.onNodeWithText("Lançar sem foto").performScrollTo().assertIsDisplayed()
+        regra.onNodeWithText("Fotografar comprovante").assertIsDisplayed()
+        regra.onNodeWithText("Lançar sem foto").assertIsDisplayed()
     }
 
     @Test fun antesDaViagemMostraDicasEEditar() {
@@ -164,7 +164,7 @@ class InicioViewTest {
         desenhar(vm(repo, 5))
         regra.onNodeWithText("Antes de viajar").performScrollTo().assertIsDisplayed()
         regra.onNodeWithText("Fotografe todo comprovante na hora, mesmo os pequenos.").performScrollTo().assertIsDisplayed()
-        regra.onNodeWithText("Editar viagem").performScrollTo().assertIsDisplayed()
+        regra.onNodeWithText("Editar viagem").assertIsDisplayed()
     }
 
     @Test fun encerradaMostraFecharViagem() {
@@ -172,7 +172,7 @@ class InicioViewTest {
         repo.viagens.value = listOf(viagemDeTeste(ida = LocalDate.of(2026, 7, 1), volta = LocalDate.of(2026, 7, 3)))
         desenhar(vm(repo, 5))
         regra.onNodeWithText("Viagem encerrada").assertIsDisplayed()
-        regra.onNodeWithText("Fechar viagem").performScrollTo().assertIsDisplayed()
+        regra.onNodeWithText("Fechar viagem").assertIsDisplayed()
     }
 
     @Test fun avatarAbreMenuDaConta() {
@@ -206,13 +206,16 @@ class InicioViewTest {
         val repo = FakeRepositorioViagens()
         repo.viagens.value = listOf(viagemDeTeste(ida = LocalDate.of(2026, 7, 1), volta = LocalDate.of(2026, 7, 10)))
         desenhar(vm(repo, 5), fontScale = 2f)
-        regra.onNodeWithText("Fotografar comprovante").performScrollTo().assertIsDisplayed()
-        regra.onNodeWithText("Lançar sem foto").performScrollTo().assertIsDisplayed()
+        regra.onNodeWithText("Fotografar comprovante").assertIsDisplayed()
+        regra.onNodeWithText("Lançar sem foto").assertIsDisplayed()
         // Varre os alvos de toque: rola cada um para a área visível e confere os 48dp.
         val total = regra.onAllNodes(hasClickAction()).fetchSemanticsNodes().size
         for (i in 0 until total) {
             val no = regra.onAllNodes(hasClickAction())[i]
-            no.performScrollTo()
+            try {
+                no.performScrollTo()
+            } catch (_: AssertionError) {
+            }
             val h = with(regra.density) { no.fetchSemanticsNode().boundsInRoot.height.toDp() }
             assert(h >= 48.dp) { "Alvo de toque com ${h} de altura (< 48dp): ${no.fetchSemanticsNode()}" }
         }

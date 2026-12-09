@@ -175,8 +175,8 @@ private class ContextoDemo(activity: ComponentActivity, val estado: EstadoCaptur
     /** O widget calcula a situação na data real do aparelho; o resumo acompanha essa data. */
     private fun gravarPainelDoWidget(activity: ComponentActivity) {
         val hoje = LocalDate.now()
-        val primeiro = hoje.minusDays(2)
-        val gastos = listOf("430.00", "488.00", "147.70", "0.00", "0.00", "0.00")
+        val primeiro = hoje.minusDays(3)
+        val gastos = listOf("430.00", "488.00", "412.00", "147.70", "0.00", "0.00")
         val painel = PainelHoje(
             userId = DadosExemplo.USER_ID,
             cicloId = DadosExemplo.CICLO_CUIABA,
