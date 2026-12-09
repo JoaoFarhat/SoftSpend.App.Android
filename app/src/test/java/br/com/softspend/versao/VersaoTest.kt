@@ -32,7 +32,10 @@ class VersaoTest {
     }
 
     @Test fun recusaForaDaFaixa() {
-        // MINOR e PATCH de 0 a 99; REBUILD de 1 a 99.
+        // MAJOR de 1 a 2000; MINOR e PATCH de 0 a 99; REBUILD de 1 a 99.
+        assertThrows(IllegalArgumentException::class.java) { calcularVersionCode(0, 0, 0, 1) }
+        assertThrows(IllegalArgumentException::class.java) { calcularVersionCode(2001, 0, 0, 1) }
+        assertThrows(IllegalArgumentException::class.java) { calcularVersionCode(2147, 0, 0, 1) }
         assertThrows(IllegalArgumentException::class.java) { calcularVersionCode(1, 0, 100, 1) }
         assertThrows(IllegalArgumentException::class.java) { calcularVersionCode(1, 0, 0, 0) }
         assertThrows(IllegalArgumentException::class.java) { calcularVersionCode(1, 100, 0, 1) }
@@ -40,6 +43,7 @@ class VersaoTest {
         assertThrows(IllegalArgumentException::class.java) { calcularVersionCode(1, 0, -1, 1) }
         assertThrows(IllegalArgumentException::class.java) { calcularVersionCode(1, 0, 0, 100) }
         // Nos limites, passa.
+        calcularVersionCode(2000, 0, 0, 1)
         calcularVersionCode(1, 99, 99, 99)
     }
 
@@ -48,10 +52,10 @@ class VersaoTest {
         val props = Properties().apply {
             File("../version.properties").reader().use { load(it) }
         }
-        val major = props.getProperty("MAJOR").toInt()
-        val minor = props.getProperty("MINOR").toInt()
-        val patch = props.getProperty("PATCH").toInt()
-        val rebuild = props.getProperty("REBUILD").toInt()
+        val major = props.getProperty("MAJOR").trim().toInt()
+        val minor = props.getProperty("MINOR").trim().toInt()
+        val patch = props.getProperty("PATCH").trim().toInt()
+        val rebuild = props.getProperty("REBUILD").trim().toInt()
 
         assertEquals("$major.$minor.$patch", BuildConfig.VERSION_NAME)
         assertEquals(calcularVersionCode(major, minor, patch, rebuild), BuildConfig.VERSION_CODE)
