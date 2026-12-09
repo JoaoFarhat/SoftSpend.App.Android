@@ -1,6 +1,7 @@
 package br.com.softspend.app.app
 
 import android.app.Application
+import android.os.SystemClock
 import android.util.Log
 import br.com.softspend.app.models.SoftSpendDatabase
 import br.com.softspend.app.network.MonitorDeRede
@@ -10,6 +11,8 @@ import br.com.softspend.app.services.AuthService
 import br.com.softspend.app.services.AvisosDeDiaria
 import br.com.softspend.app.services.AvisosSalvos
 import br.com.softspend.app.services.AvisadorDoWidget
+import br.com.softspend.app.services.BloqueioDoApp
+import br.com.softspend.app.services.BloqueioSalvo
 import br.com.softspend.app.services.ComprasAguardandoViagem
 import br.com.softspend.app.services.ComprovanteCrypto
 import br.com.softspend.app.services.EnvioDeComprovanteDoAparelho
@@ -36,7 +39,22 @@ class SoftSpendApp : Application() {
     /** Redesenha o widget "hoje" (fase 9c); `services` só conhece a interface. */
     private val avisadorDoWidget: AvisadorDoWidget by lazy { AvisadorDoGlance(this) }
 
-    val authService: AuthService by lazy { AuthService.doAparelho(this, avisadorDoWidget) }
+    /** Sair e apagar a conta desligam o bloqueio do app (a escolha não passa para a próxima conta). */
+    val authService: AuthService by lazy {
+        AuthService.doAparelho(this, avisadorDoWidget, desligarBloqueio = { bloqueio.desligar() })
+    }
+
+    /**
+     * O bloqueio do app por digital, rosto ou senha (`services/BloqueioDoApp.kt`):
+     * vive o processo inteiro — o primeiro `onStart` dele é a partida a frio.
+     */
+    val bloqueio: BloqueioDoApp by lazy {
+        BloqueioDoApp(
+            guarda = BloqueioSalvo(this),
+            agora = SystemClock::elapsedRealtime,
+            temSessao = { authService.autenticado },
+        )
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -112,6 +130,7 @@ class SoftSpendApp : Application() {
             filaCompras = filaCompras,
             avisos = avisosDeDiaria,
             avisadorDoWidget = avisadorDoWidget,
+            bloqueio = bloqueio,
         )
     }
 

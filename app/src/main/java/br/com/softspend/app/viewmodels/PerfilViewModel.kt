@@ -7,7 +7,9 @@ import br.com.softspend.app.services.AuthService
 import br.com.softspend.app.services.Consentimento
 import br.com.softspend.app.services.ConsentimentoEmMemoria
 import br.com.softspend.app.services.AvisosDeDiaria
+import br.com.softspend.app.services.BloqueioDoApp
 import br.com.softspend.app.services.EstadoAutenticacao
+import br.com.softspend.app.services.ResultadoBiometria
 import br.com.softspend.app.services.GuardaTema
 import br.com.softspend.app.tema.PreferenciaTema
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,6 +17,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 /** O que o Perfil e ajustes desenha (docs/telas-android.md §7.8). */
 data class EstadoPerfil(
@@ -35,6 +38,12 @@ data class EstadoPerfil(
     val avisosAtivos: Boolean = true,
     /** Ligado, mas as notificações do app estão desligadas no Android: "Abrir configurações". */
     val notificacoesDesligadas: Boolean = false,
+    /** A linha "Bloquear o app" existe (`false` nos testes sem bloqueio). */
+    val temBloqueio: Boolean = false,
+    /** A chave "Bloquear o app" (padrão desligada). */
+    val bloqueioAtivo: Boolean = false,
+    /** O celular não tem bloqueio de tela: a chave não liga e o apoio explica. */
+    val semTravaNoCelular: Boolean = false,
 )
 
 /**
@@ -50,6 +59,10 @@ class PerfilViewModel(
     private val consentimento: Consentimento = ConsentimentoEmMemoria(),
     /** O aviso de diária (fase 6a); `null` esconde a linha. */
     private val avisos: AvisosDeDiaria? = null,
+    /** O bloqueio do app (decisão de 08/12); `null` esconde a linha "Bloquear o app". */
+    private val bloqueio: BloqueioDoApp? = null,
+    /** O celular tem bloqueio de tela (relido ao voltar das configurações). */
+    private val celularTemTrava: () -> Boolean = { true },
 ) : ViewModel() {
 
     private val confirmando = MutableStateFlow(false)
@@ -59,15 +72,20 @@ class PerfilViewModel(
     private val permitidas = MutableStateFlow(avisos?.permissao?.permitida() ?: true)
     private val ativos: StateFlow<Boolean> = avisos?.guarda?.ativos ?: MutableStateFlow(true)
 
+    private val bloqueioAtivo: StateFlow<Boolean> = bloqueio?.ativo ?: MutableStateFlow(false)
+    private val temTrava = MutableStateFlow(bloqueio == null || celularTemTrava())
+
     val estado: StateFlow<EstadoPerfil> =
         combine(
             authService.estado,
             guardaTema.tema,
             confirmando,
             leitura,
-            combine(ativos, permitidas, ::Pair),
-        ) { sessao, tema, aberto, lendo, (ligados, ok) ->
-            montar(sessao, tema, aberto, lendo, ligados, ok)
+            combine(ativos, permitidas, bloqueioAtivo, temTrava) { ligados, ok, travado, trava ->
+                Preferencias(ligados, ok, travado, trava)
+            },
+        ) { sessao, tema, aberto, lendo, p ->
+            montar(sessao, tema, aberto, lendo, p)
         }
             .stateIn(
                 viewModelScope,
@@ -77,10 +95,36 @@ class PerfilViewModel(
                     guardaTema.tema.value,
                     confirmando.value,
                     leitura.value,
-                    ativos.value,
-                    permitidas.value,
+                    Preferencias(ativos.value, permitidas.value, bloqueioAtivo.value, temTrava.value),
                 ),
             )
+
+    /** O que vem das preferências do aparelho (avisos e bloqueio). */
+    private data class Preferencias(
+        val avisosAtivos: Boolean,
+        val notificacoesPermitidas: Boolean,
+        val bloqueioAtivo: Boolean,
+        val celularTemTrava: Boolean,
+    )
+
+    /**
+     * "Bloquear o app". Ligar pede antes a digital, o rosto ou a senha (quem
+     * liga prova que consegue abrir; cancelou, continua desligado). Sem
+     * bloqueio de tela no celular não liga: o apoio explica. Desligar vale na hora.
+     */
+    fun mudarBloqueio(ligar: Boolean) {
+        val b = bloqueio ?: return
+        if (!ligar) {
+            b.desligar()
+            return
+        }
+        if (b.ativo.value) return
+        temTrava.value = celularTemTrava()
+        if (!temTrava.value) return
+        viewModelScope.launch {
+            if (b.ligarComConfirmacao() == ResultadoBiometria.SemTrava) temTrava.value = false
+        }
+    }
 
     /** "Leitura automática (comprovante e fatura)": ligar grava `true`, desligar grava `false`. */
     fun mudarLeituraAutomatica(ligada: Boolean) {
@@ -97,6 +141,8 @@ class PerfilViewModel(
     /** A tela voltou (talvez das configurações do Android): relê se as notificações estão ligadas. */
     fun reconferirNotificacoes() {
         avisos?.let { permitidas.value = it.permissao.permitida() }
+        // Pode ter voltado de ligar o bloqueio de tela do celular.
+        if (bloqueio != null) temTrava.value = celularTemTrava()
     }
 
     /** "Sair da conta": desligado enquanto a exclusão está em andamento. */
@@ -134,8 +180,7 @@ class PerfilViewModel(
         tema: PreferenciaTema,
         confirmandoExclusao: Boolean,
         leituraAutomatica: Boolean,
-        avisosAtivos: Boolean,
-        notificacoesPermitidas: Boolean,
+        p: Preferencias,
     ) = EstadoPerfil(
         nome = sessao.usuarioAtual?.nome.orEmpty(),
         email = sessao.usuarioAtual?.email.orEmpty(),
@@ -145,8 +190,12 @@ class PerfilViewModel(
         carregando = sessao.carregando,
         erro = sessao.mensagemDeErro?.let { MensagemDeErro(titulo = TITULO_ERRO_EXCLUSAO, mensagem = it) },
         temAvisos = avisos != null,
-        avisosAtivos = avisosAtivos,
-        notificacoesDesligadas = avisos != null && avisosAtivos && !notificacoesPermitidas,
+        avisosAtivos = p.avisosAtivos,
+        notificacoesDesligadas = avisos != null && p.avisosAtivos && !p.notificacoesPermitidas,
+        temBloqueio = bloqueio != null,
+        bloqueioAtivo = p.bloqueioAtivo,
+        // Ligado, a chave continua desligável mesmo se o bloqueio de tela sumiu.
+        semTravaNoCelular = bloqueio != null && !p.bloqueioAtivo && !p.celularTemTrava,
     )
 
     companion object {

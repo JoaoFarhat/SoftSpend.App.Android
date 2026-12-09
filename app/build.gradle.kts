@@ -121,6 +121,10 @@ dependencies {
     implementation(libs.glance.appwidget)
     implementation(libs.androidx.work.runtime)
     implementation(libs.androidx.work.runtime.ktx)
+    // Bloqueio do app (digital, rosto ou senha do celular): o BiometricPrompt
+    // vive num fragmento, então a MainActivity é uma FragmentActivity.
+    implementation(libs.androidx.biometric)
+    implementation(libs.androidx.fragment)
     debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.junit)

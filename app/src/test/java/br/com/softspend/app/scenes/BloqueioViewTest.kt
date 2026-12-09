@@ -1,0 +1,180 @@
+package br.com.softspend.app.scenes
+
+import android.view.View
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.SavedStateHandle
+import br.com.softspend.app.services.FakeRepositorioViagens
+import br.com.softspend.app.services.RelogioDoDia
+import br.com.softspend.app.services.viagemDeTeste
+import br.com.softspend.app.tema.SoftSpendTema
+import br.com.softspend.app.viewmodels.LancarGastoViewModel
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * A cortina do bloqueio do app (`scenes/BloqueioView.kt`): trancado, nenhum
+ * texto de gasto fica na árvore de semântica (a que o TalkBack lê); um
+ * diálogo que já estava aberto fica por baixo da cortina; e o que estava
+ * digitado no "Lançar" volta intacto ao destrancar (a tela nunca sai da
+ * composição).
+ */
+@RunWith(RobolectricTestRunner::class)
+// O build roda em Java 17; o SDK 36 do targetSdk pediria Java 21 no Robolectric.
+@Config(sdk = [34])
+class BloqueioViewTest {
+
+    @get:Rule val regra = createComposeRule()
+
+    private var trancado by mutableStateOf(false)
+    private var desbloqueios = 0
+
+    private fun desenhar(conteudo: @androidx.compose.runtime.Composable () -> Unit) {
+        regra.setContent {
+            SoftSpendTema {
+                BloqueioView(
+                    trancado = trancado,
+                    aoDesbloquear = { desbloqueios++ },
+                    aoVoltar = {},
+                    conteudo = conteudo,
+                )
+            }
+        }
+        regra.waitForIdle()
+    }
+
+    private fun existe(texto: String) = regra.onAllNodesWithText(texto).fetchSemanticsNodes().isNotEmpty()
+
+    @Test fun trancadoNenhumTextoDeGastoNaArvore() {
+        desenhar {
+            Column {
+                Text("Almoço no aeroporto")
+                Text("R$ 42,00")
+                Text("Hoje ainda sobra R$ 300,00")
+            }
+        }
+        assertTrue(existe("Almoço no aeroporto"))
+
+        trancado = true
+        regra.waitForIdle()
+
+        for (texto in listOf("Almoço no aeroporto", "R$ 42,00", "Hoje ainda sobra R$ 300,00")) {
+            assertTrue("\"$texto\" não pode estar na árvore trancado", !existe(texto))
+        }
+        regra.onNodeWithText(TextosBloqueio.TITULO).assertIsDisplayed()
+        regra.onNodeWithText(TextosBloqueio.MENSAGEM).assertIsDisplayed()
+
+        regra.onNodeWithText(TextosBloqueio.BOTAO).performClick()
+        assertEquals(1, desbloqueios)
+
+        // O desbloqueio deu certo: tudo volta.
+        trancado = false
+        regra.waitForIdle()
+        regra.onNodeWithText("Almoço no aeroporto").assertIsDisplayed()
+        regra.onNodeWithText(TextosBloqueio.TITULO).assertDoesNotExist()
+    }
+
+    /**
+     * Um `AlertDialog` aberto antes de trancar (outra janela, que a camada da
+     * própria tela não cobre) fica por baixo: a janela da cortina é
+     * acrescentada depois dele — a última janela do app é a de cima.
+     */
+    @Test fun dialogoAbertoFicaCoberto() {
+        desenhar {
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text("Excluir conta permanentemente?") },
+                text = { Text("Gasto de R$ 42,00") },
+                confirmButton = { TextButton(onClick = {}) { Text("Excluir minha conta") } },
+            )
+        }
+        regra.onNodeWithText("Excluir conta permanentemente?").assertIsDisplayed()
+        val janelasAntes = janelas()
+        val janelaDoDialogo = janelasAntes.last()
+
+        trancado = true
+        regra.waitForIdle()
+
+        regra.onAllNodes(isDialog()).assertCountEquals(2)
+        regra.onNodeWithText(TextosBloqueio.TITULO).assertIsDisplayed()
+        val janelasDepois = janelas()
+        assertEquals(janelasAntes.size + 1, janelasDepois.size)
+        assertTrue("a cortina é a janela de cima", janelasDepois.last() !== janelaDoDialogo)
+        assertTrue(janelasDepois.indexOf(janelaDoDialogo) < janelasDepois.lastIndex)
+
+        // Destrancou: o diálogo continua lá, como estava.
+        trancado = false
+        regra.waitForIdle()
+        regra.onNodeWithText("Excluir conta permanentemente?").assertIsDisplayed()
+        regra.onNodeWithText(TextosBloqueio.TITULO).assertDoesNotExist()
+    }
+
+    @Test fun rascunhoDoLancarVoltaIntacto() {
+        val relogio = RelogioDoDia(
+            relogio = Clock.fixed(Instant.parse("2026-07-05T12:00:00Z"), ZoneId.of("UTC")),
+            fuso = { ZoneId.of("America/Sao_Paulo") },
+        )
+        val viagem = viagemDeTeste(ida = LocalDate.of(2026, 7, 1), volta = LocalDate.of(2026, 7, 10))
+        val repo = FakeRepositorioViagens().apply { viagens.value = listOf(viagem) }
+        val vm = LancarGastoViewModel(
+            repo,
+            relogio,
+            SavedStateHandle(mapOf(LancarGastoViewModel.ARG_CICLO_ID to viagem.id.toString())),
+        )
+        desenhar { LancarGastoView(vm = vm, aoVoltar = {}) }
+
+        regra.onNode(hasContentDescription("Valor em reais")).performTextInput("43,10")
+        regra.onNode(hasContentDescription("Descrição")).performScrollTo().performTextInput("Almoço")
+        regra.waitForIdle()
+        val antes = vm.estado.value.rascunho
+        assertEquals("Almoço", antes.titulo)
+
+        trancado = true
+        regra.waitForIdle()
+        assertTrue(!existe("Almoço"))
+        regra.onNodeWithText(TextosBloqueio.TITULO).assertIsDisplayed()
+
+        trancado = false
+        regra.waitForIdle()
+        assertEquals(antes, vm.estado.value.rascunho)
+        regra.onNode(hasContentDescription("Descrição") and hasText("Almoço")).performScrollTo().assertIsDisplayed()
+        regra.onNodeWithText("Salvar gasto").assertExists()
+    }
+
+    /**
+     * As janelas do app na ordem em que entraram (a última fica por cima entre
+     * as do mesmo tipo): `WindowManagerGlobal.mViews`, lido por reflexão no Robolectric.
+     */
+    @Suppress("UNCHECKED_CAST")
+    private fun janelas(): List<View> {
+        val classe = Class.forName("android.view.WindowManagerGlobal")
+        val global = classe.getMethod("getInstance").invoke(null)
+        val campo = classe.getDeclaredField("mViews").apply { isAccessible = true }
+        return (campo.get(global) as List<View>).toList()
+    }
+}

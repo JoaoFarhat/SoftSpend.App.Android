@@ -6,7 +6,10 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.isToggleable
 import br.com.softspend.app.services.BancadaDeAvisos
+import br.com.softspend.app.services.BloqueioDoApp
+import br.com.softspend.app.services.BloqueioEmMemoria
 import br.com.softspend.app.services.PermissaoFalsa
+import br.com.softspend.app.services.ResultadoBiometria
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.robolectric.RuntimeEnvironment
@@ -107,8 +110,10 @@ class PerfilViewTest {
         consentimento: ConsentimentoEmMemoria = ConsentimentoEmMemoria(),
         avisos: BancadaDeAvisos? = null,
         aoAbrirAtalho: () -> Unit = {},
+        bloqueio: BloqueioDoApp? = null,
+        celularTemTrava: () -> Boolean = { true },
     ): PerfilViewModel {
-        val vm = PerfilViewModel(b.auth, b.tema, consentimento, avisos?.avisos)
+        val vm = PerfilViewModel(b.auth, b.tema, consentimento, avisos?.avisos, bloqueio, celularTemTrava)
         regra.setContent {
             SoftSpendTema {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
@@ -224,6 +229,40 @@ class PerfilViewTest {
     @Test fun semAvisosNaoHaLinha() {
         desenhar(logado())
         regra.onNodeWithText("Avisos de diária").assertDoesNotExist()
+    }
+
+    // endregion
+
+    // region "Bloquear o app"
+
+    private fun bloqueio() = BloqueioDoApp(BloqueioEmMemoria(), agora = { 0L }, temSessao = { true }).apply {
+        ligarPedido { ResultadoBiometria.Desbloqueou }
+    }
+
+    @Test fun linhaBloquearOAppLigaComConfirmacao() {
+        val bloqueio = bloqueio()
+        desenhar(logado(), bloqueio = bloqueio)
+
+        val linha = regra.onNode(hasText(TextosPerfil.BLOQUEAR_APP) and isToggleable())
+        linha.performScrollTo().assertIsOff()
+        regra.onNodeWithText(TextosPerfil.BLOQUEAR_APP_APOIO).performScrollTo().assertIsDisplayed()
+
+        linha.performClick()
+        regra.waitUntil(30_000) { bloqueio.ativo.value }
+        regra.waitForIdle()
+        linha.assertIsOn()
+    }
+
+    @Test fun celularSemBloqueioDeTelaExplicaEDesligaAChave() {
+        desenhar(logado(), bloqueio = bloqueio(), celularTemTrava = { false })
+
+        regra.onNode(hasText(TextosPerfil.BLOQUEAR_APP) and isToggleable()).performScrollTo().assertIsNotEnabled()
+        regra.onNodeWithText(TextosPerfil.BLOQUEAR_APP_SEM_TRAVA).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun semBloqueioNaoHaLinhaBloquear() {
+        desenhar(logado())
+        regra.onNodeWithText(TextosPerfil.BLOQUEAR_APP).assertDoesNotExist()
     }
 
     // endregion

@@ -1,0 +1,287 @@
+package br.com.softspend.app.services
+
+import br.com.softspend.app.models.AuthResponse
+import br.com.softspend.app.network.CofreDeTokensFalso
+import br.com.softspend.app.network.FakeRedefinicaoSenhaAPI
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * A máquina de estados do bloqueio do app (`services/BloqueioDoApp.kt`), com
+ * relógio e pedido falsos: desligado nunca tranca; partida a frio tranca;
+ * 29 s fora não tranca, 31 s tranca; o `onStop` do próprio pedido não tranca
+ * de novo; cancelar mantém trancado; sair da conta desliga.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class BloqueioDoAppTest {
+
+    private class Bancada(ativo: Boolean = true, var sessao: Boolean = true) {
+        var agora = 1_000_000L
+        val guarda = BloqueioEmMemoria(ativo)
+        val bloqueio = BloqueioDoApp(guarda, agora = { agora }, temSessao = { sessao })
+        var pedidos = 0
+
+        /** O próximo pedido responde isto (`null` = fica esperando [resposta]). */
+        var responder: ResultadoBiometria? = ResultadoBiometria.Desbloqueou
+        var resposta = CompletableDeferred<ResultadoBiometria>()
+
+        init {
+            bloqueio.ligarPedido {
+                pedidos++
+                responder ?: resposta.await()
+            }
+        }
+
+        fun passar(segundos: Int) {
+            agora += segundos * 1_000L
+        }
+
+        /** Partida a frio já destrancada (o primeiro `onStart` e o desbloqueio). */
+        fun aberto(): Bancada {
+            bloqueio.aoComecar()
+            runBlocking { bloqueio.desbloquear() }
+            check(!bloqueio.trancado.value)
+            return this
+        }
+
+        /** Sai do app por [segundos] e volta. */
+        fun foraPor(segundos: Int) {
+            bloqueio.aoParar()
+            passar(segundos)
+            bloqueio.aoComecar()
+        }
+    }
+
+    @Test fun desligadoNuncaTranca() {
+        val b = Bancada(ativo = false)
+        b.bloqueio.aoComecar()
+        assertFalse(b.bloqueio.trancado.value)
+
+        b.foraPor(3600)
+        assertFalse(b.bloqueio.trancado.value)
+        assertFalse(b.bloqueio.devePedirSozinho())
+    }
+
+    @Test fun partidaAFrioComSessaoTranca() {
+        val b = Bancada()
+        b.bloqueio.aoComecar()
+        assertTrue(b.bloqueio.trancado.value)
+        assertTrue("pede sozinho no primeiro onResume", b.bloqueio.devePedirSozinho())
+    }
+
+    @Test fun partidaAFrioSemSessaoNaoTranca() {
+        val b = Bancada(sessao = false)
+        b.bloqueio.aoComecar()
+        assertFalse(b.bloqueio.trancado.value)
+    }
+
+    @Test fun vinteENoveSegundosForaNaoTranca() {
+        val b = Bancada().aberto()
+        b.foraPor(29)
+        assertFalse(b.bloqueio.trancado.value)
+    }
+
+    @Test fun trintaSegundosCravadosNaoTranca() {
+        val b = Bancada().aberto()
+        b.foraPor(30)
+        assertFalse("tranca só com MAIS de 30 s", b.bloqueio.trancado.value)
+    }
+
+    @Test fun trintaEUmSegundosForaTranca() {
+        val b = Bancada().aberto()
+        b.foraPor(31)
+        assertTrue(b.bloqueio.trancado.value)
+        assertTrue(b.bloqueio.devePedirSozinho())
+    }
+
+    @Test fun desbloquearAbreACortina() = runTest {
+        val b = Bancada()
+        b.bloqueio.aoComecar()
+
+        assertEquals(ResultadoBiometria.Desbloqueou, b.bloqueio.desbloquear())
+        assertFalse(b.bloqueio.trancado.value)
+        assertEquals(1, b.pedidos)
+        // Destrancado, "Desbloquear" não pede de novo.
+        assertNull(b.bloqueio.desbloquear())
+        assertEquals(1, b.pedidos)
+    }
+
+    /**
+     * No Android 8 a 10 a senha do celular abre outra tela: a `MainActivity`
+     * para (`onStop`) e volta (`onStart`) durante o pedido. Mesmo demorando
+     * mais de 30 s, essa volta não tranca de novo depois do desbloqueio.
+     */
+    @Test fun onStopDuranteOPedidoNaoTrancaDeNovo() = runTest(UnconfinedTestDispatcher()) {
+        val b = Bancada()
+        b.bloqueio.aoComecar()
+        b.responder = null
+
+        val pedido = launch { b.bloqueio.desbloquear() }
+        assertTrue(b.bloqueio.pedindo)
+
+        b.bloqueio.aoParar() // a tela da senha cobre a activity
+        b.passar(60)
+        b.resposta.complete(ResultadoBiometria.Desbloqueou)
+        pedido.join()
+        b.bloqueio.aoComecar() // a activity volta depois do desbloqueio
+
+        assertFalse(b.bloqueio.trancado.value)
+        assertFalse(b.bloqueio.pedindo)
+
+        // Depois disso, a regra dos 30 s continua valendo.
+        b.foraPor(31)
+        assertTrue(b.bloqueio.trancado.value)
+    }
+
+    /** Quando o `onStart` chega antes da resposta, também não tranca de novo. */
+    @Test fun onStartAntesDaRespostaNaoTrancaDeNovo() = runTest(UnconfinedTestDispatcher()) {
+        val b = Bancada()
+        b.bloqueio.aoComecar()
+        b.responder = null
+
+        val pedido = launch { b.bloqueio.desbloquear() }
+        b.bloqueio.aoParar()
+        b.passar(60)
+        b.bloqueio.aoComecar()
+        b.resposta.complete(ResultadoBiometria.Desbloqueou)
+        pedido.join()
+
+        assertFalse(b.bloqueio.trancado.value)
+    }
+
+    @Test fun cancelarMantemTrancado() = runTest {
+        val b = Bancada()
+        b.bloqueio.aoComecar()
+        b.responder = ResultadoBiometria.Cancelou
+
+        assertEquals(ResultadoBiometria.Cancelou, b.bloqueio.desbloquear())
+        assertTrue(b.bloqueio.trancado.value)
+        assertTrue("a escolha não muda", b.bloqueio.ativo.value)
+        // Não pede sozinho de novo (a pessoa toca em "Desbloquear").
+        assertFalse(b.bloqueio.devePedirSozinho())
+
+        // Tocar em "Desbloquear" pede de novo.
+        b.responder = ResultadoBiometria.Desbloqueou
+        assertEquals(ResultadoBiometria.Desbloqueou, b.bloqueio.desbloquear())
+        assertFalse(b.bloqueio.trancado.value)
+        assertEquals(2, b.pedidos)
+    }
+
+    /** Sem a tela em primeiro plano (`RESUMED`) o pedido não abre: continua trancado, sem travar o próximo. */
+    @Test fun semTelaEmPrimeiroPlanoContinuaTrancado() = runTest {
+        val b = Bancada()
+        b.bloqueio.ligarPedido { null }
+        b.bloqueio.aoComecar()
+
+        assertNull(b.bloqueio.desbloquear())
+        assertTrue(b.bloqueio.trancado.value)
+        assertFalse(b.bloqueio.pedindo)
+    }
+
+    @Test fun doisToquesNaoAbremDoisPedidos() = runTest(UnconfinedTestDispatcher()) {
+        val b = Bancada()
+        b.bloqueio.aoComecar()
+        b.responder = null
+
+        val primeiro = launch { b.bloqueio.desbloquear() }
+        assertNull(b.bloqueio.desbloquear())
+        b.resposta.complete(ResultadoBiometria.Desbloqueou)
+        primeiro.join()
+
+        assertEquals(1, b.pedidos)
+    }
+
+    /** O celular perdeu o bloqueio de tela: não há o que pedir; desliga e abre. */
+    @Test fun celularSemTravaDesligaEAbre() = runTest {
+        val b = Bancada()
+        b.bloqueio.aoComecar()
+        b.responder = ResultadoBiometria.SemTrava
+
+        b.bloqueio.desbloquear()
+
+        assertFalse(b.bloqueio.trancado.value)
+        assertFalse(b.bloqueio.ativo.value)
+        assertEquals(listOf(false), b.guarda.gravados)
+    }
+
+    @Test fun ligarPedeAConfirmacaoAntesDeGravar() = runTest {
+        val b = Bancada(ativo = false)
+        b.bloqueio.aoComecar()
+
+        b.responder = ResultadoBiometria.Cancelou
+        b.bloqueio.ligarComConfirmacao()
+        assertFalse(b.bloqueio.ativo.value)
+        assertTrue(b.guarda.gravados.isEmpty())
+
+        b.responder = ResultadoBiometria.Desbloqueou
+        b.bloqueio.ligarComConfirmacao()
+        assertTrue(b.bloqueio.ativo.value)
+        assertEquals(listOf(true), b.guarda.gravados)
+        // Ligar não tranca na hora.
+        assertFalse(b.bloqueio.trancado.value)
+    }
+
+    /** Sair da conta pelo `AuthService` desliga a escolha e abre a cortina. */
+    @Test fun sairDaContaDesliga() {
+        val b = Bancada()
+        b.bloqueio.aoComecar()
+        assertTrue(b.bloqueio.trancado.value)
+
+        val auth = authLogado(desligarBloqueio = { b.bloqueio.desligar() })
+        auth.logout()
+
+        assertFalse(b.bloqueio.ativo.value)
+        assertFalse(b.bloqueio.trancado.value)
+        assertEquals(listOf(false), b.guarda.gravados)
+        // Sem a escolha, a próxima volta não tranca.
+        b.foraPor(3600)
+        assertFalse(b.bloqueio.trancado.value)
+    }
+
+    /** Apagar a conta passa pelo mesmo `logout`: desliga também. */
+    @Test fun apagarAContaDesliga() = runTest {
+        val b = Bancada()
+        val auth = authLogado(desligarBloqueio = { b.bloqueio.desligar() })
+
+        auth.deleteAccount()
+
+        assertFalse(auth.autenticado)
+        assertFalse(b.bloqueio.ativo.value)
+    }
+
+    @Test fun preferenciaPadraoDesligada() {
+        assertFalse(BloqueioDoApp(BloqueioEmMemoria(), agora = { 0L }, temSessao = { true }).ativo.value)
+    }
+
+    private fun authLogado(desligarBloqueio: () -> Unit): AuthService {
+        val resposta = AuthResponse(
+            id = "u1", nome = "Teste", username = "u1", email = "u1@x.com",
+            accessToken = "access-teste", refreshToken = "refresh-teste",
+            expiresIn = 3600, tokenType = "bearer",
+        )
+        val cofre = CofreDeTokensFalso(access = null, refresh = null)
+        return AuthService(
+            usuario = GuardaUsuarioEmMemoria(),
+            tokens = cofre,
+            apiDeSessao = FakeRedefinicaoSenhaAPI(),
+            entrarNoServidor = { resposta },
+            registrarNoServidor = { resposta },
+            deletarContaNoServidor = {},
+            apagarDadosLocais = {},
+            lerRefreshTokenParaRevogar = { null },
+            descartarTokensEmMemoria = {},
+            revogarSessaoNoServidor = {},
+            registrar = {},
+            desligarBloqueio = desligarBloqueio,
+        ).also { runBlocking { it.login("u1@x.com", "senha") } }
+    }
+}

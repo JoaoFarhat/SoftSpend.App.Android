@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- A MainActivity. No Android 8 (API 26 e 27) o pedido de digital do
+         bloqueio do app é um diálogo do AppCompat (FingerprintDialogFragment
+         do androidx.biometric), que exige tema AppCompat na activity. O
+         Compose desenha a tela inteira; o tema só vale para esse diálogo. -->
+    <style name="Tema.SoftSpend" parent="Theme.AppCompat.Light.NoActionBar" />
+
     <!-- O formulário rápido "Registrar gasto" (fase 6b): o mesmo tema sem
          barra do app, translúcido para abrir sobre o que estava na tela. O
          véu e o cartão são desenhados pelo Compose. -->

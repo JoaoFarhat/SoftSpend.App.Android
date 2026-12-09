@@ -1,0 +1,189 @@
+package br.com.softspend.app.services
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.core.content.edit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+// Bloqueio do app por digital, rosto ou senha do celular (decisão do usuário
+// de 08/12, só no Android por enquanto), no molde do `BiometricGuard` do
+// Safeel Android. Nenhuma chave do Keystore muda: o bloqueio é só da tela
+// (`setUserAuthenticationRequired(false)` continua nas chaves de tokens e notas).
+
+/** O resultado de um pedido de desbloqueio ao sistema ([Biometria]). */
+enum class ResultadoBiometria {
+    /** Digital, rosto ou senha do celular conferidos. */
+    Desbloqueou,
+
+    /** A pessoa fechou o pedido (ou o sistema o cancelou): fica como estava. */
+    Cancelou,
+
+    /** O celular não tem bloqueio de tela: não há o que pedir. */
+    SemTrava,
+}
+
+/** Onde mora a escolha "Bloquear o app" (padrão desligado). */
+interface GuardaBloqueio {
+    fun ler(): Boolean
+    fun gravar(ativo: Boolean)
+}
+
+/** A escolha nas SharedPreferences `softspend` (as do tema), chave `bloqueioAtivo`. */
+class BloqueioSalvo(private val preferencias: SharedPreferences) : GuardaBloqueio {
+    constructor(contexto: Context) : this(contexto.getSharedPreferences(TemaSalvo.ARQUIVO, Context.MODE_PRIVATE))
+
+    override fun ler(): Boolean = preferencias.getBoolean(BloqueioDoApp.CHAVE, false)
+
+    // Commit síncrono: desligar no `logout` não pode ficar esperando a batida do `apply`.
+    override fun gravar(ativo: Boolean) = preferencias.edit(commit = true) { putBoolean(BloqueioDoApp.CHAVE, ativo) }
+}
+
+/** A escolha em memória (testes e prévias). */
+class BloqueioEmMemoria(var ativo: Boolean = false) : GuardaBloqueio {
+    val gravados = mutableListOf<Boolean>()
+    override fun ler(): Boolean = ativo
+    override fun gravar(ativo: Boolean) {
+        this.ativo = ativo
+        gravados.add(ativo)
+    }
+}
+
+/**
+ * A máquina de estados do bloqueio, sem Android: a `MainActivity` avisa o
+ * `onStart` ([aoComecar]) e o `onStop` ([aoParar]) e liga quem sabe pedir a
+ * digital ([ligarPedido]); a cortina ([trancado]) e o Perfil ([ativo]) leem
+ * daqui. Tudo na thread principal.
+ *
+ * Regras:
+ * - desligado ([ativo] `false`) nunca tranca;
+ * - partida a frio (o primeiro `onStart` do processo) com sessão tranca;
+ * - volta ao app (`onStart`) **mais de** [ESPERA_MS] depois do `onStop` tranca;
+ *   até 30 s, não;
+ * - o `onStop` causado pelo próprio pedido (no Android 8 a 10 a senha do
+ *   celular abre outra tela) não conta: a volta dele não tranca de novo;
+ * - cancelar o pedido mantém trancado (sem pedir de novo sozinho: a pessoa toca
+ *   em "Desbloquear");
+ * - sair da conta desliga ([desligar]); o celular sem bloqueio de tela também
+ *   (o pedido responde [ResultadoBiometria.SemTrava]).
+ *
+ * [agora] é o relógio que não volta para trás (`SystemClock.elapsedRealtime`):
+ * mudar a hora do celular não abre nem fecha o app.
+ */
+class BloqueioDoApp(
+    private val guarda: GuardaBloqueio,
+    private val agora: () -> Long,
+    private val temSessao: () -> Boolean,
+) {
+    private val _ativo = MutableStateFlow(guarda.ler())
+
+    /** "Bloquear o app" ligado no Perfil. */
+    val ativo: StateFlow<Boolean> = _ativo.asStateFlow()
+
+    private val _trancado = MutableStateFlow(false)
+
+    /** A cortina está fechada: nada do app aparece até o desbloqueio. */
+    val trancado: StateFlow<Boolean> = _trancado.asStateFlow()
+
+    private var jaComecou = false
+    private var paradoEm: Long? = null
+
+    /** Um pedido ao sistema está aberto (o `onStop` dele não conta). */
+    var pedindo: Boolean = false
+        private set
+
+    /** Trancou e ainda não pediu: o próximo `onResume` pede sozinho, uma vez. */
+    private var pedirSozinho = false
+
+    private var pedidor: (suspend () -> ResultadoBiometria?)? = null
+
+    /** O `onStart` da `MainActivity`. */
+    fun aoComecar() {
+        val primeira = !jaComecou
+        jaComecou = true
+        val parado = paradoEm
+        paradoEm = null
+        if (!_ativo.value || _trancado.value || !temSessao()) return
+        when {
+            primeira -> trancar()
+            parado != null && agora() - parado > ESPERA_MS -> trancar()
+        }
+    }
+
+    /** O `onStop` da `MainActivity`. O causado pelo pedido de desbloqueio não conta. */
+    fun aoParar() {
+        if (pedindo) return
+        paradoEm = agora()
+    }
+
+    /** O `onResume` pede sozinho só uma vez por trancada (cancelou = espera o toque em "Desbloquear"). */
+    fun devePedirSozinho(): Boolean = _trancado.value && pedirSozinho && !pedindo
+
+    /** A `MainActivity` liga quem pede ao sistema (`null` = a tela não está em primeiro plano). */
+    fun ligarPedido(pedidor: suspend () -> ResultadoBiometria?) {
+        this.pedidor = pedidor
+    }
+
+    fun desligarPedido(pedidor: suspend () -> ResultadoBiometria?) {
+        if (this.pedidor === pedidor) this.pedidor = null
+    }
+
+    /** "Desbloquear" da cortina (e o pedido sozinho do `onResume`). Destrancado, não faz nada. */
+    suspend fun desbloquear(): ResultadoBiometria? {
+        if (!_trancado.value) return null
+        return pedir()
+    }
+
+    /**
+     * Ligar no Perfil: confere antes a digital, o rosto ou a senha (quem liga
+     * prova que consegue abrir). Só grava com [ResultadoBiometria.Desbloqueou].
+     */
+    suspend fun ligarComConfirmacao(): ResultadoBiometria? {
+        val resultado = pedir()
+        if (resultado == ResultadoBiometria.Desbloqueou) {
+            guarda.gravar(true)
+            _ativo.value = true
+        }
+        return resultado
+    }
+
+    /** Desliga e destranca (Perfil, sair da conta, apagar a conta, celular sem bloqueio de tela). */
+    fun desligar() {
+        guarda.gravar(false)
+        _ativo.value = false
+        _trancado.value = false
+        pedirSozinho = false
+        paradoEm = null
+    }
+
+    private suspend fun pedir(): ResultadoBiometria? {
+        val quem = pedidor ?: return null
+        if (pedindo) return null
+        pedindo = true
+        pedirSozinho = false
+        val resultado = try {
+            quem()
+        } finally {
+            pedindo = false
+        }
+        when (resultado) {
+            ResultadoBiometria.Desbloqueou -> _trancado.value = false
+            ResultadoBiometria.SemTrava -> desligar()
+            ResultadoBiometria.Cancelou, null -> Unit
+        }
+        return resultado
+    }
+
+    private fun trancar() {
+        _trancado.value = true
+        pedirSozinho = true
+    }
+
+    companion object {
+        const val CHAVE = "bloqueioAtivo"
+
+        /** Fora do app por mais que isto, tranca na volta. */
+        const val ESPERA_MS = 30_000L
+    }
+}
