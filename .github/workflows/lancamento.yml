@@ -17,14 +17,14 @@ jobs:
     environment: release
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: '17'
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
 
       - name: Decodificar a chave de envio
         env:
@@ -62,10 +62,16 @@ jobs:
           ./gradlew bundleRelease
 
       - name: Verificar a assinatura do AAB
-        run: jarsigner -verify app/build/outputs/bundle/release/app-release.aab
+        env:
+          SOFTSPEND_UPLOAD_KEYSTORE_SENHA: ${{ secrets.SOFTSPEND_UPLOAD_KEYSTORE_SENHA }}
+          SOFTSPEND_UPLOAD_KEY_ALIAS: ${{ secrets.SOFTSPEND_UPLOAD_KEY_ALIAS }}
+        run: |
+          export SOFTSPEND_AAB="app/build/outputs/bundle/release/app-release.aab"
+          export SOFTSPEND_UPLOAD_KEYSTORE="$RUNNER_TEMP/softspend-upload.jks"
+          bash scripts/verificar-assinatura.sh
 
       - name: Publicar o AAB
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: softspend-release-aab
           path: app/build/outputs/bundle/release/app-release.aab
@@ -73,7 +79,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publicar o mapeamento do R8
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: softspend-release-mapping
           path: app/build/outputs/mapping/release/mapping.txt

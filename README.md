@@ -77,7 +77,9 @@ O `Signer #1 certificate DN` tem que ser o da chave de envio — nunca
 
 O workflow manual `.github/workflows/lancamento.yml` roda no ambiente `release`
 do GitHub. Antes da primeira execução, crie esse ambiente com aprovação
-obrigatória e cadastre nele estes quatro secrets:
+obrigatória, restrinja os deployments à branch `main` em Settings → Environments
+→ `release` → Deployment branches (selecione "Selected branches" e adicione só
+`main`) e cadastre nele estes quatro secrets:
 
 - `SOFTSPEND_UPLOAD_KEYSTORE`: o conteúdo do `softspend-upload.jks` em base64
   (não o caminho do arquivo).
