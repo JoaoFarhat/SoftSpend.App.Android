@@ -9,6 +9,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -29,6 +30,14 @@ class PedidoDeBiometria(private val atividade: FragmentActivity) {
         // tranca quando o processo sobe): espera a tela ficar pronta, porque o
         // BiometricPrompt se recusa a abrir antes disso.
         atividade.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+
+        // Na partida a frio de uma entrada translúcida no Android 14, RESUMED
+        // chega antes de a tarefa tomar o lugar da tela inicial. Se o prompt
+        // abre nesse intervalo, o SystemUI vê o launcher por cima e cancela o
+        // pedido sozinho. Não há callback pública de "transição terminou"; a
+        // pequena espera evita abrir num prompt que o sistema derruba em seguida.
+        delay(ESPERA_DA_TRANSICAO_MS)
+
         withContext(Dispatchers.Main.immediate) {
             if (!Biometria.celularTemTrava(atividade)) {
                 ResultadoBiometria.SemTrava
@@ -71,5 +80,9 @@ class PedidoDeBiometria(private val atividade: FragmentActivity) {
         desbloqueioPendente = null
         promptAberto?.let { runCatching { it.cancelAuthentication() } }
         promptAberto = null
+    }
+
+    private companion object {
+        const val ESPERA_DA_TRANSICAO_MS = 350L
     }
 }

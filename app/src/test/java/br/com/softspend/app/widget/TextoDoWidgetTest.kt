@@ -109,10 +109,10 @@ class TextoDoWidgetTest {
         )
 
         assertEquals("SoftSpend", t.cidade)
-        assertEquals("Abra o SoftSpend para ver", t.principal)
+        assertEquals("Abra o app para ver", t.principal)
         assertEquals("", t.rodape)
         assertNull(t.gastoHoje)
         assertFalse(t.passouDaDiaria)
-        assertEquals("SoftSpend. Abra o SoftSpend para ver.", t.descricao)
+        assertEquals("SoftSpend. Abra o app para ver.", t.descricao)
     }
 }

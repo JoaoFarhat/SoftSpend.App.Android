@@ -12,9 +12,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * A miniatura dos recentes muda de jeito no Android 13: abaixo dele entra o
- * `FLAG_SECURE`; nele e acima só o `setRecentsScreenshotEnabled` recebe a
- * escolha — e o valor é o avesso do `esconder`.
+ * A miniatura dos recentes precisa do `FLAG_SECURE` em todas as versões: no
+ * Android 13+ o `setRecentsScreenshotEnabled` evita a captura nova, mas a
+ * miniatura viva da tela atual continuaria aparecendo sem a flag.
  */
 @RunWith(RobolectricTestRunner::class)
 class PrivacidadeRecentesTest {
@@ -42,10 +42,10 @@ class PrivacidadeRecentesTest {
 
     @Test
     @Config(sdk = [33])
-    fun noAndroid13SoAMiniaturaRecebeAEscolha() {
+    fun noAndroid13AFlagTambemCobreAMiniaturaViva() {
         comAtividade { atividade ->
             PrivacidadeRecentes.aplicar(atividade, esconder = true)
-            assertFalse(temFlagSecure(atividade))
+            assertTrue(temFlagSecure(atividade))
             assertEquals(listOf(false), atividade.valoresDaMiniatura)
 
             PrivacidadeRecentes.aplicar(atividade, esconder = false)

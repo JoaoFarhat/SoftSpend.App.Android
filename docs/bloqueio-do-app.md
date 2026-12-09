@@ -52,7 +52,7 @@ ela recebe o mesmo comportamento.
   trancado, nem o rascunho nem os valores entram na árvore de acessibilidade; destrancado, volta como estava.
   Ele passa o próprio pedido biométrico na hora (`desbloquear(pedidorNaHora)`), porque não é a `MainActivity` —
   e também vira `FragmentActivity` por causa do `BiometricPrompt`.
-- O widget "hoje", com a chave ligada, troca todo o conteúdo da viagem por "Abra o SoftSpend para ver" — sem
+- O widget "hoje", com a chave ligada, troca todo o conteúdo da viagem por "Abra o app para ver" — sem
   cidade, dia, valor livre nem gasto do dia. Ele lê a mesma preferência `bloqueioAtivo` a cada composição, e o
   app redesenha os widgets quando a chave muda no Perfil.
 - A entrada de nota pelo "Compartilhar" não existe ainda e ficou para depois do lançamento. Quando a tarefa que a
@@ -81,7 +81,7 @@ Nenhuma chave muda: `setUserAuthenticationRequired(false)` continua. O bloqueio 
 3. Android 8 (API 26 ou 27) com PIN e digital: pedido de digital abre sem travar; "Usar senha" abre a tela do
    sistema e, ao voltar, o app não tranca de novo; recentes em branco (`FLAG_SECURE`).
 4. Com a chave ligada: o atalho "Registrar gasto" abre já coberto pela cortina e pelo pedido; depois do desbloqueio
-   o formulário volta como estava. O widget mostra só "Abra o SoftSpend para ver". Desligando a chave no Perfil,
+   o formulário volta como estava. O widget mostra só "Abra o app para ver". Desligando a chave no Perfil,
    o formulário volta a abrir direto e o widget volta a mostrar os valores na hora.
 
 ## Conferido no emulador
