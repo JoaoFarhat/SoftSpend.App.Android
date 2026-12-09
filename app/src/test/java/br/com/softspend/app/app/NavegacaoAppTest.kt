@@ -144,7 +144,7 @@ class NavegacaoAppTest {
             regra.onAllNodesWithText("Nenhuma viagem agora").fetchSemanticsNodes().isNotEmpty()
         }
         regra.onNodeWithText("Viagens").assertIsDisplayed()
-        regra.onNodeWithText("Nova viagem").performScrollTo().performClick()
+        regra.onNodeWithText("Nova viagem").performClick()
         regra.waitForIdle()
 
         regra.onNodeWithText("Criar viagem").assertIsDisplayed()

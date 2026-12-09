@@ -108,31 +108,36 @@ class MainActivity : FragmentActivity() {
         lifecycleScope.launch {
             app.bloqueio.ativo.collect { ativo -> PrivacidadeRecentes.aplicar(this@MainActivity, esconder = ativo) }
         }
+        val arranqueAlternativo = ArranquesAlternativos.encontrar(this, intent)
         setContent {
-            // O tema de Perfil e ajustes: trocar lá vale na hora, no app inteiro (§7.8).
-            val preferencia by app.container.guardaTema.tema.collectAsState()
-            val trancado by app.bloqueio.trancado.collectAsState()
-            val escopo = rememberCoroutineScope()
-            SoftSpendTema(
-                escuro = when (preferencia) {
-                    PreferenciaTema.claro -> false
-                    PreferenciaTema.escuro -> true
-                    PreferenciaTema.automatico -> isSystemInDarkTheme()
-                },
-            ) {
-                // A cortina por cima da navegação, sem tirá-la da composição.
-                BloqueioView(
-                    trancado = trancado,
-                    aoDesbloquear = { escopo.launch { app.bloqueio.desbloquear() } },
-                    aoVoltar = { moveTaskToBack(true) },
-                    // O `logout()` desliga o bloqueio (a cortina abre) e a navegação vai para "Entrar".
-                    aoSair = { app.authService.logout() },
+            if (arranqueAlternativo != null) {
+                arranqueAlternativo.conteudo()
+            } else {
+                // O tema de Perfil e ajustes: trocar lá vale na hora, no app inteiro (§7.8).
+                val preferencia by app.container.guardaTema.tema.collectAsState()
+                val trancado by app.bloqueio.trancado.collectAsState()
+                val escopo = rememberCoroutineScope()
+                SoftSpendTema(
+                    escuro = when (preferencia) {
+                        PreferenciaTema.claro -> false
+                        PreferenciaTema.escuro -> true
+                        PreferenciaTema.automatico -> isSystemInDarkTheme()
+                    },
                 ) {
-                    NavegacaoApp(
-                        authService = app.authService,
-                        container = app.container,
-                        aoAbrirComSessao = { app.prepararSync() },
-                    )
+                    // A cortina por cima da navegação, sem tirá-la da composição.
+                    BloqueioView(
+                        trancado = trancado,
+                        aoDesbloquear = { escopo.launch { app.bloqueio.desbloquear() } },
+                        aoVoltar = { moveTaskToBack(true) },
+                        // O `logout()` desliga o bloqueio (a cortina abre) e a navegação vai para "Entrar".
+                        aoSair = { app.authService.logout() },
+                    ) {
+                        NavegacaoApp(
+                            authService = app.authService,
+                            container = app.container,
+                            aoAbrirComSessao = { app.prepararSync() },
+                        )
+                    }
                 }
             }
         }
