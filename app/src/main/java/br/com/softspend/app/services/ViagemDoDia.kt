@@ -107,7 +107,7 @@ object ViagemDoDia {
         compra: CompraAguardandoViagem,
         dia: Dia,
         repositorio: Repositorio,
-        fila: ComprasAguardandoViagem,
+        fila: FilaDeComprasAguardandoViagem,
         semEspaco: () -> Boolean,
     ) {
         if (semEspaco()) throw ErroCompraSemViagem.SemEspaco()
