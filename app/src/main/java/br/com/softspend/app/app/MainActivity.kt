@@ -55,21 +55,26 @@ class MainActivity : ComponentActivity() {
         val app = application as SoftSpendApp
         receiverDoRelogio = app.relogio.registrar(this)
         app.notificacoes.ligarPedido(pedidor)
+        val arranqueAlternativo = ArranquesAlternativos.encontrar(this, intent)
         setContent {
-            // O tema de Perfil e ajustes: trocar lá vale na hora, no app inteiro (§7.8).
-            val preferencia by app.container.guardaTema.tema.collectAsState()
-            SoftSpendTema(
-                escuro = when (preferencia) {
-                    PreferenciaTema.claro -> false
-                    PreferenciaTema.escuro -> true
-                    PreferenciaTema.automatico -> isSystemInDarkTheme()
-                },
-            ) {
-                NavegacaoApp(
-                    authService = app.authService,
-                    container = app.container,
-                    aoAbrirComSessao = { app.prepararSync() },
-                )
+            if (arranqueAlternativo != null) {
+                arranqueAlternativo.conteudo()
+            } else {
+                // O tema de Perfil e ajustes: trocar lá vale na hora, no app inteiro (§7.8).
+                val preferencia by app.container.guardaTema.tema.collectAsState()
+                SoftSpendTema(
+                    escuro = when (preferencia) {
+                        PreferenciaTema.claro -> false
+                        PreferenciaTema.escuro -> true
+                        PreferenciaTema.automatico -> isSystemInDarkTheme()
+                    },
+                ) {
+                    NavegacaoApp(
+                        authService = app.authService,
+                        container = app.container,
+                        aoAbrirComSessao = { app.prepararSync() },
+                    )
+                }
             }
         }
     }

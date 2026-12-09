@@ -66,6 +66,7 @@ import br.com.softspend.app.tema.Espaco
 import br.com.softspend.app.tema.coresTema
 import br.com.softspend.app.tema.formatarBRL
 import br.com.softspend.app.tema.formatarBRLCurto
+import br.com.softspend.app.viewmodels.EstadoInicio
 import br.com.softspend.app.viewmodels.InicioViewModel
 import br.com.softspend.app.viewmodels.UsuarioMenu
 
@@ -108,150 +109,135 @@ fun InicioView(
         onRefresh = { vm.puxarParaAtualizar() },
         modifier = Modifier.fillMaxSize().background(coresTema.fundo),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(scroll)
-                .padding(horizontal = Espaco.g),
-        ) {
-            TopoInicio(usuario, aoPerfil = { irPara("perfil") }, aoSair = aoSair)
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(scroll)
+                        .padding(horizontal = Espaco.g),
+                ) {
+                    TopoInicio(usuario, aoPerfil = { irPara("perfil") }, aoSair = aoSair)
 
-            val resumo = estado.resumo
-            when {
-                estado.viagem == null && estado.carregando -> {
-                    Box(Modifier.fillMaxWidth().heightIn(min = 320.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = coresTema.marca)
-                    }
-                }
-                estado.viagem == null || resumo == null -> {
-                    AvisoFila(quantidade = estado.comprasFila.size, aoVer = { vm.abrirFila() })
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = Espaco.g),
-                    ) {
-                        Text(
-                            "Nenhuma viagem agora",
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = coresTema.texto,
-                            modifier = Modifier.padding(top = Espaco.g).semantics { heading() },
-                        )
-                        Text(
-                            "Crie a viagem antes de sair para acompanhar quanto ainda dá para gastar a cada dia.",
-                            fontSize = 15.sp,
-                            color = coresTema.textoFraco,
-                            modifier = Modifier.padding(top = Espaco.m),
-                        )
-                    }
-                    Spacer(Modifier.weight(1f))
-                    BotaoPrincipal("Nova viagem", onClick = { irPara("nova_viagem") })
-                }
-                else -> {
-                    val intervalo = intervaloViagem(estado.viagem!!)
-                    val periodo = intervalo?.let { periodoPorExtenso(it.first, it.second) } ?: estado.viagem!!.periodo
-                    CartaoPassagem(
-                        resumo = resumo,
-                        destino = estado.viagem!!.titulo,
-                        periodo = periodo,
-                        aoTocarDia = { vm.tocarDia(it) },
-                        modifier = Modifier.padding(top = Espaco.m),
-                    )
-                    estado.diaTocado?.let { tocado ->
-                        Text(
-                            textoDiaTocado(tocado),
-                            fontSize = 13.sp,
-                            color = coresTema.textoFraco,
-                            modifier = Modifier
-                                .padding(top = Espaco.m)
-                                .semantics { liveRegion = LiveRegionMode.Polite },
-                        )
-                    }
-
-                    AvisoFila(quantidade = estado.comprasFila.size, aoVer = { vm.abrirFila() })
-
-                    when (val e = resumo.estado) {
-                        is EstadoViagem.Antes -> {
-                            SecaoTitulo("Antes de viajar")
-                            Text(
-                                "Fotografe todo comprovante na hora, mesmo os pequenos.",
-                                fontSize = 15.sp, color = coresTema.textoFraco,
-                                modifier = Modifier.padding(top = Espaco.m),
-                            )
-                            Text(
-                                "Táxi e aplicativo: peça o recibo por e-mail.",
-                                fontSize = 15.sp, color = coresTema.textoFraco,
-                                modifier = Modifier.padding(top = Espaco.p),
-                            )
-                            Spacer(Modifier.weight(1f))
-                            BotaoSecundario(
-                                "Editar viagem",
-                                onClick = { irPara("editar_viagem/${estado.viagem!!.id}") },
-                            )
-                        }
-                        is EstadoViagem.Durante -> {
-                            AlertaPendencia(
-                                quantidade = resumo.semComprovante.size,
-                                aoAdicionar = { irPara("todos_gastos?filtro=sem_comprovante") },
-                                modifier = Modifier.padding(top = Espaco.g),
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth().padding(top = Espaco.g + Espaco.m),
-                            ) {
-                                SecaoTitulo("Hoje", modifier = Modifier)
-                                Spacer(Modifier.weight(1f))
-                                Text(
-                                    "Todos os gastos",
-                                    fontSize = 15.sp,
-                                    color = coresTema.marcaTexto,
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .clickable { irPara("todos_gastos?filtro=todos") }
-                                        .padding(vertical = 12.dp),
-                                )
+                    val resumo = estado.resumo
+                    when {
+                        estado.viagem == null && estado.carregando -> {
+                            Box(Modifier.fillMaxWidth().heightIn(min = 320.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = coresTema.marca)
                             }
-                            if (estado.gastosDeHoje.isEmpty()) {
+                        }
+                        estado.viagem == null || resumo == null -> {
+                            AvisoFila(quantidade = estado.comprasFila.size, aoVer = { vm.abrirFila() })
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = Espaco.g),
+                            ) {
                                 Text(
-                                    "Nenhum gasto hoje",
+                                    "Nenhuma viagem agora",
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = coresTema.texto,
+                                    modifier = Modifier.padding(top = Espaco.g).semantics { heading() },
+                                )
+                                Text(
+                                    "Crie a viagem antes de sair para acompanhar quanto ainda dá para gastar a cada dia.",
                                     fontSize = 15.sp,
                                     color = coresTema.textoFraco,
-                                    modifier = Modifier.padding(vertical = Espaco.g),
+                                    modifier = Modifier.padding(top = Espaco.m),
                                 )
-                            } else {
-                                for (gasto in estado.gastosDeHoje) {
-                                    LinhaGastoComMenu(
-                                        gasto = gasto,
-                                        aoAbrir = { irPara("gasto/${gasto.id}") },
-                                        aoApagar = { vm.apagarGasto(gasto.id) },
+                            }
+                        }
+                        else -> {
+                            val intervalo = intervaloViagem(estado.viagem!!)
+                            val periodo = intervalo?.let { periodoPorExtenso(it.first, it.second) } ?: estado.viagem!!.periodo
+                            CartaoPassagem(
+                                resumo = resumo,
+                                destino = estado.viagem!!.titulo,
+                                periodo = periodo,
+                                aoTocarDia = { vm.tocarDia(it) },
+                                modifier = Modifier.padding(top = Espaco.m),
+                            )
+                            estado.diaTocado?.let { tocado ->
+                                Text(
+                                    textoDiaTocado(tocado),
+                                    fontSize = 13.sp,
+                                    color = coresTema.textoFraco,
+                                    modifier = Modifier
+                                        .padding(top = Espaco.m)
+                                        .semantics { liveRegion = LiveRegionMode.Polite },
+                                )
+                            }
+
+                            AvisoFila(quantidade = estado.comprasFila.size, aoVer = { vm.abrirFila() })
+
+                            when (val e = resumo.estado) {
+                                is EstadoViagem.Antes -> {
+                                    SecaoTitulo("Antes de viajar")
+                                    Text(
+                                        "Fotografe todo comprovante na hora, mesmo os pequenos.",
+                                        fontSize = 15.sp, color = coresTema.textoFraco,
+                                        modifier = Modifier.padding(top = Espaco.m),
+                                    )
+                                    Text(
+                                        "Táxi e aplicativo: peça o recibo por e-mail.",
+                                        fontSize = 15.sp, color = coresTema.textoFraco,
+                                        modifier = Modifier.padding(top = Espaco.p),
                                     )
                                 }
+                                is EstadoViagem.Durante -> {
+                                    AlertaPendencia(
+                                        quantidade = resumo.semComprovante.size,
+                                        aoAdicionar = { irPara("todos_gastos?filtro=sem_comprovante") },
+                                        modifier = Modifier.padding(top = Espaco.g),
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth().padding(top = Espaco.g + Espaco.m),
+                                    ) {
+                                        SecaoTitulo("Hoje", modifier = Modifier)
+                                        Spacer(Modifier.weight(1f))
+                                        Text(
+                                            "Todos os gastos",
+                                            fontSize = 15.sp,
+                                            color = coresTema.marcaTexto,
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .clickable { irPara("todos_gastos?filtro=todos") }
+                                                .padding(vertical = 12.dp),
+                                        )
+                                    }
+                                    if (estado.gastosDeHoje.isEmpty()) {
+                                        Text(
+                                            "Nenhum gasto hoje",
+                                            fontSize = 15.sp,
+                                            color = coresTema.textoFraco,
+                                            modifier = Modifier.padding(vertical = Espaco.g),
+                                        )
+                                    } else {
+                                        for (gasto in estado.gastosDeHoje) {
+                                            LinhaGastoComMenu(
+                                                gasto = gasto,
+                                                aoAbrir = { irPara("gasto/${gasto.id}") },
+                                                aoApagar = { vm.apagarGasto(gasto.id) },
+                                            )
+                                        }
+                                    }
+                                }
+                                EstadoViagem.Encerrada -> {
+                                    AlertaPendencia(
+                                        quantidade = resumo.semComprovante.size,
+                                        aoAdicionar = { irPara("todos_gastos?filtro=sem_comprovante") },
+                                        modifier = Modifier.padding(top = Espaco.g),
+                                    )
+                                }
+                                EstadoViagem.SemViagem -> {}
                             }
-                            Spacer(Modifier.weight(1f))
-                            val cicloId = estado.viagem!!.id
-                            BotoesDeLancar(
-                                aoFotografar = { irPara("lancar/$cicloId?comFoto=true") },
-                                aoLancarSemFoto = { irPara("lancar/$cicloId") },
-                                modifier = Modifier.padding(top = Espaco.g),
-                            )
                         }
-                        EstadoViagem.Encerrada -> {
-                            AlertaPendencia(
-                                quantidade = resumo.semComprovante.size,
-                                aoAdicionar = { irPara("todos_gastos?filtro=sem_comprovante") },
-                                modifier = Modifier.padding(top = Espaco.g),
-                            )
-                            Spacer(Modifier.weight(1f))
-                            BotaoPrincipal(
-                                "Fechar viagem",
-                                onClick = { irPara("fechar_viagem/${estado.viagem!!.id}") },
-                                modifier = Modifier.padding(top = Espaco.g),
-                            )
-                        }
-                        EstadoViagem.SemViagem -> {}
                     }
+                    Spacer(Modifier.padding(bottom = Espaco.g).heightIn(min = 48.dp))
                 }
             }
-            Spacer(Modifier.padding(bottom = Espaco.g).heightIn(min = 48.dp))
+            RodapeInicio(estado, irPara)
         }
     }
 
@@ -266,6 +252,59 @@ fun InicioView(
             aoLancar = { vm.lancar(it) },
             aoDescartar = { vm.descartar(it) },
         )
+    }
+}
+
+/**
+ * O rodapé fixo do Início (o `safeAreaInset(edge: .bottom)` do iOS): a lista
+ * rola, mas a ação principal nunca fica cortada pela barra de abas.
+ */
+@Composable
+private fun RodapeInicio(estado: EstadoInicio, irPara: (String) -> Unit) {
+    val viagem = estado.viagem
+    val resumo = estado.resumo
+    val mostrar = when {
+        viagem == null && estado.carregando -> false
+        viagem == null || resumo == null -> true
+        resumo.estado == EstadoViagem.SemViagem -> false
+        else -> true
+    }
+    if (mostrar) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(coresTema.fundo)
+                .padding(horizontal = Espaco.g)
+                .padding(top = Espaco.p, bottom = Espaco.p),
+        ) {
+            when {
+                viagem == null || resumo == null -> {
+                    BotaoPrincipal("Nova viagem", onClick = { irPara("nova_viagem") })
+                }
+                else -> when (resumo.estado) {
+                    is EstadoViagem.Antes -> {
+                        BotaoSecundario(
+                            "Editar viagem",
+                            onClick = { irPara("editar_viagem/${viagem!!.id}") },
+                        )
+                    }
+                    is EstadoViagem.Durante -> {
+                        val cicloId = viagem!!.id
+                        BotoesDeLancar(
+                            aoFotografar = { irPara("lancar/$cicloId?comFoto=true") },
+                            aoLancarSemFoto = { irPara("lancar/$cicloId") },
+                        )
+                    }
+                    EstadoViagem.Encerrada -> {
+                        BotaoPrincipal(
+                            "Fechar viagem",
+                            onClick = { irPara("fechar_viagem/${viagem!!.id}") },
+                        )
+                    }
+                    EstadoViagem.SemViagem -> Unit
+                }
+            }
+        }
     }
 }
 
