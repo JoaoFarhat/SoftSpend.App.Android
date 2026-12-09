@@ -141,3 +141,9 @@ dependencies {
     androidTestImplementation(libs.compose.ui.test.junit4)
     debugImplementation(libs.compose.ui.test.manifest)
 }
+
+// O teste de isolamento da fase 10e lê o APK release final; subir os testes de
+// debug monta o release antes (na mesma chamada os dois `assemble*` saem já prontos).
+tasks.matching { it.name == "testDebugUnitTest" }.configureEach {
+    dependsOn("assembleRelease")
+}
