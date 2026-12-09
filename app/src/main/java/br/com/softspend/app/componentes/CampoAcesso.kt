@@ -4,17 +4,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -44,32 +44,31 @@ fun CampoAcesso(
         color = coresTema.superficie,
         modifier = modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(horizontal = Espaco.g + 4.dp, vertical = Espaco.m)) {
-            Text(
-                text = rotulo,
-                fontSize = 13.sp,
-                color = coresTema.textoFraco,
-                modifier = Modifier.clearAndSetSemantics { },
-            )
-            TextField(
-                value = valor,
-                onValueChange = onValorChange,
-                singleLine = true,
-                visualTransformation = if (seguro) PasswordVisualTransformation() else VisualTransformation.None,
-                keyboardOptions = KeyboardOptions(keyboardType = teclado),
-                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 17.sp, color = coresTema.texto),
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = Color.Transparent,
-                    unfocusedContainerColor = Color.Transparent,
-                    disabledContainerColor = Color.Transparent,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                    cursorColor = coresTema.marcaTexto,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics { contentDescription = rotulo },
-            )
-        }
+        // `BasicTextField`, não o `TextField` do Material: este reserva 56 dp
+        // e margens próprias, e o bloco ficava com quase o dobro da altura.
+        // O rótulo vai no `decorationBox` para o bloco inteiro ser tocável.
+        BasicTextField(
+            value = valor,
+            onValueChange = onValorChange,
+            singleLine = true,
+            visualTransformation = if (seguro) PasswordVisualTransformation() else VisualTransformation.None,
+            keyboardOptions = KeyboardOptions(keyboardType = teclado),
+            textStyle = TextStyle(fontSize = 17.sp, color = coresTema.texto),
+            cursorBrush = SolidColor(coresTema.marcaTexto),
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics { contentDescription = rotulo },
+            decorationBox = { campo ->
+                Column(modifier = Modifier.padding(horizontal = Espaco.g + 4.dp, vertical = Espaco.m)) {
+                    Text(
+                        text = rotulo,
+                        fontSize = 13.sp,
+                        color = coresTema.textoFraco,
+                        modifier = Modifier.clearAndSetSemantics { },
+                    )
+                    campo()
+                }
+            },
+        )
     }
 }
