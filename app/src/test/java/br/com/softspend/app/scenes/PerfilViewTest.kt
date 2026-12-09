@@ -251,6 +251,12 @@ class PerfilViewTest {
         regra.waitUntil(30_000) { bloqueio.ativo.value }
         regra.waitForIdle()
         linha.assertIsOn()
+
+        // Desligar também confere (regra 1); o pedido falso responde "desbloqueou".
+        linha.performClick()
+        regra.waitUntil(30_000) { !bloqueio.ativo.value }
+        regra.waitForIdle()
+        linha.assertIsOff()
     }
 
     @Test fun celularSemBloqueioDeTelaExplicaEDesligaAChave() {

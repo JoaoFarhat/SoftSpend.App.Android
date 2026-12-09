@@ -251,7 +251,8 @@ fun PerfilView(vm: PerfilViewModel, aoVoltar: () -> Unit, aoAbrirAtalho: () -> U
 object TextosPerfil {
     const val BLOQUEAR_APP = "Bloquear o app"
     const val BLOQUEAR_APP_APOIO = "Pede a digital, o rosto ou a senha do celular ao abrir o SoftSpend."
-    const val BLOQUEAR_APP_SEM_TRAVA = "Para usar, ative o bloqueio de tela nas configurações do celular."
+    /** Regra 2: o celular sem bloqueio de tela (a chave fica apagada). */
+    const val BLOQUEAR_APP_SEM_TRAVA = "Ligue o bloqueio de tela do celular para usar esta opção."
 }
 
 // MARK: Partes (mesmo desenho do PerfilView.swift)

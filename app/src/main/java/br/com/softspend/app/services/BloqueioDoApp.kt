@@ -148,7 +148,18 @@ class BloqueioDoApp(
         return resultado
     }
 
-    /** Desliga e destranca (Perfil, sair da conta, apagar a conta, celular sem bloqueio de tela). */
+    /**
+     * Desligar no Perfil: também confere a digital, o rosto ou a senha (regra 1).
+     * Só desliga com [ResultadoBiometria.Desbloqueou]; "sem bloqueio de tela"
+     * desliga direto (o [pedir] já chama [desligar]); cancelou, fica ligado.
+     */
+    suspend fun desligarComConfirmacao(): ResultadoBiometria? {
+        val resultado = pedir()
+        if (resultado == ResultadoBiometria.Desbloqueou) desligar()
+        return resultado
+    }
+
+    /** Desliga e destranca (sair da conta, apagar a conta, celular sem bloqueio de tela). */
     fun desligar() {
         guarda.gravar(false)
         _ativo.value = false

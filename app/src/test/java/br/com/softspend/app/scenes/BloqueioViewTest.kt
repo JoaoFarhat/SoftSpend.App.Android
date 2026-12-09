@@ -53,6 +53,7 @@ class BloqueioViewTest {
 
     private var trancado by mutableStateOf(false)
     private var desbloqueios = 0
+    private var saidas = 0
 
     private fun desenhar(conteudo: @androidx.compose.runtime.Composable () -> Unit) {
         regra.setContent {
@@ -61,6 +62,7 @@ class BloqueioViewTest {
                     trancado = trancado,
                     aoDesbloquear = { desbloqueios++ },
                     aoVoltar = {},
+                    aoSair = { saidas++ },
                     conteudo = conteudo,
                 )
             }
@@ -87,16 +89,29 @@ class BloqueioViewTest {
             assertTrue("\"$texto\" não pode estar na árvore trancado", !existe(texto))
         }
         regra.onNodeWithText(TextosBloqueio.TITULO).assertIsDisplayed()
-        regra.onNodeWithText(TextosBloqueio.MENSAGEM).assertIsDisplayed()
+        regra.onNodeWithText(TextosBloqueio.SAIR).assertIsDisplayed()
 
         regra.onNodeWithText(TextosBloqueio.BOTAO).performClick()
         assertEquals(1, desbloqueios)
+        assertEquals(0, saidas)
 
         // O desbloqueio deu certo: tudo volta.
         trancado = false
         regra.waitForIdle()
         regra.onNodeWithText("Almoço no aeroporto").assertIsDisplayed()
         regra.onNodeWithText(TextosBloqueio.TITULO).assertDoesNotExist()
+    }
+
+    /** Regras 4 e 5: "Sair da conta" na cortina (quem perdeu o desbloqueio não fica preso fora). */
+    @Test fun sairDaContaNaCortina() {
+        desenhar { Text("Almoço no aeroporto") }
+        trancado = true
+        regra.waitForIdle()
+
+        regra.onNodeWithText(TextosBloqueio.SAIR).performClick()
+
+        assertEquals(1, saidas)
+        assertEquals(0, desbloqueios)
     }
 
     /**

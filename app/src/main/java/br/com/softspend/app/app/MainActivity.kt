@@ -125,6 +125,8 @@ class MainActivity : FragmentActivity() {
                     trancado = trancado,
                     aoDesbloquear = { escopo.launch { app.bloqueio.desbloquear() } },
                     aoVoltar = { moveTaskToBack(true) },
+                    // O `logout()` desliga o bloqueio (a cortina abre) e a navegação vai para "Entrar".
+                    aoSair = { app.authService.logout() },
                 ) {
                     NavegacaoApp(
                         authService = app.authService,

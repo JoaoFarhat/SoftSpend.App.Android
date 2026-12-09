@@ -230,6 +230,34 @@ class BloqueioDoAppTest {
         assertFalse(b.bloqueio.trancado.value)
     }
 
+    /** Regra 1: desligar também confere; cancelou, fica ligado. */
+    @Test fun desligarPedeAConfirmacao() = runTest {
+        val b = Bancada()
+        b.bloqueio.aoComecar()
+        b.bloqueio.desbloquear()
+
+        b.responder = ResultadoBiometria.Cancelou
+        b.bloqueio.desligarComConfirmacao()
+        assertTrue(b.bloqueio.ativo.value)
+        assertTrue(b.guarda.gravados.isEmpty())
+
+        b.responder = ResultadoBiometria.Desbloqueou
+        b.bloqueio.desligarComConfirmacao()
+        assertFalse(b.bloqueio.ativo.value)
+        assertEquals(listOf(false), b.guarda.gravados)
+    }
+
+    /** O pedido responde "sem bloqueio de tela": desliga direto. */
+    @Test fun desligarSemTravaDesligaDireto() = runTest {
+        val b = Bancada()
+        b.responder = ResultadoBiometria.SemTrava
+
+        b.bloqueio.desligarComConfirmacao()
+
+        assertFalse(b.bloqueio.ativo.value)
+        assertEquals(listOf(false), b.guarda.gravados)
+    }
+
     /** Sair da conta pelo `AuthService` desliga a escolha e abre a cortina. */
     @Test fun sairDaContaDesliga() {
         val b = Bancada()

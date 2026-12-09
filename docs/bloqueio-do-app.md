@@ -33,16 +33,19 @@ A `MainActivity` virou `FragmentActivity` (o `BiometricPrompt` vive num fragment
 - Camada opaca na própria janela (cobre já no primeiro quadro) e um `Dialog` de tela cheia composto por último,
   acima das janelas que já estavam abertas (`AlertDialog`, menus).
 - O conteúdo de baixo fica com `clearAndSetSemantics {}`: o TalkBack não lê gasto nenhum.
+- Textos (regra 4): título "SoftSpend bloqueado", botão "Desbloquear" e "Sair da conta".
+- "Sair da conta" (regra 5) chama o `logout()`, que desliga o bloqueio e leva ao "Entrar": quem perdeu o acesso
+  ao desbloqueio não fica preso fora do app.
 - "Voltar" manda o app para o fundo (`moveTaskToBack`); não destranca.
 - Limite conhecido: um diálogo que **abrir depois** de trancar (um erro que chega da rede, por exemplo) fica acima
   da cortina. Hoje nenhum diálogo do app abre sozinho com valor de gasto.
 
 ## Perfil
 
-- Ligar pede antes a digital, o rosto ou a senha (quem liga prova que consegue abrir); cancelou, continua desligado.
-- Desligar vale na hora, sem pedir.
-- Celular sem bloqueio de tela: a chave fica desligada e sem toque; o apoio vira
-  "Para usar, ative o bloqueio de tela nas configurações do celular." (relido ao voltar das configurações).
+- Regra 1: ligar e desligar pedem antes a digital, o rosto ou a senha; cancelou, fica como estava.
+  Se o pedido responder "sem bloqueio de tela", desligar acontece direto.
+- Regra 2: celular sem bloqueio de tela, a chave fica apagada e o apoio vira
+  "Ligue o bloqueio de tela do celular para usar esta opção." (relido ao voltar das configurações).
 
 ## Keystore
 
@@ -52,7 +55,8 @@ Nenhuma chave muda: `setUserAuthenticationRequired(false)` continua. O bloqueio 
 
 1. Emulador recente com digital cadastrada: ligar no Perfil (pede a digital), sair do app por mais de 30 s,
    voltar (cortina + pedido); cancelar (fica trancado); "Desbloquear" (abre); 29 s fora não tranca; recentes sem
-   miniatura; "voltar" na cortina manda para o fundo; diálogo "Excluir conta" aberto fica coberto.
+   miniatura; "voltar" na cortina manda para o fundo; diálogo "Excluir conta" aberto fica coberto; "Sair da conta"
+   na cortina leva ao "Entrar" com a chave desligada; desligar no Perfil pede a digital.
 2. Emulador sem bloqueio de tela: a chave não liga e o apoio explica.
 3. Android 8 (API 26 ou 27) com PIN e digital: pedido de digital abre sem travar; "Usar senha" abre a tela do
    sistema e, ao voltar, o app não tranca de novo; recentes em branco (`FLAG_SECURE`).

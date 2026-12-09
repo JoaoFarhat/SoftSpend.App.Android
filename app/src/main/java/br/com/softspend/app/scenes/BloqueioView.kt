@@ -7,12 +7,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,12 +46,15 @@ import br.com.softspend.app.tema.coresTema
  *   e um `Dialog` de tela cheia composto por último, que fica acima das
  *   janelas que o app já tinha aberto (`AlertDialog`, menus).
  * - "Voltar" manda o app para o fundo ([aoVoltar]); não destranca.
+ * - "Sair da conta" ([aoSair], o `logout()`, que desliga o bloqueio) leva ao
+ *   "Entrar": quem perdeu o acesso ao desbloqueio não fica preso fora do app.
  */
 @Composable
 fun BloqueioView(
     trancado: Boolean,
     aoDesbloquear: () -> Unit,
     aoVoltar: () -> Unit,
+    aoSair: () -> Unit,
     conteudo: @Composable () -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
@@ -86,21 +91,21 @@ fun BloqueioView(
                     decorFitsSystemWindows = false,
                 ),
             ) {
-                Cortina(aoDesbloquear)
+                Cortina(aoDesbloquear, aoSair)
             }
         }
     }
 }
 
-/** Os textos da cortina. */
+/** Os textos da cortina (regras 4 e 5). */
 object TextosBloqueio {
     const val TITULO = "SoftSpend bloqueado"
-    const val MENSAGEM = "Desbloqueie para ver seus gastos."
     const val BOTAO = "Desbloquear"
+    const val SAIR = "Sair da conta"
 }
 
 @Composable
-private fun Cortina(aoDesbloquear: () -> Unit) {
+private fun Cortina(aoDesbloquear: () -> Unit, aoSair: () -> Unit) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -127,17 +132,14 @@ private fun Cortina(aoDesbloquear: () -> Unit) {
                 textAlign = TextAlign.Center,
                 modifier = Modifier.semantics { heading() },
             )
-            Text(
-                text = TextosBloqueio.MENSAGEM,
-                fontSize = 17.sp,
-                color = coresTema.textoFraco,
-                textAlign = TextAlign.Center,
-            )
             BotaoPrincipal(
                 titulo = TextosBloqueio.BOTAO,
                 onClick = aoDesbloquear,
                 modifier = Modifier.fillMaxWidth().padding(top = Espaco.m),
             )
+            TextButton(onClick = aoSair, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(TextosBloqueio.SAIR, fontSize = 17.sp, color = coresTema.estouro)
+            }
         }
     }
 }

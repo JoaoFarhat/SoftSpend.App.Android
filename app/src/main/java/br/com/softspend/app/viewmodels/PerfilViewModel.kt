@@ -108,14 +108,23 @@ class PerfilViewModel(
     )
 
     /**
-     * "Bloquear o app". Ligar pede antes a digital, o rosto ou a senha (quem
-     * liga prova que consegue abrir; cancelou, continua desligado). Sem
-     * bloqueio de tela no celular não liga: o apoio explica. Desligar vale na hora.
+     * "Bloquear o app" (regra 1): ligar e desligar pedem antes a digital, o
+     * rosto ou a senha; cancelou, fica como estava. Sem bloqueio de tela no
+     * celular não liga (o apoio explica, regra 2); ligado, desliga direto.
      */
     fun mudarBloqueio(ligar: Boolean) {
         val b = bloqueio ?: return
         if (!ligar) {
-            b.desligar()
+            if (!b.ativo.value) return
+            if (!celularTemTrava()) {
+                // Não há o que pedir: desliga direto.
+                b.desligar()
+                temTrava.value = false
+                return
+            }
+            viewModelScope.launch {
+                if (b.desligarComConfirmacao() == ResultadoBiometria.SemTrava) temTrava.value = false
+            }
             return
         }
         if (b.ativo.value) return
