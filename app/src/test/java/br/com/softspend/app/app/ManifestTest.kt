@@ -42,13 +42,17 @@ class ManifestTest {
             .filterNot { it.endsWith(".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION") }
             .toSet()
 
-        // POST_NOTIFICATIONS: o aviso de diária (fase 6a). Nenhuma outra entra.
+        // POST_NOTIFICATIONS: o aviso de diária (fase 6a). USE_BIOMETRIC e
+        // USE_FINGERPRINT vêm do androidx.biometric (bloqueio do app): são
+        // "normais", sem pergunta à pessoa. Nenhuma outra entra.
         assertEquals(
             setOf(
                 "android.permission.INTERNET",
                 "android.permission.ACCESS_NETWORK_STATE",
                 "android.permission.CAMERA",
                 "android.permission.POST_NOTIFICATIONS",
+                "android.permission.USE_BIOMETRIC",
+                "android.permission.USE_FINGERPRINT",
             ),
             pedidas,
         )

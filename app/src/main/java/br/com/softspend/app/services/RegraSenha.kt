@@ -7,8 +7,8 @@ package br.com.softspend.app.services
  */
 class RegraSenha(val senha: String) {
 
-    val temMinimo: Boolean get() = senha.length >= 8
-    val cabeNoMaximo: Boolean get() = senha.length <= 128
+    val temMinimo: Boolean get() = senha.codePointCount(0, senha.length) >= 8
+    val cabeNoMaximo: Boolean get() = senha.codePointCount(0, senha.length) <= 128
     val temMaiuscula: Boolean get() = senha.any { it.isUpperCase() }
     val temMinuscula: Boolean get() = senha.any { it.isLowerCase() }
     val temNumero: Boolean get() = senha.any { it.isDigit() }

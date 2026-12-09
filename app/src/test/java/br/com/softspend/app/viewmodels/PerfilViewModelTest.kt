@@ -9,6 +9,9 @@ import br.com.softspend.app.network.CofreDeTokensFalso
 import br.com.softspend.app.network.FakeRedefinicaoSenhaAPI
 import br.com.softspend.app.services.AuthService
 import br.com.softspend.app.services.BancadaDeAvisos
+import br.com.softspend.app.services.BloqueioDoApp
+import br.com.softspend.app.services.BloqueioEmMemoria
+import br.com.softspend.app.services.ResultadoBiometria
 import br.com.softspend.app.services.GuardaUsuarioEmMemoria
 import br.com.softspend.app.services.PermissaoFalsa
 import br.com.softspend.app.services.TemaEmMemoria
@@ -238,6 +241,139 @@ class PerfilViewModelTest {
         scheduler.advanceUntilIdle()
         assertNull(b.vm.estado.value.erro)
     }
+
+    // region "Bloquear o app"
+
+    private fun bloqueio(resposta: ResultadoBiometria?, pedidos: MutableList<Unit> = mutableListOf()) =
+        BloqueioDoApp(BloqueioEmMemoria(), agora = { 0L }, temSessao = { true }).apply {
+            ligarPedido {
+                pedidos.add(Unit)
+                resposta
+            }
+        }
+
+    @Test fun semBloqueioNaoHaLinha() {
+        val b = Bancada()
+        scheduler.advanceUntilIdle()
+        assertFalse(b.vm.estado.value.temBloqueio)
+    }
+
+    @Test fun ligarOBloqueioPedeAConfirmacaoEGrava() {
+        val b = Bancada()
+        val pedidos = mutableListOf<Unit>()
+        val bloqueio = bloqueio(ResultadoBiometria.Desbloqueou, pedidos)
+        val vm = PerfilViewModel(b.auth, b.tema, bloqueio = bloqueio)
+        scheduler.advanceUntilIdle()
+        assertTrue(vm.estado.value.temBloqueio)
+        assertFalse("padrão desligado", vm.estado.value.bloqueioAtivo)
+
+        vm.mudarBloqueio(true)
+        scheduler.advanceUntilIdle()
+
+        assertEquals(1, pedidos.size)
+        assertTrue(bloqueio.ativo.value)
+        assertTrue(vm.estado.value.bloqueioAtivo)
+
+        // Desligar também pede (regra 1).
+        vm.mudarBloqueio(false)
+        scheduler.advanceUntilIdle()
+        assertEquals(2, pedidos.size)
+        assertFalse(bloqueio.ativo.value)
+        assertFalse(vm.estado.value.bloqueioAtivo)
+    }
+
+    @Test fun cancelarAoDesligarContinuaLigado() {
+        val b = Bancada()
+        var resposta = ResultadoBiometria.Desbloqueou
+        val bloqueio = BloqueioDoApp(BloqueioEmMemoria(), agora = { 0L }, temSessao = { true }).apply {
+            ligarPedido { resposta }
+        }
+        val vm = PerfilViewModel(b.auth, b.tema, bloqueio = bloqueio)
+        vm.mudarBloqueio(true)
+        scheduler.advanceUntilIdle()
+        assertTrue(bloqueio.ativo.value)
+
+        resposta = ResultadoBiometria.Cancelou
+        vm.mudarBloqueio(false)
+        scheduler.advanceUntilIdle()
+
+        assertTrue(bloqueio.ativo.value)
+        assertTrue(vm.estado.value.bloqueioAtivo)
+    }
+
+    /** O pedido responde "sem bloqueio de tela": desliga direto. */
+    @Test fun desligarSemTravaDesligaDireto() {
+        val b = Bancada()
+        var resposta = ResultadoBiometria.Desbloqueou
+        val bloqueio = BloqueioDoApp(BloqueioEmMemoria(), agora = { 0L }, temSessao = { true }).apply {
+            ligarPedido { resposta }
+        }
+        val vm = PerfilViewModel(b.auth, b.tema, bloqueio = bloqueio)
+        vm.mudarBloqueio(true)
+        scheduler.advanceUntilIdle()
+
+        resposta = ResultadoBiometria.SemTrava
+        vm.mudarBloqueio(false)
+        scheduler.advanceUntilIdle()
+
+        assertFalse(bloqueio.ativo.value)
+        assertTrue(vm.estado.value.semTravaNoCelular)
+    }
+
+    /** O celular já não tem bloqueio de tela: desligar não pede nada. */
+    @Test fun desligarComCelularSemTravaNaoPede() {
+        val b = Bancada()
+        val pedidos = mutableListOf<Unit>()
+        var temTrava = true
+        val bloqueio = bloqueio(ResultadoBiometria.Desbloqueou, pedidos)
+        val vm = PerfilViewModel(b.auth, b.tema, bloqueio = bloqueio, celularTemTrava = { temTrava })
+        vm.mudarBloqueio(true)
+        scheduler.advanceUntilIdle()
+        assertEquals(1, pedidos.size)
+
+        temTrava = false
+        vm.mudarBloqueio(false)
+        scheduler.advanceUntilIdle()
+
+        assertEquals(1, pedidos.size)
+        assertFalse(bloqueio.ativo.value)
+    }
+
+    @Test fun cancelarAoLigarContinuaDesligado() {
+        val b = Bancada()
+        val vm = PerfilViewModel(b.auth, b.tema, bloqueio = bloqueio(ResultadoBiometria.Cancelou))
+
+        vm.mudarBloqueio(true)
+        scheduler.advanceUntilIdle()
+
+        assertFalse(vm.estado.value.bloqueioAtivo)
+    }
+
+    @Test fun celularSemBloqueioDeTelaNaoLigaEExplica() {
+        val b = Bancada()
+        val pedidos = mutableListOf<Unit>()
+        var temTrava = false
+        val vm = PerfilViewModel(
+            b.auth, b.tema,
+            bloqueio = bloqueio(ResultadoBiometria.Desbloqueou, pedidos),
+            celularTemTrava = { temTrava },
+        )
+        scheduler.advanceUntilIdle()
+        assertTrue(vm.estado.value.semTravaNoCelular)
+
+        vm.mudarBloqueio(true)
+        scheduler.advanceUntilIdle()
+        assertTrue(pedidos.isEmpty())
+        assertFalse(vm.estado.value.bloqueioAtivo)
+
+        // Voltou das configurações com o bloqueio de tela ligado.
+        temTrava = true
+        vm.reconferirNotificacoes()
+        scheduler.advanceUntilIdle()
+        assertFalse(vm.estado.value.semTravaNoCelular)
+    }
+
+    // endregion
 
     @Test fun trocarOTemaGravaEValeNaHora() {
         val b = Bancada()
