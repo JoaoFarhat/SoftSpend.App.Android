@@ -105,7 +105,7 @@ class RegistrarGastoActivity : FragmentActivity() {
             ) {
                 ConteudoComBloqueio(
                     bloqueio = app.bloqueio,
-                    pedido = pedidoDeBiometria,
+                    pedir = pedidoDeBiometria.pedir,
                     aoVoltar = { moveTaskToBack(true) },
                     aoSair = { app.authService.logout() },
                 ) {

@@ -7,6 +7,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import br.com.softspend.app.scenes.BloqueioView
 import br.com.softspend.app.services.BloqueioDoApp
+import br.com.softspend.app.services.ResultadoBiometria
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
 
 /**
@@ -17,7 +19,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun ConteudoComBloqueio(
     bloqueio: BloqueioDoApp,
-    pedido: PedidoDeBiometria,
+    pedir: suspend () -> ResultadoBiometria?,
     aoVoltar: () -> Unit,
     aoSair: () -> Unit,
     conteudo: @Composable () -> Unit,
@@ -25,13 +27,25 @@ fun ConteudoComBloqueio(
     val trancado by bloqueio.trancado.collectAsState()
     val escopo = rememberCoroutineScope()
     LaunchedEffect(trancado) {
-        if (trancado && bloqueio.devePedirSozinho()) bloqueio.desbloquear(pedido.pedir)
+        if (trancado && bloqueio.devePedirSozinho()) desbloquearSemDerrubar(bloqueio, pedir)
     }
     BloqueioView(
         trancado = trancado,
-        aoDesbloquear = { escopo.launch { bloqueio.desbloquear(pedido.pedir) } },
+        aoDesbloquear = { escopo.launch { desbloquearSemDerrubar(bloqueio, pedir) } },
         aoVoltar = aoVoltar,
         aoSair = aoSair,
         conteudo = conteudo,
     )
 }
+
+private suspend fun desbloquearSemDerrubar(
+    bloqueio: BloqueioDoApp,
+    pedir: suspend () -> ResultadoBiometria?,
+): ResultadoBiometria? =
+    try {
+        bloqueio.desbloquear(pedir)
+    } catch (cancelamento: CancellationException) {
+        throw cancelamento
+    } catch (_: Exception) {
+        null
+    }

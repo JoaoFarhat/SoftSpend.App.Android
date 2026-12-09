@@ -3,6 +3,7 @@ package br.com.softspend.app.services
 import br.com.softspend.app.models.AuthResponse
 import br.com.softspend.app.network.CofreDeTokensFalso
 import br.com.softspend.app.network.FakeRedefinicaoSenhaAPI
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -238,6 +239,34 @@ class BloqueioDoAppTest {
         assertNull(b.bloqueio.desbloquear())
         assertTrue(b.bloqueio.trancado.value)
         assertFalse(b.bloqueio.pedindo)
+    }
+
+    @Test fun erroDoPedidoNaoPropagaEMantemTrancado() = runTest {
+        val b = Bancada()
+        b.bloqueio.ligarPedido { throw IllegalStateException("fragmento com estado já salvo") }
+        b.bloqueio.aoComecar()
+
+        assertNull(b.bloqueio.desbloquear())
+        assertFalse(b.bloqueio.pedindo)
+        assertTrue(b.bloqueio.trancado.value)
+        assertFalse(b.bloqueio.devePedirSozinho())
+    }
+
+    @Test fun cancelamentoDoPedidoContinuaSubindo() = runTest {
+        val b = Bancada()
+        b.bloqueio.ligarPedido { throw CancellationException() }
+        b.bloqueio.aoComecar()
+
+        var subiu = false
+        try {
+            b.bloqueio.desbloquear()
+        } catch (cancelamento: CancellationException) {
+            subiu = true
+        }
+
+        assertTrue(subiu)
+        assertFalse(b.bloqueio.pedindo)
+        assertTrue(b.bloqueio.trancado.value)
     }
 
     @Test fun doisToquesNaoAbremDoisPedidos() = runTest(UnconfinedTestDispatcher()) {

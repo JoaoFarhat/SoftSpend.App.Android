@@ -3,6 +3,7 @@ package br.com.softspend.app.services
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -202,6 +203,10 @@ class BloqueioDoApp(
         var resultado: ResultadoBiometria? = null
         try {
             resultado = quem()
+        } catch (cancelamento: CancellationException) {
+            throw cancelamento
+        } catch (_: Exception) {
+            resultado = null
         } finally {
             pedindo = false
             // Cancelou, não abriu ou a tela morreu: o `onStop` do meio do pedido vale.

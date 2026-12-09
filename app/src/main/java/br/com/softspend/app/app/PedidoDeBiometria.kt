@@ -5,6 +5,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import br.com.softspend.app.services.Biometria
 import br.com.softspend.app.services.ResultadoBiometria
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.Dispatchers
@@ -34,10 +35,17 @@ class PedidoDeBiometria(private val atividade: FragmentActivity) {
             } else {
                 suspendCancellableCoroutine<ResultadoBiometria?> { continuacao ->
                     desbloqueioPendente = continuacao
-                    val prompt = Biometria.pedir(atividade) { resultado ->
-                        promptAberto = null
+                    val prompt = try {
+                        Biometria.pedir(atividade) { resultado ->
+                            promptAberto = null
+                            if (desbloqueioPendente === continuacao) desbloqueioPendente = null
+                            if (continuacao.isActive) continuacao.resume(resultado)
+                        }
+                    } catch (cancelamento: CancellationException) {
                         if (desbloqueioPendente === continuacao) desbloqueioPendente = null
-                        if (continuacao.isActive) continuacao.resume(resultado)
+                        throw cancelamento
+                    } catch (_: Exception) {
+                        null
                     }
                     if (prompt == null) {
                         if (desbloqueioPendente === continuacao) desbloqueioPendente = null
