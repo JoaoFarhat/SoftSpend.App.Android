@@ -158,6 +158,59 @@ class BloqueioDoAppTest {
         assertFalse(b.bloqueio.trancado.value)
     }
 
+    /**
+     * A brecha da rodada 2: com o app aberto, toca na chave do Perfil (abre o
+     * pedido) e aperta Home. O pedido cancela; o `onStop` do meio dele conta, e
+     * a volta 31 s depois tranca.
+     */
+    @Test fun homeDuranteOPedidoDoPerfilTrancaDepoisDe31s() = runTest(UnconfinedTestDispatcher()) {
+        val b = Bancada().aberto()
+        b.responder = null
+
+        val pedido = launch { b.bloqueio.desligarComConfirmacao() }
+        b.bloqueio.aoParar() // Home com o pedido aberto
+        b.resposta.complete(ResultadoBiometria.Cancelou) // o sistema cancela o pedido
+        pedido.join()
+        assertTrue("cancelou: continua ligado", b.bloqueio.ativo.value)
+        assertFalse(b.bloqueio.trancado.value)
+
+        b.passar(31)
+        b.bloqueio.aoComecar()
+
+        assertTrue(b.bloqueio.trancado.value)
+    }
+
+    @Test fun homeDuranteOPedidoEVoltaEm29sNaoTranca() = runTest(UnconfinedTestDispatcher()) {
+        val b = Bancada().aberto()
+        b.responder = null
+
+        val pedido = launch { b.bloqueio.desligarComConfirmacao() }
+        b.bloqueio.aoParar()
+        b.resposta.complete(ResultadoBiometria.Cancelou)
+        pedido.join()
+
+        b.passar(29)
+        b.bloqueio.aoComecar()
+
+        assertFalse(b.bloqueio.trancado.value)
+    }
+
+    /** A tela volta antes de o pedido responder e ele cancela depois de 31 s: tranca na hora. */
+    @Test fun voltaAntesDoCancelamentoTrancaNaHoraDepoisDe31s() = runTest(UnconfinedTestDispatcher()) {
+        val b = Bancada().aberto()
+        b.responder = null
+
+        val pedido = launch { b.bloqueio.desligarComConfirmacao() }
+        b.bloqueio.aoParar()
+        b.passar(31)
+        b.bloqueio.aoComecar()
+        assertFalse("com o pedido aberto, quem decide é o fim dele", b.bloqueio.trancado.value)
+        b.resposta.complete(ResultadoBiometria.Cancelou)
+        pedido.join()
+
+        assertTrue(b.bloqueio.trancado.value)
+    }
+
     @Test fun cancelarMantemTrancado() = runTest {
         val b = Bancada()
         b.bloqueio.aoComecar()

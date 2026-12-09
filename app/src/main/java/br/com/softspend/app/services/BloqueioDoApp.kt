@@ -98,8 +98,24 @@ class BloqueioDoApp(
 
     private var pedidor: (suspend () -> ResultadoBiometria?)? = null
 
+    /**
+     * O `onStop` que chegou durante um pedido: só vale se o pedido não terminar
+     * em desbloqueio (Home com o pedido do Perfil aberto não pode zerar o prazo).
+     */
+    private var paradoDuranteOPedido: Long? = null
+
+    /** A tela já voltou (`onStart`) depois desse `onStop`, ainda com o pedido aberto. */
+    private var voltouDuranteOPedido = false
+
     /** O `onStart` da `MainActivity`. */
     fun aoComecar() {
+        if (pedindo) {
+            // A volta da tela de senha do Android 8 a 10 (ou do Home com o pedido
+            // aberto): quem decide é o fim do pedido ([pedir]).
+            jaComecou = true
+            if (paradoDuranteOPedido != null) voltouDuranteOPedido = true
+            return
+        }
         val primeira = !jaComecou
         jaComecou = true
         val parado = paradoEm
@@ -111,9 +127,17 @@ class BloqueioDoApp(
         }
     }
 
-    /** O `onStop` da `MainActivity`. O causado pelo pedido de desbloqueio não conta. */
+    /**
+     * O `onStop` da `MainActivity`. Durante um pedido fica guardado à parte: o
+     * causado pelo próprio pedido (a senha do celular no Android 8 a 10) some
+     * se o pedido desbloquear; se cancelar, conta como um `onStop` comum.
+     */
     fun aoParar() {
-        if (pedindo) return
+        if (pedindo) {
+            paradoDuranteOPedido = agora()
+            voltouDuranteOPedido = false
+            return
+        }
         paradoEm = agora()
     }
 
@@ -173,10 +197,17 @@ class BloqueioDoApp(
         if (pedindo) return null
         pedindo = true
         pedirSozinho = false
-        val resultado = try {
-            quem()
+        paradoDuranteOPedido = null
+        voltouDuranteOPedido = false
+        var resultado: ResultadoBiometria? = null
+        try {
+            resultado = quem()
         } finally {
             pedindo = false
+            // Cancelou, não abriu ou a tela morreu: o `onStop` do meio do pedido vale.
+            if (resultado != ResultadoBiometria.Desbloqueou) contarParadaDoPedido()
+            paradoDuranteOPedido = null
+            voltouDuranteOPedido = false
         }
         when (resultado) {
             ResultadoBiometria.Desbloqueou -> _trancado.value = false
@@ -184,6 +215,20 @@ class BloqueioDoApp(
             ResultadoBiometria.Cancelou, null -> Unit
         }
         return resultado
+    }
+
+    /**
+     * O pedido não desbloqueou: o `onStop` que chegou no meio dele conta. Se a
+     * tela ainda não voltou, o próximo `onStart` decide (vira [paradoEm]); se
+     * já voltou, decide agora, com a mesma regra dos 30 s.
+     */
+    private fun contarParadaDoPedido() {
+        val parado = paradoDuranteOPedido ?: return
+        if (!voltouDuranteOPedido) {
+            paradoEm = parado
+            return
+        }
+        if (_ativo.value && !_trancado.value && temSessao() && agora() - parado > ESPERA_MS) trancar()
     }
 
     private fun trancar() {

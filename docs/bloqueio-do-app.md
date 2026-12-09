@@ -22,7 +22,9 @@ A `MainActivity` virou `FragmentActivity` (o `BiometricPrompt` vive num fragment
 1. Desligado nunca tranca.
 2. Partida a frio (primeiro `onStart` do processo) **com sessão** tranca.
 3. Volta ao app (`onStart`) **mais de 30 s** depois do `onStop` tranca; 30 s ou menos, não.
-4. O `onStop` causado pelo próprio pedido não conta (no Android 8 a 10 a senha do celular abre outra tela).
+4. O `onStop` causado pelo próprio pedido não conta (no Android 8 a 10 a senha do celular abre outra tela):
+   durante o pedido ele fica guardado à parte e só some se o pedido **desbloquear**. Se o pedido cancelar (Home
+   com o pedido do Perfil aberto, por exemplo), conta como um `onStop` comum e a regra dos 30 s vale.
 5. Trancou: o `onResume` pede sozinho **uma vez**. Cancelou: continua trancado e espera o toque em "Desbloquear".
 6. Sair da conta e apagar a conta desligam (o `logout` chama `desligar`; o `ApagarDadosLocais` limpa as preferências).
 7. O pedido responde "sem bloqueio de tela" (a pessoa tirou o PIN do celular): desliga e abre — sem isso a
