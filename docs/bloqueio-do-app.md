@@ -55,6 +55,10 @@ ela recebe o mesmo comportamento.
 - O widget "hoje", com a chave ligada, troca todo o conteúdo da viagem por "Abra o SoftSpend para ver" — sem
   cidade, dia, valor livre nem gasto do dia. Ele lê a mesma preferência `bloqueioAtivo` a cada composição, e o
   app redesenha os widgets quando a chave muda no Perfil.
+- A entrada de nota pelo "Compartilhar" não existe ainda e ficou para depois do lançamento. Quando a tarefa que a
+  criar for feita, ela deve usar `ConteudoComBloqueio` com um `PedidoDeBiometria` próprio, e o conteúdo recebido
+  não pode ser descartado antes do desbloqueio. O teste dessa entrada com o bloqueio ligado e desligado entra no
+  critério de pronto daquela tarefa, não desta.
 
 ## Perfil
 
