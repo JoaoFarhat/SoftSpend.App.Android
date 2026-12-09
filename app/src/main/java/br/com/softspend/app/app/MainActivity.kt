@@ -85,7 +85,7 @@ class MainActivity : FragmentActivity() {
                     // A cortina por cima da navegação, sem tirá-la da composição.
                     ConteudoComBloqueio(
                         bloqueio = app.bloqueio,
-                        pedido = pedidoDeBiometria,
+                        pedir = pedidoDeBiometria.pedir,
                         aoVoltar = { moveTaskToBack(true) },
                         // O `logout()` desliga o bloqueio (a cortina abre) e a navegação vai para "Entrar".
                         aoSair = { app.authService.logout() },
