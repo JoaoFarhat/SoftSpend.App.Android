@@ -201,6 +201,8 @@ versionCode = MAJOR * 1_000_000 + MINOR * 10_000 + PATCH * 100 + REBUILD
 - **`targetSdk`:** 36, já atende a regra "novos apps e atualizações devem mirar Android 16 (API 36) até 31/08/2026" (busca em 08/12;
   reconferir na página de requisitos da Play no dia do envio, o prazo muda todo ano).
 
+Workflow conferido em 09/12/2026 com chave descartável.
+
 ## 5. Ícone e capturas de tela
 
 ### 5.1 Ícone
