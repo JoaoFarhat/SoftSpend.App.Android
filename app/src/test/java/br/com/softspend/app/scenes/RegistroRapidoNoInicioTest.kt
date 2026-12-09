@@ -61,7 +61,6 @@ class RegistroRapidoNoInicioTest {
         estaConectado = { false },
         semEspaco = { false },
         relogio = s.relogio,
-        fuso = fuso,
     )
     private val fila by lazy { ComprasAguardandoViagem(File(pasta.root, ComprasAguardandoViagem.NOME_ARQUIVO)) }
 
@@ -93,11 +92,11 @@ class RegistroRapidoNoInicioTest {
     private fun desenharInicio(semEspaco: Boolean = false) {
         val vm = InicioViewModel(
             repositorio = repo,
-            relogio = RelogioDoDia(s.relogio, fuso),
+            relogio = RelogioDoDia(s.relogio) { fuso },
             fila = fila,
             usuarioId = { userId },
             semEspaco = { semEspaco },
-            fuso = fuso,
+            fuso = { fuso },
             sincronizar = {},
         )
         regra.setContent {

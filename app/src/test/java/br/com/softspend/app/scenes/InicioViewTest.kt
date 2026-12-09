@@ -62,7 +62,7 @@ class InicioViewTest {
 
     private fun relogio(dia: Int) = RelogioDoDia(
         relogio = Clock.fixed(Instant.parse("2026-07-${"%02d".format(dia)}T12:00:00Z"), ZoneId.of("UTC")),
-        fuso = fuso,
+        fuso = { fuso },
     )
 
     private fun vm(

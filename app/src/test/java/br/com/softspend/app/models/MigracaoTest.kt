@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import java.math.BigDecimal
+import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -34,11 +35,12 @@ import org.robolectric.annotation.Config
  * depois de uma migração, valida tabela por tabela: entidade mudada sem
  * versão nova, ou migração que não chega ao schema novo, quebra aqui.
  *
- * **Versão nova (2):** acrescentar a `Migration(1, 2)` em
- * `SoftSpendDatabase.MIGRACOES`, subir `VERSAO` e copiar o teste abaixo como
- * `bancoV1AbreNoV2SemPerderPendentes`: monta com `criarBancoNaVersao(1)`,
- * grava pendentes, abre com o [BancoLocal] e confere que nada se perdeu e os
- * campos novos têm o padrão.
+ * **Versão nova (3):** acrescentar a `Migration(2, 3)` em
+ * `SoftSpendDatabase.MIGRACOES`, subir `VERSAO` e copiar o teste da 1 → 2
+ * ([bancoV1AbreNoV2ComODiaEmUtc]): monta com `criarBancoNaVersao(2)`, grava
+ * pendentes, abre com o [BancoLocal] e confere que nada se perdeu. O teste da
+ * mesma migração no aparelho, com o `MigrationTestHelper`, fica em
+ * `src/androidTest/.../models/MigracaoTest.kt`.
  */
 @RunWith(RobolectricTestRunner::class)
 // O build roda em Java 17; o SDK 36 do targetSdk pediria Java 21 no Robolectric.
@@ -58,8 +60,7 @@ class MigracaoTest {
     /**
      * Um banco gravado com o schema exportado da versão 1 (com viagem, dia e
      * gasto pendentes) abre com o app de hoje sem perder nada e continua
-     * gravável. Hoje (versão 1) prova que o JSON no Git é o das entidades;
-     * na versão 2 vira o teste da `Migration(1, 2)`.
+     * gravável (o dia já estava em 00:00Z, então a `Migration(1, 2)` não o muda).
      */
     @Test fun bancoV1AbreSemPerderPendentes() = runTest {
         val cicloId = UUID.randomUUID()
@@ -119,6 +120,82 @@ class MigracaoTest {
     }
 
     /**
+     * Versão 1 → 2 (docs/fuso-horario.md §4.1, item 7): cada `dia.data` vira a
+     * meia-noite UTC da data de calendário — a meia-noite de São Paulo
+     * (03:00Z), a de Paris (22:00Z do dia anterior) e a meia-noite UTC dão as
+     * três 00:00Z do dia 21/07 — e nada mais muda: viagem, gastos, status de
+     * envio e `backendId` ficam como estavam (dia já enviado não volta a pendente).
+     */
+    @Test fun bancoV1AbreNoV2ComODiaEmUtc() = runTest {
+        val cicloId = UUID.randomUUID()
+        val diaSaoPaulo = UUID.randomUUID()
+        val diaParis = UUID.randomUUID()
+        val diaUtc = UUID.randomUUID()
+        val gastoId = UUID.randomUUID()
+
+        criarBancoNaVersao(1).use { db ->
+            inserirViagemComTresDias(db, cicloId, diaSaoPaulo, diaParis, diaUtc, gastoId)
+        }
+
+        val banco = BancoLocal.construir(contexto)
+        try {
+            assertEquals(2, banco.openHelper.writableDatabase.version)
+            val vinteEUm = Instant.parse("2026-07-21T00:00:00Z")
+            for (id in listOf(diaSaoPaulo, diaParis, diaUtc)) {
+                assertEquals(vinteEUm, banco.diaDao().buscar(id, "u1")!!.data)
+            }
+            // Os já enviados continuam enviados, com o id do servidor.
+            val enviado = banco.diaDao().buscar(diaSaoPaulo, "u1")!!
+            assertEquals(SyncStatus.SYNCED, enviado.syncStatus)
+            assertEquals(41L, enviado.backendId)
+            assertEquals(SyncStatus.SYNCED, banco.diaDao().buscar(diaParis, "u1")!!.syncStatus)
+            assertEquals(SyncStatus.PENDING, banco.diaDao().buscar(diaUtc, "u1")!!.syncStatus)
+
+            val ciclo = banco.cicloDao().buscar(cicloId, "u1")!!
+            assertEquals("Paris", ciclo.titulo)
+            assertEquals(SyncStatus.SYNCED, ciclo.syncStatus)
+            val gasto = banco.gastoDao().buscar(gastoId, "u1")!!
+            assertEquals(diaParis, gasto.diaId)
+            assertEquals(BigDecimal("42.37"), gasto.valor)
+            assertEquals(SyncStatus.SYNCED, gasto.syncStatus)
+        } finally {
+            banco.close()
+        }
+    }
+
+    /** A migração aplicada de novo sobre o banco já migrado não muda nada (00:00Z fica 00:00Z). */
+    @Test fun migracaoDoDiaEmUtcEIdempotente() {
+        val cicloId = UUID.randomUUID()
+        val ids = List(3) { UUID.randomUUID() }
+        criarBancoNaVersao(1).use { db ->
+            inserirViagemComTresDias(db, cicloId, ids[0], ids[1], ids[2], UUID.randomUUID())
+        }
+        BancoLocal.construir(contexto).close()
+
+        val arquivo = contexto.getDatabasePath(BancoLocal.NOME_ARQUIVO)
+        fun datas(): List<Long> = SQLiteDatabase.openDatabase(arquivo.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+            db.rawQuery("SELECT data FROM dia ORDER BY id", emptyArray<String>()).use { c ->
+                buildList { while (c.moveToNext()) add(c.getLong(0)) }
+            }
+        }
+        val depoisDaPrimeira = datas()
+        assertEquals(List(3) { 1784592000000L }, depoisDaPrimeira)
+
+        // Roda a mesma Migration de novo, direto no arquivo já na versão 2.
+        androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory().create(
+            androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(contexto)
+                .name(BancoLocal.NOME_ARQUIVO)
+                .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(2) {
+                    override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) = Unit
+                    override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                })
+                .build(),
+        ).use { helper -> MigracaoDiaEmUtc.migrate(helper.writableDatabase) }
+
+        assertEquals(depoisDaPrimeira, datas())
+    }
+
+    /**
      * As 4 colunas de moeda do formato V2 do iOS estão no esquema exportado
      * (docs/paridade-android.md §6.2): `moeda` com padrão `'BRL'` na `ciclo`
      * e `moedaOriginal`/`valorOriginal`/`cotacao` na `gasto`. Guarda contra
@@ -147,6 +224,47 @@ class MigracaoTest {
     }
 
     // MARK: - Ajudantes
+
+    /**
+     * Uma viagem já enviada com 3 dias do formato da versão 1: a meia-noite de
+     * 21/07 em São Paulo (03:00Z, enviado com `backendId` 41), em Paris
+     * (20/07 22:00Z, enviado) e em UTC (00:00Z, pendente), e um gasto no de Paris.
+     */
+    private fun inserirViagemComTresDias(
+        db: SQLiteDatabase,
+        cicloId: UUID,
+        diaSaoPaulo: UUID,
+        diaParis: UUID,
+        diaUtc: UUID,
+        gastoId: UUID,
+    ) {
+        db.execSQL(
+            "INSERT INTO ciclo (id, clientId, backendId, userId, valorTotal, gastoTotal, diaria, periodo, titulo, " +
+                "syncStatusRaw, criadoEm, atualizadoEm) VALUES (?, 'ciclo-1', 7, 'u1', '300', '42.37', '100', " +
+                "'21/07 - 21/07', 'Paris', 'synced', 1, 1)",
+            arrayOf(cicloId.toString()),
+        )
+        val dias = listOf(
+            Triple(diaSaoPaulo, 1784602800000L, "41"), // 2026-07-21T03:00:00Z
+            Triple(diaParis, 1784584800000L, "42"), // 2026-07-20T22:00:00Z
+            Triple(diaUtc, 1784592000000L, null), // 2026-07-21T00:00:00Z
+        )
+        for ((id, data, backendId) in dias) {
+            db.execSQL(
+                "INSERT INTO dia (id, cicloId, clientId, backendId, data, saldo, syncStatusRaw, criadoEm, atualizadoEm) " +
+                    "VALUES (?, ?, ?, ?, ?, '100', ?, 1, 1)",
+                arrayOf(
+                    id.toString(), cicloId.toString(), "dia-$id", backendId, data,
+                    if (backendId == null) "pending" else "synced",
+                ),
+            )
+        }
+        db.execSQL(
+            "INSERT INTO gasto (id, diaId, clientId, backendId, valor, titulo, categoria, syncStatusRaw, criadoEm, atualizadoEm) " +
+                "VALUES (?, ?, 'gasto-1', 99, '42.37', 'Almoço', 'ALIMENTACAO', 'synced', 1, 1)",
+            arrayOf(gastoId.toString(), diaParis.toString()),
+        )
+    }
 
     /** O JSON que o Room exportou para a [versao] (a pasta é o nome da classe do banco). */
     private fun arquivoDoSchema(versao: Int): File =

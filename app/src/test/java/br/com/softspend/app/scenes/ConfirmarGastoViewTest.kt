@@ -51,7 +51,7 @@ class ConfirmarGastoViewTest {
 
     private val relogio = RelogioDoDia(
         relogio = Clock.fixed(Instant.parse("2026-07-05T12:00:00Z"), ZoneId.of("UTC")),
-        fuso = ZoneId.of("America/Sao_Paulo"),
+        fuso = { ZoneId.of("America/Sao_Paulo") },
     )
 
     private fun d(n: Int) = LocalDate.of(2026, 7, n)

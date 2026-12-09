@@ -47,7 +47,7 @@ class LancarGastoViewModelTest {
 
     /** "Hoje" = 5 de julho de 2026. */
     private val relogio by lazy {
-        RelogioDoDia(relogio = Clock.fixed(Instant.parse("2026-07-05T12:00:00Z"), ZoneId.of("UTC")), fuso = fuso)
+        RelogioDoDia(relogio = Clock.fixed(Instant.parse("2026-07-05T12:00:00Z"), ZoneId.of("UTC")), fuso = { fuso })
     }
 
     @Before fun preparar() = Dispatchers.setMain(StandardTestDispatcher(scheduler))

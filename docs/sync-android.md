@@ -68,8 +68,9 @@ Todo `data class` com `ByteArray` precisa de `equals` próprio (`contentEquals`)
 ### 2.3 `dia` (iOS `DiaSoftex`)
 
 `id` TEXT PK; `cicloId` TEXT NOT NULL, **chave estrangeira para `ciclo.id` com `ON DELETE CASCADE`** e índice;
-`clientId`; `backendId`; `data` INTEGER (o dia como data de calendário no fuso do aparelho, ver
-`docs/data-do-dia.md` do iOS e `DiaDoCalendario`); `saldo` TEXT; mais as 7 colunas de sync iguais às da viagem
+`clientId`; `backendId`; `data` INTEGER (o dia como data de calendário, guardado como a **meia-noite UTC** da
+data — `FusoDoDia`, desde a versão 2 do banco; ver `docs/fuso-horario.md`, `docs/data-do-dia.md` do iOS e
+`DiaDoCalendario`); `saldo` TEXT; mais as 7 colunas de sync iguais às da viagem
 (`syncStatusRaw`, `syncError`, `tentativas`, `proximaTentativaEm`, `criadoEm`, `atualizadoEm`, `deletadoEm`).
 
 No iOS `dia.ciclo` é opcional (e já deu bug: o SwiftData zerava o vínculo, ver T1). No Room o vínculo é obrigatório:
@@ -126,7 +127,7 @@ Todas as chamadas são `suspend` e lançam `APIError` (casos da fase 2a).
 | `postCiclo` | `POST /ciclos` | `client_id`, `titulo`, `valor_total`, `diaria`, `periodo` |
 | `putCiclo(id)` | `PUT /ciclos/{id}` | `titulo`, `valor_total`, `diaria`, `periodo` |
 | `deleteCiclo(id)` | `DELETE /ciclos/{id}` | — |
-| `postDiasLote(cicloId, dias)` | `POST /ciclos/{cicloId}/dias/lote` | lista de `{client_id, data, data_local}` (`data_local` = `"yyyy-MM-dd"`) |
+| `postDiasLote(cicloId, dias)` | `POST /ciclos/{cicloId}/dias/lote` | lista de `{client_id, data, data_local}` (`data_local` = `"yyyy-MM-dd"`; `data` = `…T00:00:00Z` do mesmo dia) |
 | `deleteDia(id)` | `DELETE /dias/{id}` | — |
 | `postGasto` | `POST /dias/{dia_id}/gastos` | `client_id`, `titulo`, `valor`, `categoria`, `dia_id` |
 | `putGasto(id)` | `PUT /gastos/{id}` | `titulo`, `valor`, `categoria`, `dia_id` |
@@ -380,7 +381,8 @@ falsos. Os nomes entre parênteses são os `@Test` do iOS de onde o caso vem (em
 forma equivalente. **Cada caso abaixo é obrigatório**; o Devin pode acrescentar, não cortar.
 
 ### 8.1 Banco e migração (`MigracaoV2Tests`, `FaltaDeEspacoBancoTests`, `QuarentenaArquivoTests`)
-- banco novo abre na versão 1; entidades têm os nomes de tabela esperados; exclusão em cascata: apagar `ciclo` apaga dias e gastos;
+- banco novo abre na versão atual (2); a versão 1 migra para a 2 passando `dia.data` para a meia-noite UTC
+  (`bancoV1AbreNoV2ComODiaEmUtc`, `migracaoDoDiaEmUtcEIdempotente` e o `MigracaoTest` instrumentado); entidades têm os nomes de tabela esperados; exclusão em cascata: apagar `ciclo` apaga dias e gastos;
 - decimais fazem ida e volta sem perder casas (`0.1 + 0.2` fica `0.3`, `1.10` volta `1.10`), datas em UTC;
 - mudança futura: teste de `Migration` de exemplo com o schema exportado (o mesmo padrão do `bancoV1AbreNoV2SemPerderPendentes`);
 - erro de abertura por espaço (`SQLiteFullException`, `ENOSPC` direto e via `cause`) → em memória, arquivos intocados (`arquivoSemEspaco`, `sqliteCheio`, `enospc`, `espacoEmErroSubjacente`);

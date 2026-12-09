@@ -86,7 +86,6 @@ class ComprasAguardandoViagemTest {
         usuarioAtual = { userId },
         estaConectado = { true },
         semEspaco = { false },
-        fuso = fuso,
     )
 
     /** Viagem viva de 13 a 15/11 no banco (dias à meia-noite de São Paulo). */

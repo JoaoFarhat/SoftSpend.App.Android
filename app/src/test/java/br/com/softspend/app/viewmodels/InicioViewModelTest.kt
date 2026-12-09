@@ -1,16 +1,22 @@
 package br.com.softspend.app.viewmodels
 
+import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.EstadoViagem
 import br.com.softspend.app.network.APIError
+import br.com.softspend.app.services.CompraAguardandoViagem
+import br.com.softspend.app.services.ComprasAguardandoViagem
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
+import java.io.File
 import java.math.BigDecimal
+import java.nio.file.Files
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -42,7 +48,7 @@ class InicioViewModelTest {
             override fun getZone() = fuso
             override fun withZone(zone: ZoneId) = this
             override fun instant() = agora
-        }, fuso = fuso)
+        }, fuso = { fuso })
     }
     private var chamadasSync = 0
 
@@ -153,6 +159,40 @@ class InicioViewModelTest {
         scheduler.advanceTimeBy(4_001)
         scheduler.runCurrent()
         assertNull(vm.estado.value.diaTocado)
+    }
+
+    /**
+     * O fuso da fila é lido na hora (docs/fuso-horario.md §4.2): a compra de
+     * 21/07 01:30Z é do dia 20 em São Paulo e do dia 21 em Paris — trocar o
+     * fuso e abrir a folha de novo muda o destino, sem recriar o ViewModel.
+     */
+    @Test fun abrirFilaLeOFusoNaHora() {
+        val pasta = Files.createTempDirectory("fila-fuso").toFile()
+        try {
+            val fila = ComprasAguardandoViagem(File(pasta, ComprasAguardandoViagem.NOME_ARQUIVO), registrar = {})
+            val compra = CompraAguardandoViagem(
+                id = UUID.randomUUID(), userId = "u1", valor = BigDecimal("43.10"),
+                estabelecimento = "Padaria", cartao = "Nubank", categoria = Categoria.ALIMENTACAO,
+                recebidaEm = Instant.parse("2026-07-21T01:30:00Z"),
+            )
+            fila.adicionar(compra)
+            repo.viagens.value = listOf(viagemDeTeste(ida = dia(20), volta = dia(21)))
+            var fusoAgora: ZoneId = ZoneId.of("America/Sao_Paulo")
+            val vm = InicioViewModel(repo, relogio, fila = fila, usuarioId = { "u1" }, fuso = { fusoAgora }) {}
+            scheduler.advanceUntilIdle()
+
+            vm.abrirFila()
+            scheduler.advanceUntilIdle()
+            assertEquals(dia(20), vm.estado.value.destinosCompras[compra.id]?.dia?.data)
+
+            fusoAgora = ZoneId.of("Europe/Paris")
+            vm.fecharFila()
+            vm.abrirFila()
+            scheduler.advanceUntilIdle()
+            assertEquals(dia(21), vm.estado.value.destinosCompras[compra.id]?.dia?.data)
+        } finally {
+            pasta.deleteRecursively()
+        }
     }
 
     @Test fun tocarNaMesmaBarraEsconde() {

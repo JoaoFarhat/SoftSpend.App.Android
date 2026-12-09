@@ -1,10 +1,9 @@
 package br.com.softspend.app.services
 
-import br.com.softspend.app.models.DiaSoftexResponse
-import java.math.BigDecimal
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -30,14 +29,26 @@ class DiaDoCalendarioTest {
         assertNull(DiaDoCalendario.inicioDoDia("2026-02-30", saoPaulo))
         assertNull(DiaDoCalendario.inicioDoDia("21/07/2026", saoPaulo))
         assertNull(DiaDoCalendario.inicioDoDia("2026-7-1", saoPaulo))
+        assertNull(DiaDoCalendario.inicioDoDia("2026-13-40"))
     }
 
-    @Test fun respostaSemDataLocalUsaAData() {
-        val data = Instant.parse("2026-07-21T12:00:00Z")
-        val semDataLocal = DiaSoftexResponse(id = 1, data = data, saldo = BigDecimal.TEN)
-        assertEquals(data, semDataLocal.dataNoAparelho(ZoneOffset.UTC))
-        val comDataLocal = semDataLocal.copy(dataLocal = "2026-07-22")
-        assertEquals(Instant.parse("2026-07-22T03:00:00Z"), comDataLocal.dataNoAparelho(saoPaulo))
+    /**
+     * Sem fuso explícito, `texto` e `inicioDoDia` usam o [FusoDoDia] (UTC) e
+     * dão o mesmo resultado com o celular em qualquer fuso (docs/fuso-horario.md §4.2).
+     */
+    @Test fun padraoEhOFusoDoDiaEmQualquerFusoDoCelular() {
+        val original = TimeZone.getDefault()
+        try {
+            for (fuso in listOf("America/Sao_Paulo", "Europe/Paris", "Pacific/Auckland", "Pacific/Honolulu")) {
+                TimeZone.setDefault(TimeZone.getTimeZone(fuso))
+                assertEquals(fuso, "2026-07-21", DiaDoCalendario.texto(Instant.parse("2026-07-21T00:00:00Z")))
+                assertEquals(fuso, Instant.parse("2026-07-21T00:00:00Z"), DiaDoCalendario.inicioDoDia("2026-07-21"))
+                assertNull(fuso, DiaDoCalendario.inicioDoDia("2026-13-40"))
+            }
+        } finally {
+            TimeZone.setDefault(original)
+        }
+        assertEquals(ZoneOffset.UTC, FusoDoDia)
     }
 
     @Test fun tituloCortadoEm100PontosUnicodeSoComAsPontasAparadas() {

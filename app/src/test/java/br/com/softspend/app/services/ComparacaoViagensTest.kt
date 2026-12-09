@@ -55,7 +55,6 @@ class ComparacaoViagensTest {
         usuarioAtual = { userId },
         estaConectado = { true },
         semEspaco = { false },
-        fuso = fuso,
     )
 
     // region Montagem (os mesmos helpers do teste do iOS)

@@ -64,7 +64,6 @@ class PainelHojeAtualizadorTest {
         usuarioAtual = { usuario.value },
         estaConectado = { true },
         semEspaco = { false },
-        fuso = fuso,
     )
 
     @After fun fechar() {
@@ -85,7 +84,7 @@ class PainelHojeAtualizadorTest {
                 }
             },
             usuarioAtual = { usuario.value },
-            fuso = fuso,
+            fuso = { fuso },
             espera = ESPERA,
             registrar = {},
         ).iniciar(escopo)

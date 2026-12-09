@@ -17,8 +17,10 @@ import java.util.UUID
  * com `ON DELETE CASCADE` — não existe dia sem viagem, e apagar a linha da
  * viagem leva os dias (e, pela cascata do gasto, os gastos).
  *
- * [data] é o dia como data de calendário no fuso do aparelho (o
- * `docs/data-do-dia.md` do iOS), guardado como instante em milissegundos UTC.
+ * [data] é o dia como data de calendário, guardado como a **meia-noite UTC**
+ * dessa data em milissegundos (`FusoDoDia`, docs/fuso-horario.md §3; desde a
+ * versão 2 do banco). Não depende do fuso do celular: ler com
+ * `DiaDoCalendario.dataDoInstante`, gravar com `DiaDoCalendario.instanteDoDia`.
  */
 @Entity(
     tableName = "dia",

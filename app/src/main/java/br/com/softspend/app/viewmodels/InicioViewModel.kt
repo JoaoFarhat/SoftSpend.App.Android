@@ -66,7 +66,8 @@ class InicioViewModel(
     private val usuarioId: () -> String? = { null },
     /** `BancoLocal.Abertura.semEspacoNoDisco` — recusa do "Lançar" antes de gravar. */
     private val semEspaco: () -> Boolean = { false },
-    private val fuso: ZoneId = ZoneId.systemDefault(),
+    /** O fuso do celular, lido na hora de cada conta (nunca guardado: docs/fuso-horario.md §3). */
+    private val fuso: () -> ZoneId = { ZoneId.systemDefault() },
     /** `sync(forcar = true)` (do `SyncManager` em produção; contável nos testes). */
     private val sincronizar: suspend () -> Unit,
 ) : ViewModel() {
@@ -127,8 +128,10 @@ class InicioViewModel(
     fun abrirFila() {
         viewModelScope.launch {
             val viagens = runCatching { repositorio.observarViagens().first() }.getOrDefault(emptyList())
+            // A data de cada compra no fuso do celular no momento de lançar (§3, item 6).
+            val fusoAgora = fuso()
             val destinos = _estado.value.comprasFila.mapNotNull { compra ->
-                ViagemDoDia.viagemEDia(compra.recebidaEm.comoLocalDate(fuso), viagens, fuso)
+                ViagemDoDia.viagemEDia(compra.recebidaEm.comoLocalDate(fusoAgora), viagens, fusoAgora)
                     ?.let { compra.id to it }
             }.toMap()
             _estado.update { it.copy(destinosCompras = destinos, filaAberta = true) }
