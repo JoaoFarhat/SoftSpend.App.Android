@@ -44,8 +44,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -390,7 +393,7 @@ class NetworkManager(
     /**
      * O [executar] que entrega o corpo 2xx a [lerCorpo] com a resposta ainda
      * aberta, em vez de carregá-lo na memória. Cancelar a corrotina no meio
-     * da leitura aborta o pedido (o `invokeOnCompletion` cancela a chamada).
+     * da leitura aborta o pedido na hora (um filho vigilante cancela a chamada).
      */
     internal suspend fun <T : Any> executarComCorpo(
         pedido: Request,
@@ -410,10 +413,17 @@ class NetworkManager(
         val sessaoDoPedido = if (permitirRenovar) null else (refreshDaSessao ?: buscarRefreshToken().token)
         val inicio = System.nanoTime()
 
-        // O `call.cancel()` cobre também a leitura do corpo dentro do `use`:
-        // sem ele, uma corrotina cancelada continuaria baixando até o fim.
+        // O filho é cancelado assim que a corrotina é cancelada, mesmo com esta
+        // thread presa no `execute`/na leitura do corpo; o `finally` dele fecha a
+        // chamada na hora. No fim normal ele é descartado depois do `use`.
         val chamada = cliente.newCall(pedido)
-        val registroCancelamento = coroutineContext.job.invokeOnCompletion { chamada.cancel() }
+        val vigiaCancelamento = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                chamada.cancel()
+            }
+        }
         val corpo: T? = try {
             chamada.execute().use { resposta ->
                 registrar(
@@ -442,8 +452,13 @@ class NetworkManager(
                     else -> resposta.body?.let { lerCorpo(it) } ?: lerCorpo("".toResponseBody())
                 }
             }
+        } catch (erro: IOException) {
+            // O socket fechado pelo vigilante vira `IOException`; com a corrotina
+            // cancelada, quem sai da tela precisa receber cancelamento, não erro de rede.
+            coroutineContext.ensureActive()
+            throw erro
         } finally {
-            registroCancelamento.dispose()
+            vigiaCancelamento.cancel()
         }
         if (corpo != null) return@withContext corpo
 

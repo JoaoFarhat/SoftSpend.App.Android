@@ -2,7 +2,13 @@ package br.com.softspend.app.network
 
 import br.com.softspend.app.models.LoginRequest
 import br.com.softspend.app.models.RegisterRequest
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -221,6 +227,64 @@ class NetworkManagerExecuteTest {
         assertEquals(90_000, manager.clienteUpload.readTimeoutMillis)
         assertEquals(90_000, manager.clienteUpload.writeTimeoutMillis)
         assertEquals(300_000, manager.clienteUpload.callTimeoutMillis)
+    }
+
+    // endregion
+
+    // region (i) cancelamento na hora
+
+    /** Espera o pedido chegar ao servidor: sem isso o cancelamento podia
+     *  acontecer antes da chamada nascer e o teste não mediria nada. */
+    private suspend fun esperarPedidoEmVoo(caminho: String = "/api/features") {
+        val saiu = withTimeoutOrNull(1_000) {
+            while (servidor.pedidosPara(caminho).isEmpty()) delay(10)
+            true
+        }
+        assertTrue("o pedido não chegou ao servidor", saiu == true)
+    }
+
+    @Test fun cancelamentoDuranteDownloadTerminaNaHora() = runBlocking {
+        val corpoGrande = "x".repeat(256 * 1024)
+        servidor.rota = { resposta(200, corpoGrande).throttleBody(1024, 1, TimeUnit.SECONDS) }
+        val trabalho = async { managerDeTeste(servidor).buscarFeatures() }
+        esperarPedidoEmVoo()
+        delay(300)
+
+        val inicio = System.nanoTime()
+        trabalho.cancel()
+        val terminou = withTimeoutOrNull(2_000) {
+            trabalho.join()
+            true
+        }
+        val decorrido = (System.nanoTime() - inicio) / 1_000_000
+
+        assertTrue("o pedido seguiu por ${decorrido} ms depois do cancelamento", terminou == true)
+    }
+
+    @Test fun cancelamentoSemRespostaDoServidorTerminaNaHora() = runBlocking {
+        servidor.rota = { MockResponse().apply { setSocketPolicy(SocketPolicy.NO_RESPONSE) } }
+        val trabalho = async { managerDeTeste(servidor).buscarFeatures() }
+        esperarPedidoEmVoo()
+        delay(300)
+
+        val inicio = System.nanoTime()
+        trabalho.cancel()
+        val terminou = withTimeoutOrNull(2_000) {
+            trabalho.join()
+            true
+        }
+        val decorrido = (System.nanoTime() - inicio) / 1_000_000
+
+        assertTrue("o pedido seguiu por ${decorrido} ms depois do cancelamento", terminou == true)
+    }
+
+    @Test fun pedido200NormalDevolveOCorpoInteiro() = runBlocking {
+        val corpoGrande = "x".repeat(256 * 1024)
+        servidor.rota = { resposta(200, corpoGrande) }
+
+        val corpo = managerDeTeste(servidor).buscarFeatures()
+
+        assertEquals(corpoGrande, corpo)
     }
 
     // endregion
