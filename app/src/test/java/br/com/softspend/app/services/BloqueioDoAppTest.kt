@@ -6,6 +6,7 @@ import br.com.softspend.app.network.FakeRedefinicaoSenhaAPI
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -110,6 +111,7 @@ class BloqueioDoAppTest {
 
         assertEquals(ResultadoBiometria.Desbloqueou, b.bloqueio.desbloquear())
         assertFalse(b.bloqueio.trancado.value)
+        assertFalse("a resposta normal encerra o pedido", b.bloqueio.pedindo)
         assertEquals(1, b.pedidos)
         // Destrancado, "Desbloquear" não pede de novo.
         assertNull(b.bloqueio.desbloquear())
@@ -269,6 +271,21 @@ class BloqueioDoAppTest {
         assertTrue(b.bloqueio.trancado.value)
     }
 
+    /** A corrotina que chamou `desbloquear` morre no meio (a composição saiu da tela): o pedido limpa. */
+    @Test fun cancelarACorrotinaDoPedidoLimpaOPedindo() = runTest(UnconfinedTestDispatcher()) {
+        val b = Bancada()
+        b.bloqueio.aoComecar()
+        b.responder = null
+
+        val pedido = launch { b.bloqueio.desbloquear() }
+        assertTrue(b.bloqueio.pedindo)
+
+        pedido.cancelAndJoin()
+
+        assertFalse(b.bloqueio.pedindo)
+        assertTrue("continua trancado: ninguém desbloqueou", b.bloqueio.trancado.value)
+    }
+
     @Test fun doisToquesNaoAbremDoisPedidos() = runTest(UnconfinedTestDispatcher()) {
         val b = Bancada()
         b.bloqueio.aoComecar()
@@ -280,6 +297,120 @@ class BloqueioDoAppTest {
         primeiro.join()
 
         assertEquals(1, b.pedidos)
+    }
+
+    /**
+     * A brecha das duas entradas: o pedido automático de uma tela ficou esperando
+     * o `RESUMED`; o toque em "Desbloquear" da outra descarta essa espera e roda.
+     */
+    @Test fun toqueComOutroPedidorDescartaPedidoEsperandoTela() = runTest(UnconfinedTestDispatcher()) {
+        val b = Bancada()
+        b.bloqueio.aoComecar()
+        val comecouA = CompletableDeferred<Unit>()
+        val nunca = CompletableDeferred<ResultadoBiometria>()
+        var pedidosB = 0
+        val pedidorA: PedidorDeDesbloqueio = {
+            comecouA.complete(Unit)
+            nunca.await()
+        }
+        val pedidorB: PedidorDeDesbloqueio = {
+            pedidosB++
+            ResultadoBiometria.Desbloqueou
+        }
+
+        val pedidoA = launch { b.bloqueio.desbloquearSozinho(pedidorA) }
+        comecouA.await()
+        assertTrue(b.bloqueio.pedindo)
+
+        assertEquals(ResultadoBiometria.Desbloqueou, b.bloqueio.desbloquear(pedidorB))
+
+        assertEquals(1, pedidosB)
+        assertFalse(b.bloqueio.trancado.value)
+        assertFalse(b.bloqueio.pedindo)
+
+        pedidoA.cancelAndJoin()
+        assertFalse(b.bloqueio.pedindo)
+        assertFalse(b.bloqueio.trancado.value)
+    }
+
+    /** A resposta do pedido descartado chega tarde demais: é ignorada. */
+    @Test fun respostaTardiaDoPedidoDescartadoNaoTrancaDeNovo() = runTest(UnconfinedTestDispatcher()) {
+        val b = Bancada()
+        b.bloqueio.aoComecar()
+        val respostaA = CompletableDeferred<ResultadoBiometria>()
+        val pedidorA: PedidorDeDesbloqueio = { respostaA.await() }
+        val pedidorB: PedidorDeDesbloqueio = { ResultadoBiometria.Desbloqueou }
+
+        val pedidoA = launch { b.bloqueio.desbloquearSozinho(pedidorA) }
+        assertTrue(b.bloqueio.pedindo)
+        b.bloqueio.aoParar()
+        b.passar(31)
+        b.bloqueio.aoComecar()
+
+        assertEquals(ResultadoBiometria.Desbloqueou, b.bloqueio.desbloquear(pedidorB))
+        assertFalse(b.bloqueio.trancado.value)
+
+        respostaA.complete(ResultadoBiometria.Cancelou)
+        pedidoA.join()
+
+        assertFalse("a resposta tardia do pedido descartado não mexe na cortina", b.bloqueio.trancado.value)
+        assertFalse(b.bloqueio.pedindo)
+    }
+
+    /** O toque só descarta quem ainda não abriu; com o prompt aberto, não entra outro. */
+    @Test fun toqueNaoDescartaPedidoJaAberto() = runTest(UnconfinedTestDispatcher()) {
+        val b = Bancada()
+        b.bloqueio.aoComecar()
+        val respostaA = CompletableDeferred<ResultadoBiometria>()
+        val comecouA = CompletableDeferred<Unit>()
+        var sondaVista: SondaDeAberturaDoPedido? = null
+        var pedidosB = 0
+        val pedidorA: PedidorDeDesbloqueio = { sonda ->
+            sondaVista = sonda
+            sonda.marcarAberto()
+            comecouA.complete(Unit)
+            respostaA.await()
+        }
+        val pedidorB: PedidorDeDesbloqueio = {
+            pedidosB++
+            ResultadoBiometria.Desbloqueou
+        }
+
+        val pedidoA = launch { b.bloqueio.desbloquearSozinho(pedidorA) }
+        comecouA.await()
+        assertTrue(b.bloqueio.pedindo)
+        assertTrue(sondaVista != null)
+
+        assertNull(b.bloqueio.desbloquear(pedidorB))
+        assertEquals(0, pedidosB)
+
+        respostaA.complete(ResultadoBiometria.Cancelou)
+        pedidoA.join()
+        assertTrue(b.bloqueio.trancado.value)
+        assertFalse(b.bloqueio.pedindo)
+    }
+
+    /** A cortina de outra entrada pedindo sozinha não passa por cima de um pedido em andamento. */
+    @Test fun pedidoSozinhoDeOutraTelaNaoDescartaEspera() = runTest(UnconfinedTestDispatcher()) {
+        val b = Bancada()
+        b.bloqueio.aoComecar()
+        val respostaA = CompletableDeferred<ResultadoBiometria>()
+        var pedidosB = 0
+        val pedidorA: PedidorDeDesbloqueio = { respostaA.await() }
+        val pedidorB: PedidorDeDesbloqueio = {
+            pedidosB++
+            ResultadoBiometria.Desbloqueou
+        }
+
+        val pedidoA = launch { b.bloqueio.desbloquearSozinho(pedidorA) }
+        assertTrue(b.bloqueio.pedindo)
+
+        assertNull(b.bloqueio.desbloquearSozinho(pedidorB))
+        assertEquals(0, pedidosB)
+
+        respostaA.complete(ResultadoBiometria.Cancelou)
+        pedidoA.join()
+        assertFalse(b.bloqueio.pedindo)
     }
 
     /** O celular perdeu o bloqueio de tela: não há o que pedir; desliga e abre. */
