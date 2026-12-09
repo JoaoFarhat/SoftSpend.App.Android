@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
@@ -30,6 +31,8 @@ import br.com.softspend.app.tema.SoftSpendTema
 import br.com.softspend.app.viewmodels.DetalheGastoViewModel
 import java.math.BigDecimal
 import java.time.LocalDate
+import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -75,6 +78,8 @@ class DetalheGastoViewTest {
         repo: FakeRepositorioViagens,
         gastoId: String,
         fontScale: Float = 1f,
+        lerNotaSalva: suspend (UUID) -> ResultadoLeitura? = { repo.lerComprovante(it) },
+        decodificar: (ByteArray) -> Bitmap? = { bitmap },
         baixarFoto: suspend (String) -> ByteArray? = { null },
         aoVoltar: () -> Unit = {},
         irPara: (String) -> Unit = {},
@@ -82,8 +87,8 @@ class DetalheGastoViewTest {
         val vm = DetalheGastoViewModel(
             repo,
             SavedStateHandle(mapOf(DetalheGastoViewModel.ARG_GASTO_ID to gastoId)),
-            lerNotaSalva = { repo.lerComprovante(it) },
-            decodificar = { bitmap },
+            lerNotaSalva = lerNotaSalva,
+            decodificar = decodificar,
             baixarFoto = baixarFoto,
             trabalho = Dispatchers.Unconfined,
         )
@@ -197,6 +202,81 @@ class DetalheGastoViewTest {
         desenhar(repo, v.gasto().id.toString(), baixarFoto = { byteArrayOf(4, 5, 6) })
 
         regra.onNode(hasContentDescription("Foto do comprovante. Ampliar")).assertIsDisplayed()
+    }
+
+    @Test fun notaCarregandoNaoTemAmpliarNemAbreTelaCheia() {
+        val repo = FakeRepositorioViagens()
+        val v = viagem()
+        repo.viagens.value = listOf(v)
+        val trava = CompletableDeferred<ResultadoLeitura?>()
+        desenhar(repo, v.gasto().id.toString(), lerNotaSalva = { trava.await() })
+
+        regra.onNode(hasContentDescription("Carregando comprovante")).assertIsDisplayed()
+        assertTrue(regra.onAllNodes(hasContentDescription("Foto do comprovante. Ampliar") and hasClickAction()).fetchSemanticsNodes().isEmpty())
+        assertTrue(regra.onAllNodesWithText("Ampliar").fetchSemanticsNodes().isEmpty())
+
+        regra.onNode(hasContentDescription("Carregando comprovante")).performTouchInput {
+            down(center)
+            up()
+        }
+        regra.onNode(hasContentDescription("Fechar")).assertDoesNotExist()
+        trava.complete(null)
+    }
+
+    @Test fun fotoDoServidorBaixandoNaoTemAmpliarNemAbreTelaCheia() {
+        val repo = FakeRepositorioViagens()
+        val v = viagem(comprovanteUrl = "https://x/comprovantes/1.jpg")
+        repo.viagens.value = listOf(v)
+        repo.leituraDoComprovante = null
+        val trava = CompletableDeferred<ByteArray?>()
+        desenhar(repo, v.gasto().id.toString(), baixarFoto = { trava.await() })
+
+        regra.onNode(hasContentDescription("Carregando comprovante")).assertIsDisplayed()
+        assertTrue(regra.onAllNodes(hasContentDescription("Foto do comprovante. Ampliar") and hasClickAction()).fetchSemanticsNodes().isEmpty())
+        assertTrue(regra.onAllNodesWithText("Ampliar").fetchSemanticsNodes().isEmpty())
+
+        regra.onNode(hasContentDescription("Carregando comprovante")).performTouchInput {
+            down(center)
+            up()
+        }
+        regra.onNode(hasContentDescription("Fechar")).assertDoesNotExist()
+        trava.complete(null)
+    }
+
+    @Test fun fotoDoServidorQueFalhouNaoTemAmpliarNemAbreTelaCheia() {
+        val repo = FakeRepositorioViagens()
+        val v = viagem(comprovanteUrl = "https://x/comprovantes/1.jpg")
+        repo.viagens.value = listOf(v)
+        repo.leituraDoComprovante = null
+        desenhar(repo, v.gasto().id.toString(), baixarFoto = { null })
+
+        regra.onNode(hasContentDescription("Comprovante sem imagem")).assertIsDisplayed()
+        assertTrue(regra.onAllNodes(hasContentDescription("Foto do comprovante. Ampliar") and hasClickAction()).fetchSemanticsNodes().isEmpty())
+        assertTrue(regra.onAllNodesWithText("Ampliar").fetchSemanticsNodes().isEmpty())
+
+        regra.onNode(hasContentDescription("Comprovante sem imagem")).performTouchInput {
+            down(center)
+            up()
+        }
+        regra.onNode(hasContentDescription("Fechar")).assertDoesNotExist()
+    }
+
+    @Test fun notaSemImagemNaoTemAmpliarNemAbreTelaCheia() {
+        val repo = FakeRepositorioViagens()
+        val v = viagem()
+        repo.viagens.value = listOf(v)
+        repo.leituraDoComprovante = ResultadoLeitura.Aberta(byteArrayOf(1))
+        desenhar(repo, v.gasto().id.toString(), decodificar = { null })
+
+        regra.onNode(hasContentDescription("Comprovante sem imagem")).assertIsDisplayed()
+        assertTrue(regra.onAllNodes(hasContentDescription("Foto do comprovante. Ampliar") and hasClickAction()).fetchSemanticsNodes().isEmpty())
+        assertTrue(regra.onAllNodesWithText("Ampliar").fetchSemanticsNodes().isEmpty())
+
+        regra.onNode(hasContentDescription("Comprovante sem imagem")).performTouchInput {
+            down(center)
+            up()
+        }
+        regra.onNode(hasContentDescription("Fechar")).assertDoesNotExist()
     }
 
     @Test fun linhaComprovanteAbreTrocarRemover() {

@@ -63,6 +63,8 @@ data class Gasto(
     val comprovantePdf: Boolean = false,
     /** A foto enviada (o `comprovanteUrl` do iOS): o Detalhe a baixa sem token quando não há nota local. */
     val comprovanteUrl: String? = null,
+    /** O ponteiro da nota cifrada no aparelho; no domínio só marca quando a nota mudou. */
+    val ponteiroDoComprovante: ComprovanteCifrado? = null,
 ) {
     /** `EstadoEnvio.de` do iOS, derivado só de leitura. */
     val estadoEnvio: EstadoEnvio
