@@ -1,5 +1,6 @@
 package br.com.softspend.app.viewmodels
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import br.com.softspend.app.services.MotivoRecusa
@@ -41,8 +42,10 @@ data class EstadoRegistrarGasto(
 
 /**
  * O formulário do atalho "Registrar gasto" (docs/open-finance-e-atalhos-android.md
- * §4.1): valor, estabelecimento (opcional) e "Registrar". Os campos começam
- * **vazios** e só mudam pelo que a pessoa digita — nada vem do `Intent` (§4.6).
+ * §4.1): valor, estabelecimento (opcional) e "Registrar". Numa abertura nova os
+ * campos começam **vazios** e só mudam pelo que a pessoa digita — nada vem do
+ * `Intent` (§4.6). O que foi digitado volta pelo [SavedStateHandle] quando o
+ * Android encerra o processo; `gravando`, `erroValor` e `resposta` ficam só em memória.
  *
  * [registrar] é o `ContainerDoApp.registrarRapido` em produção (lança quando a
  * gravação falha); [temUsuario] é conferido na abertura para já mostrar
@@ -51,19 +54,28 @@ data class EstadoRegistrarGasto(
 class RegistrarGastoViewModel(
     temUsuario: () -> Boolean,
     private val registrar: suspend (valor: String, estabelecimento: String) -> ResultadoRegistro,
+    private val salvo: SavedStateHandle,
 ) : ViewModel() {
 
     private val _estado = MutableStateFlow(
-        EstadoRegistrarGasto(resposta = if (temUsuario()) null else RespostaRegistro.SemConta),
+        EstadoRegistrarGasto(
+            valor = salvo.get<String>(K_VALOR).orEmpty(),
+            estabelecimento = salvo.get<String>(K_ESTABELECIMENTO).orEmpty(),
+            resposta = if (temUsuario()) null else RespostaRegistro.SemConta,
+        ),
     )
     val estado: StateFlow<EstadoRegistrarGasto> = _estado.asStateFlow()
 
     fun mudarValor(texto: String) {
-        _estado.update { it.copy(valor = texto.take(LIMITE_VALOR), erroValor = null) }
+        val digitado = texto.take(LIMITE_VALOR)
+        salvo[K_VALOR] = digitado
+        _estado.update { it.copy(valor = digitado, erroValor = null) }
     }
 
     fun mudarEstabelecimento(texto: String) {
-        _estado.update { it.copy(estabelecimento = texto.take(LIMITE_ESTABELECIMENTO)) }
+        val digitado = texto.take(LIMITE_ESTABELECIMENTO)
+        salvo[K_ESTABELECIMENTO] = digitado
+        _estado.update { it.copy(estabelecimento = digitado) }
     }
 
     /**
@@ -83,8 +95,14 @@ class RegistrarGastoViewModel(
             } catch (e: Exception) {
                 null
             }
+            if (resultado is ResultadoRegistro.Gravado || resultado is ResultadoRegistro.GuardadoSemViagem) limparSalvo()
             _estado.update { aplicar(it.copy(gravando = false), resultado) }
         }
+    }
+
+    private fun limparSalvo() {
+        salvo.remove<String>(K_VALOR)
+        salvo.remove<String>(K_ESTABELECIMENTO)
     }
 
     private fun aplicar(estado: EstadoRegistrarGasto, resultado: ResultadoRegistro?): EstadoRegistrarGasto = when (resultado) {
@@ -109,5 +127,8 @@ class RegistrarGastoViewModel(
 
         /** Quanto a resposta de sucesso fica na tela antes de fechar sozinha. */
         const val FECHA_SOZINHA_MS = 3_000L
+
+        private const val K_VALOR = "registrar_valor"
+        private const val K_ESTABELECIMENTO = "registrar_estabelecimento"
     }
 }
