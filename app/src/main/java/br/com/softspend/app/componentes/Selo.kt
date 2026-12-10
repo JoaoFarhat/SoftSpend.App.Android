@@ -54,7 +54,6 @@ fun Selo(texto: String, estilo: EstiloSelo, modifier: Modifier = Modifier) {
         fontSize = 12.sp,
         fontWeight = FontWeight.Medium,
         color = corTexto,
-        maxLines = 1,
         modifier = modifier
             .clip(RoundedCornerShape(Raio.selo))
             .background(corFundo)

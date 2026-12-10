@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.softspend.app.tema.coresTema
@@ -57,7 +58,7 @@ fun BotaoPrincipal(titulo: String, onClick: () -> Unit, modifier: Modifier = Mod
             text = titulo,
             fontSize = 17.sp,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
+            textAlign = TextAlign.Center,
         )
     }
 }
@@ -93,7 +94,7 @@ fun BotaoSecundario(
             text = titulo,
             fontSize = 17.sp,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
+            textAlign = TextAlign.Center,
         )
     }
 }
