@@ -290,12 +290,19 @@ fun ConfirmarGastoView(
     // A foto anexada aqui num gasto novo, antes de a pessoa responder sobre a
     // leitura: a pergunta em folha. Fechar sem responder anexa sem ler.
     if (estado.perguntandoConsentimento) {
-        ModalBottomSheet(
-            onDismissRequest = { vm.consentimentoSemResposta() },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = coresTema.fundo,
-        ) {
-            ConsentimentoLeituraView(aoResponder = { vm.responderConsentimento(it) })
+        val estadoFolha = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val estadoRolagem = rememberScrollState()
+        QuandoDestrancado {
+            ModalBottomSheet(
+                onDismissRequest = { vm.consentimentoSemResposta() },
+                sheetState = estadoFolha,
+                containerColor = coresTema.fundo,
+            ) {
+                ConsentimentoLeituraView(
+                    aoResponder = { vm.responderConsentimento(it) },
+                    estadoRolagem = estadoRolagem,
+                )
+            }
         }
     }
 }
@@ -456,22 +463,24 @@ private fun CampoData(estado: EstadoLancarGasto, aoEscolher: (java.util.UUID) ->
                 )
             }
         }
-        DropdownMenu(expanded = aberto, onDismissRequest = { aberto = false }) {
-            for (dia in estado.dias) {
-                val escolhido = dia.id == estado.rascunho.diaId
-                DropdownMenuItem(
-                    text = { Text(diaComSemana(dia.data)) },
-                    trailingIcon = if (escolhido) {
-                        { Icon(Icons.Filled.Check, contentDescription = null) }
-                    } else {
-                        null
-                    },
-                    onClick = {
-                        aberto = false
-                        aoEscolher(dia.id)
-                    },
-                    modifier = Modifier.semantics { selected = escolhido },
-                )
+        QuandoDestrancado {
+            DropdownMenu(expanded = aberto, onDismissRequest = { aberto = false }) {
+                for (dia in estado.dias) {
+                    val escolhido = dia.id == estado.rascunho.diaId
+                    DropdownMenuItem(
+                        text = { Text(diaComSemana(dia.data)) },
+                        trailingIcon = if (escolhido) {
+                            { Icon(Icons.Filled.Check, contentDescription = null) }
+                        } else {
+                            null
+                        },
+                        onClick = {
+                            aberto = false
+                            aoEscolher(dia.id)
+                        },
+                        modifier = Modifier.semantics { selected = escolhido },
+                    )
+                }
             }
         }
     }

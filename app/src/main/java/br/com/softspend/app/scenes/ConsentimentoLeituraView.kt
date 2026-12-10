@@ -1,5 +1,6 @@
 package br.com.softspend.app.scenes
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,14 +53,18 @@ object TextosConsentimento {
  * [aoResponder]: `true` = "Permitir leitura"; `false` = "Agora não, preencho eu".
  */
 @Composable
-fun ConsentimentoLeituraView(aoResponder: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+fun ConsentimentoLeituraView(
+    aoResponder: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    estadoRolagem: ScrollState = rememberScrollState(),
+) {
     val ladoIcone = (48 * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp
     Column(modifier = modifier.fillMaxSize().background(coresTema.fundo)) {
         Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(estadoRolagem)
                 .padding(horizontal = 24.dp)
                 .padding(top = 72.dp, bottom = Espaco.g)
                 .larguraLegivel(),

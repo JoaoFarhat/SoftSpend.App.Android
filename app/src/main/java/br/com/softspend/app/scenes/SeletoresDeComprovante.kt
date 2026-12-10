@@ -184,51 +184,55 @@ private fun ItemDoDialogo(texto: String, cor: Color, aoTocar: () -> Unit) {
  */
 @Composable
 fun DialogoAdicionarComprovante(seletores: SeletoresDeComprovante, aoFechar: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = aoFechar,
-        title = { Text("Adicionar comprovante") },
-        text = {
-            Column {
-                ItemDoDialogo("Tirar foto", coresTema.marcaTexto) {
-                    aoFechar()
-                    seletores.tirarFotoComCameraDoSistema()
+    QuandoDestrancado {
+        AlertDialog(
+            onDismissRequest = aoFechar,
+            title = { Text("Adicionar comprovante") },
+            text = {
+                Column {
+                    ItemDoDialogo("Tirar foto", coresTema.marcaTexto) {
+                        aoFechar()
+                        seletores.tirarFotoComCameraDoSistema()
+                    }
+                    ItemDoDialogo("Escolher das fotos", coresTema.marcaTexto) {
+                        aoFechar()
+                        seletores.abrirFotos()
+                    }
+                    ItemDoDialogo("Escolher arquivo", coresTema.marcaTexto) {
+                        aoFechar()
+                        seletores.abrirArquivos()
+                    }
                 }
-                ItemDoDialogo("Escolher das fotos", coresTema.marcaTexto) {
-                    aoFechar()
-                    seletores.abrirFotos()
-                }
-                ItemDoDialogo("Escolher arquivo", coresTema.marcaTexto) {
-                    aoFechar()
-                    seletores.abrirArquivos()
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = aoFechar) { Text("Cancelar", color = coresTema.marcaTexto) }
-        },
-    )
+            },
+            confirmButton = {
+                TextButton(onClick = aoFechar) { Text("Cancelar", color = coresTema.marcaTexto) }
+            },
+        )
+    }
 }
 
 /** "Comprovante" (já há nota): "Trocar comprovante", "Remover comprovante" (destrutivo) e "Cancelar". */
 @Composable
 fun DialogoOpcoesComprovante(aoTrocar: () -> Unit, aoRemover: () -> Unit, aoFechar: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = aoFechar,
-        title = { Text("Comprovante") },
-        text = {
-            Column {
-                ItemDoDialogo("Trocar comprovante", coresTema.marcaTexto) {
-                    aoFechar()
-                    aoTrocar()
+    QuandoDestrancado {
+        AlertDialog(
+            onDismissRequest = aoFechar,
+            title = { Text("Comprovante") },
+            text = {
+                Column {
+                    ItemDoDialogo("Trocar comprovante", coresTema.marcaTexto) {
+                        aoFechar()
+                        aoTrocar()
+                    }
+                    ItemDoDialogo("Remover comprovante", coresTema.estouro) {
+                        aoFechar()
+                        aoRemover()
+                    }
                 }
-                ItemDoDialogo("Remover comprovante", coresTema.estouro) {
-                    aoFechar()
-                    aoRemover()
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = aoFechar) { Text("Cancelar", color = coresTema.marcaTexto) }
-        },
-    )
+            },
+            confirmButton = {
+                TextButton(onClick = aoFechar) { Text("Cancelar", color = coresTema.marcaTexto) }
+            },
+        )
+    }
 }

@@ -16,6 +16,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -34,6 +36,19 @@ import br.com.softspend.app.componentes.larguraLegivel
 import br.com.softspend.app.tema.Espaco
 import br.com.softspend.app.tema.coresTema
 
+/** Verdadeiro no conteúdo coberto pela cortina; falso fora dela ou sem bloqueio na entrada. */
+val LocalBloqueado = compositionLocalOf { false }
+
+/**
+ * Compõe uma janela própria do app (`AlertDialog`, `DropdownMenu`, folha) só
+ * enquanto destrancado. A tela continua composta e guarda o estado; trancado,
+ * a janela não existe — nem acima da cortina nem na árvore do TalkBack.
+ */
+@Composable
+fun QuandoDestrancado(conteudo: @Composable () -> Unit) {
+    if (!LocalBloqueado.current) conteudo()
+}
+
 /**
  * A cortina do bloqueio do app (o `LockScreenView` do Safeel Android), na raiz
  * do `setContent`, por cima da navegação inteira.
@@ -43,8 +58,8 @@ import br.com.softspend.app.tema.coresTema
  *   diálogo aberto). Enquanto trancado, ele fica sem semântica: o TalkBack e
  *   a árvore de acessibilidade não leem nenhum gasto por baixo.
  * - Duas camadas opacas: uma na própria janela (cobre já no primeiro quadro)
- *   e um `Dialog` de tela cheia composto por último, que fica acima das
- *   janelas que o app já tinha aberto (`AlertDialog`, menus).
+ *   e um `Dialog` de tela cheia composto por último. As outras janelas do app
+ *   ficam fora da composição enquanto está trancado ([QuandoDestrancado]).
  * - "Voltar" manda o app para o fundo ([aoVoltar]); não destranca.
  * - "Sair da conta" ([aoSair], o `logout()`, que desliga o bloqueio) leva ao
  *   "Entrar": quem perdeu o acesso ao desbloqueio não fica preso fora do app.
@@ -63,7 +78,9 @@ fun BloqueioView(
                 .fillMaxSize()
                 .then(if (trancado) Modifier.clearAndSetSemantics {} else Modifier),
         ) {
-            conteudo()
+            CompositionLocalProvider(LocalBloqueado provides trancado) {
+                conteudo()
+            }
         }
         if (trancado) {
             // A camada da própria janela: opaca e sem deixar toque passar para baixo.

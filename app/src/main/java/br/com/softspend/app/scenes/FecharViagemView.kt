@@ -122,20 +122,22 @@ fun FecharViagemView(
     }
 
     estado.pendencias?.let { n ->
-        AlertDialog(
-            onDismissRequest = { vm.cancelarPendencias() },
-            title = { Text(textoPendenciasExportacao(n)) },
-            confirmButton = {
-                TextButton(onClick = { vm.exportar(aceitarPendencias = true) }) {
-                    Text("Gerar assim mesmo", color = coresTema.marcaTexto)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { vm.cancelarPendencias() }) {
-                    Text("Cancelar", color = coresTema.marcaTexto)
-                }
-            },
-        )
+        QuandoDestrancado {
+            AlertDialog(
+                onDismissRequest = { vm.cancelarPendencias() },
+                title = { Text(textoPendenciasExportacao(n)) },
+                confirmButton = {
+                    TextButton(onClick = { vm.exportar(aceitarPendencias = true) }) {
+                        Text("Gerar assim mesmo", color = coresTema.marcaTexto)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { vm.cancelarPendencias() }) {
+                        Text("Cancelar", color = coresTema.marcaTexto)
+                    }
+                },
+            )
+        }
     }
 
     DialogoDeErro(erro = estado.erro, aoFechar = { vm.erroLido() })

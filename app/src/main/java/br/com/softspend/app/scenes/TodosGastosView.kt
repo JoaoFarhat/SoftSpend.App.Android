@@ -222,23 +222,25 @@ private fun Filtros(
                 rotulo = escolhida?.let { "Categoria, ${it.nomeLocalizado}" } ?: "Filtrar por categoria",
                 seta = true,
             )
-            DropdownMenu(expanded = menuAberto, onDismissRequest = { menuAberto = false }) {
-                DropdownMenuItem(
-                    text = { Text("Todas as categorias") },
-                    onClick = { menuAberto = false; aoTodos() },
-                )
-                for (categoria in Categoria.entries) {
-                    val marcada = categoria == escolhida
+            QuandoDestrancado {
+                DropdownMenu(expanded = menuAberto, onDismissRequest = { menuAberto = false }) {
                     DropdownMenuItem(
-                        text = { Text(categoria.nomeLocalizado) },
-                        trailingIcon = if (marcada) {
-                            { Icon(Icons.Filled.Check, contentDescription = null) }
-                        } else {
-                            null
-                        },
-                        onClick = { menuAberto = false; aoCategoria(categoria) },
-                        modifier = Modifier.semantics { selected = marcada },
+                        text = { Text("Todas as categorias") },
+                        onClick = { menuAberto = false; aoTodos() },
                     )
+                    for (categoria in Categoria.entries) {
+                        val marcada = categoria == escolhida
+                        DropdownMenuItem(
+                            text = { Text(categoria.nomeLocalizado) },
+                            trailingIcon = if (marcada) {
+                                { Icon(Icons.Filled.Check, contentDescription = null) }
+                            } else {
+                                null
+                            },
+                            onClick = { menuAberto = false; aoCategoria(categoria) },
+                            modifier = Modifier.semantics { selected = marcada },
+                        )
+                    }
                 }
             }
         }

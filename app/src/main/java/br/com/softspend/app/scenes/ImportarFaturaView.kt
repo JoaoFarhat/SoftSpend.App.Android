@@ -47,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -523,16 +524,23 @@ private fun CampoVencimento(data: LocalDate, aoEscolher: (LocalDate) -> Unit) {
     }
     if (aberto) {
         val estadoData = rememberDatePickerState(initialSelectedDateMillis = data.atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli())
-        DatePickerDialog(
-            onDismissRequest = { aberto = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    estadoData.selectedDateMillis?.let { aoEscolher(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()) }
-                    aberto = false
-                }) { Text("OK", color = coresTema.marcaTexto) }
-            },
-            dismissButton = { TextButton(onClick = { aberto = false }) { Text("Cancelar", color = coresTema.marcaTexto) } },
-        ) { DatePicker(state = estadoData) }
+        val estadoJanela = rememberSaveableStateHolder()
+        QuandoDestrancado {
+            DatePickerDialog(
+                onDismissRequest = { aberto = false },
+                confirmButton = {
+                    TextButton(onClick = {
+                        estadoData.selectedDateMillis?.let { aoEscolher(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()) }
+                        aberto = false
+                    }) { Text("OK", color = coresTema.marcaTexto) }
+                },
+                dismissButton = { TextButton(onClick = { aberto = false }) { Text("Cancelar", color = coresTema.marcaTexto) } },
+            ) {
+                estadoJanela.SaveableStateProvider("vencimento") {
+                    DatePicker(state = estadoData)
+                }
+            }
+        }
     }
 }
 

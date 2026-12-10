@@ -72,71 +72,77 @@ fun ComprasSemViagemView(
 
     // Aberta por inteiro, como o `.sheet` do iOS (detent .large): na folha
     // pela metade a última compra some e o scroll interno é difícil de achar.
-    ModalBottomSheet(
-        onDismissRequest = aoFechar,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = Espaco.g, vertical = Espaco.g),
+    val estadoFolha = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val estadoRolagem = rememberScrollState()
+    QuandoDestrancado {
+        ModalBottomSheet(
+            onDismissRequest = aoFechar,
+            sheetState = estadoFolha,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().padding(bottom = Espaco.g),
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(estadoRolagem)
+                    .padding(horizontal = Espaco.g, vertical = Espaco.g),
             ) {
-                Text(
-                    "Compras sem viagem",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = coresTema.texto,
-                    modifier = Modifier.weight(1f).semantics { heading() },
-                )
-                Text(
-                    "Fechar",
-                    fontSize = 15.sp,
-                    color = coresTema.marcaTexto,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .clickable(onClick = aoFechar)
-                        .padding(vertical = 12.dp),
-                )
-            }
-            for (compra in compras) {
-                CartaoCompra(
-                    compra = compra,
-                    destino = destinos[compra.id],
-                    fuso = fuso,
-                    aoLancar = { aoLancar(compra) },
-                    aoDescartar = { paraDescartar = compra },
-                    modifier = Modifier.padding(bottom = Espaco.m),
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = Espaco.g),
+                ) {
+                    Text(
+                        "Compras sem viagem",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = coresTema.texto,
+                        modifier = Modifier.weight(1f).semantics { heading() },
+                    )
+                    Text(
+                        "Fechar",
+                        fontSize = 15.sp,
+                        color = coresTema.marcaTexto,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clickable(onClick = aoFechar)
+                            .padding(vertical = 12.dp),
+                    )
+                }
+                for (compra in compras) {
+                    CartaoCompra(
+                        compra = compra,
+                        destino = destinos[compra.id],
+                        fuso = fuso,
+                        aoLancar = { aoLancar(compra) },
+                        aoDescartar = { paraDescartar = compra },
+                        modifier = Modifier.padding(bottom = Espaco.m),
+                    )
+                }
             }
         }
     }
 
     paraDescartar?.let { compra ->
-        AlertDialog(
-            onDismissRequest = { paraDescartar = null },
-            title = { Text("Descartar esta compra?") },
-            text = {
-                Text("${compra.estabelecimento}, ${formatarBRL(compra.valor)}. A compra sai da fila e não tem desfazer.")
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        paraDescartar = null
-                        aoDescartar(compra)
-                    },
-                ) {
-                    Text("Descartar", color = coresTema.estouro)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { paraDescartar = null }) { Text("Cancelar") }
-            },
-        )
+        QuandoDestrancado {
+            AlertDialog(
+                onDismissRequest = { paraDescartar = null },
+                title = { Text("Descartar esta compra?") },
+                text = {
+                    Text("${compra.estabelecimento}, ${formatarBRL(compra.valor)}. A compra sai da fila e não tem desfazer.")
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            paraDescartar = null
+                            aoDescartar(compra)
+                        },
+                    ) {
+                        Text("Descartar", color = coresTema.estouro)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { paraDescartar = null }) { Text("Cancelar") }
+                },
+            )
+        }
     }
 }
 

@@ -164,39 +164,43 @@ fun DetalheGastoView(
     }
 
     if (estado.confirmandoApagar && item != null) {
-        AlertDialog(
-            onDismissRequest = { vm.cancelarApagar() },
-            title = { Text("Apagar este gasto?") },
-            text = { Text(mensagemApagarGasto(item)) },
-            confirmButton = {
-                TextButton(onClick = { vm.confirmarApagar() }) {
-                    Text("Apagar gasto", color = coresTema.estouro)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { vm.cancelarApagar() }) {
-                    Text("Cancelar", color = coresTema.marcaTexto)
-                }
-            },
-        )
+        QuandoDestrancado {
+            AlertDialog(
+                onDismissRequest = { vm.cancelarApagar() },
+                title = { Text("Apagar este gasto?") },
+                text = { Text(mensagemApagarGasto(item)) },
+                confirmButton = {
+                    TextButton(onClick = { vm.confirmarApagar() }) {
+                        Text("Apagar gasto", color = coresTema.estouro)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { vm.cancelarApagar() }) {
+                        Text("Cancelar", color = coresTema.marcaTexto)
+                    }
+                },
+            )
+        }
     }
 
     if (estado.confirmandoDescarte) {
-        AlertDialog(
-            onDismissRequest = { vm.cancelarDescarte() },
-            title = { Text("Descartar a nota?") },
-            text = { Text("A nota guardada não abre neste aparelho e sai do gasto. Não tem desfazer.") },
-            confirmButton = {
-                TextButton(onClick = { vm.confirmarDescarte() }) {
-                    Text("Descartar nota", color = coresTema.estouro)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { vm.cancelarDescarte() }) {
-                    Text("Cancelar", color = coresTema.marcaTexto)
-                }
-            },
-        )
+        QuandoDestrancado {
+            AlertDialog(
+                onDismissRequest = { vm.cancelarDescarte() },
+                title = { Text("Descartar a nota?") },
+                text = { Text("A nota guardada não abre neste aparelho e sai do gasto. Não tem desfazer.") },
+                confirmButton = {
+                    TextButton(onClick = { vm.confirmarDescarte() }) {
+                        Text("Descartar nota", color = coresTema.estouro)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { vm.cancelarDescarte() }) {
+                        Text("Cancelar", color = coresTema.marcaTexto)
+                    }
+                },
+            )
+        }
     }
 
     if (adicionando) {

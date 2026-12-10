@@ -1,18 +1,22 @@
 package br.com.softspend.app.scenes
 
-import android.view.View
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -20,6 +24,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.SavedStateHandle
+import br.com.softspend.app.componentes.DialogoDeErro
+import br.com.softspend.app.models.MensagemDeErro
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.viagemDeTeste
@@ -39,10 +45,10 @@ import org.robolectric.annotation.Config
 
 /**
  * A cortina do bloqueio do app (`scenes/BloqueioView.kt`): trancado, nenhum
- * texto de gasto fica na árvore de semântica (a que o TalkBack lê); um
- * diálogo que já estava aberto fica por baixo da cortina; e o que estava
- * digitado no "Lançar" volta intacto ao destrancar (a tela nunca sai da
- * composição).
+ * texto de gasto fica na árvore de semântica (a que o TalkBack lê); diálogo,
+ * menu ou folha do app não se compõe (nem acima da cortina nem numa janela
+ * legível por baixo); e o que estava aberto/digitado volta intacto ao
+ * destrancar (a tela nunca sai da composição).
  */
 @RunWith(RobolectricTestRunner::class)
 // O build roda em Java 17; o SDK 36 do targetSdk pediria Java 21 no Robolectric.
@@ -115,41 +121,100 @@ class BloqueioViewTest {
     }
 
     /**
-     * Um `AlertDialog` aberto antes de trancar (outra janela, que a camada da
-     * própria tela não cobre) fica por baixo: a janela da cortina é
-     * acrescentada depois dele — a última janela do app é a de cima.
+     * Um `AlertDialog` aberto antes de trancar é outra janela, fora do
+     * `clearAndSetSemantics` da janela principal: ele não pode continuar na
+     * árvore, alcançável pelo TalkBack. Some ao trancar e, como o estado da
+     * tela ficou guardado, volta ao destrancar.
      */
-    @Test fun dialogoAbertoFicaCoberto() {
+    @Test fun dialogoAbertoNaoExisteNaArvoreTrancada() {
         desenhar {
-            AlertDialog(
-                onDismissRequest = {},
-                title = { Text("Excluir conta permanentemente?") },
-                text = { Text("Gasto de R$ 42,00") },
-                confirmButton = { TextButton(onClick = {}) { Text("Excluir minha conta") } },
-            )
+            QuandoDestrancado {
+                AlertDialog(
+                    onDismissRequest = {},
+                    title = { Text("Excluir conta permanentemente?") },
+                    text = { Text("Gasto de R$ 42,00") },
+                    confirmButton = { TextButton(onClick = {}) { Text("Excluir minha conta") } },
+                )
+            }
         }
         regra.onNodeWithText("Excluir conta permanentemente?").assertIsDisplayed()
-        val janelasAntes = janelas()
-        val janelaDoDialogo = janelasAntes.last()
 
         trancado = true
         regra.waitForIdle()
 
-        regra.onAllNodes(isDialog()).assertCountEquals(2)
+        regra.onNodeWithText("Excluir conta permanentemente?").assertDoesNotExist()
+        regra.onNodeWithText("Gasto de R$ 42,00").assertDoesNotExist()
         regra.onNodeWithText(TextosBloqueio.TITULO).assertIsDisplayed()
-        val janelasDepois = janelas()
-        assertEquals(janelasAntes.size + 1, janelasDepois.size)
-        assertTrue("a cortina é a janela de cima", janelasDepois.last() !== janelaDoDialogo)
-        assertTrue(janelasDepois.indexOf(janelaDoDialogo) < janelasDepois.lastIndex)
 
-        // Destrancou: o diálogo continua lá, como estava.
         trancado = false
         regra.waitForIdle()
         regra.onNodeWithText("Excluir conta permanentemente?").assertIsDisplayed()
-        regra.onNodeWithText(TextosBloqueio.TITULO).assertDoesNotExist()
+        regra.onNodeWithText("Gasto de R$ 42,00").assertIsDisplayed()
     }
 
-    @Test fun rascunhoDoLancarVoltaIntacto() {
+    /**
+     * O estado `rememberSaveable` dentro da própria janela (o caso do modo de
+     * digitação do `DatePicker` do Material) atravessa a desmontagem do bloqueio
+     * quando o `SaveableStateHolder` fica fora dela: o texto parcial volta ao destrancar.
+     */
+    @Test fun textoDigitadoDentroDoDialogoVoltaAoDestrancar() {
+        desenhar {
+            val estadoJanela = rememberSaveableStateHolder()
+            QuandoDestrancado {
+                AlertDialog(
+                    onDismissRequest = {},
+                    title = { Text("Escolher data") },
+                    text = {
+                        estadoJanela.SaveableStateProvider("campo") {
+                            CampoInternoDoDialogo()
+                        }
+                    },
+                    confirmButton = { TextButton(onClick = {}) { Text("OK") } },
+                )
+            }
+        }
+
+        regra.onNode(hasContentDescription("Campo interno do diálogo")).performTextInput("1207")
+        regra.waitForIdle()
+        regra.onNode(hasContentDescription("Campo interno do diálogo") and hasText("1207")).assertIsDisplayed()
+
+        trancado = true
+        regra.waitForIdle()
+        regra.onNode(hasContentDescription("Campo interno do diálogo")).assertDoesNotExist()
+
+        trancado = false
+        regra.waitForIdle()
+        regra.onNode(hasContentDescription("Campo interno do diálogo") and hasText("1207")).assertIsDisplayed()
+    }
+
+    /**
+     * Um erro que chega da sincronização já com o app trancado fica guardado
+     * no estado e espera o desbloqueio; a janela dele nunca abre por cima da cortina.
+     */
+    @Test fun erroQueChegaTrancadoNaoAbrePorCima() {
+        var erro by mutableStateOf<MensagemDeErro?>(null)
+        desenhar {
+            DialogoDeErro(erro = erro, aoFechar = { erro = null })
+        }
+
+        trancado = true
+        regra.waitForIdle()
+        erro = MensagemDeErro(mensagem = "A sincronização falhou")
+        regra.waitForIdle()
+
+        regra.onNodeWithText("A sincronização falhou").assertDoesNotExist()
+        regra.onNodeWithText(TextosBloqueio.TITULO).assertIsDisplayed()
+
+        trancado = false
+        regra.waitForIdle()
+        regra.onNodeWithText("A sincronização falhou").assertIsDisplayed()
+    }
+
+    /**
+     * Ao destrancar, o diálogo volta com o mesmo conteúdo e a tela de baixo
+     * volta sem perder o que estava digitado.
+     */
+    @Test fun destrancarDialogoERascunhoVoltamComoEstavam() {
         val relogio = RelogioDoDia(
             relogio = Clock.fixed(Instant.parse("2026-07-05T12:00:00Z"), ZoneId.of("UTC")),
             fuso = { ZoneId.of("America/Sao_Paulo") },
@@ -161,35 +226,56 @@ class BloqueioViewTest {
             relogio,
             SavedStateHandle(mapOf(LancarGastoViewModel.ARG_CICLO_ID to viagem.id.toString())),
         )
-        desenhar { LancarGastoView(vm = vm, aoVoltar = {}) }
+        var dialogoAberto by mutableStateOf(false)
+        desenhar {
+            LancarGastoView(vm = vm, aoVoltar = {})
+            if (dialogoAberto) {
+                QuandoDestrancado {
+                    AlertDialog(
+                        onDismissRequest = {},
+                        title = { Text("Apagar gasto de R$ 43,10?") },
+                        text = { Text("A confirmação continua aqui depois do desbloqueio.") },
+                        confirmButton = { TextButton(onClick = {}) { Text("Apagar gasto") } },
+                    )
+                }
+            }
+        }
 
         regra.onNode(hasContentDescription("Valor em reais")).performTextInput("43,10")
         regra.onNode(hasContentDescription("Descrição")).performScrollTo().performTextInput("Almoço")
         regra.waitForIdle()
         val antes = vm.estado.value.rascunho
         assertEquals("Almoço", antes.titulo)
+        dialogoAberto = true
+        regra.waitForIdle()
+        regra.onNodeWithText("Apagar gasto de R$ 43,10?").assertIsDisplayed()
 
         trancado = true
         regra.waitForIdle()
         assertTrue(!existe("Almoço"))
+        regra.onNodeWithText("Apagar gasto de R$ 43,10?").assertDoesNotExist()
+        regra.onNodeWithText("A confirmação continua aqui depois do desbloqueio.").assertDoesNotExist()
         regra.onNodeWithText(TextosBloqueio.TITULO).assertIsDisplayed()
 
         trancado = false
         regra.waitForIdle()
+        regra.onNodeWithText("Apagar gasto de R$ 43,10?").assertIsDisplayed()
+        regra.onNodeWithText("A confirmação continua aqui depois do desbloqueio.").assertIsDisplayed()
         assertEquals(antes, vm.estado.value.rascunho)
+        regra.onNode(hasContentDescription("Valor em reais") and hasText("43,10")).assertIsDisplayed()
         regra.onNode(hasContentDescription("Descrição") and hasText("Almoço")).performScrollTo().assertIsDisplayed()
         regra.onNodeWithText("Salvar gasto").assertExists()
     }
+}
 
-    /**
-     * As janelas do app na ordem em que entraram (a última fica por cima entre
-     * as do mesmo tipo): `WindowManagerGlobal.mViews`, lido por reflexão no Robolectric.
-     */
-    @Suppress("UNCHECKED_CAST")
-    private fun janelas(): List<View> {
-        val classe = Class.forName("android.view.WindowManagerGlobal")
-        val global = classe.getMethod("getInstance").invoke(null)
-        val campo = classe.getDeclaredField("mViews").apply { isAccessible = true }
-        return (campo.get(global) as List<View>).toList()
-    }
+@androidx.compose.runtime.Composable
+private fun CampoInternoDoDialogo() {
+    var texto by rememberSaveable { mutableStateOf("") }
+    BasicTextField(
+        value = texto,
+        onValueChange = { texto = it },
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { contentDescription = "Campo interno do diálogo" },
+    )
 }
