@@ -52,6 +52,29 @@ class BloqueioEmMemoria(var ativo: Boolean = false) : GuardaBloqueio {
 }
 
 /**
+ * A ponte com o pedido biométrico: ele avisa quando o prompt abriu de verdade
+ * e recebe o descarte enquanto ainda espera a tela ficar em `RESUMED`.
+ */
+class SondaDeAberturaDoPedido {
+    @Volatile var aberto = false
+        private set
+
+    private val _descartado = MutableStateFlow(false)
+    val descartado: StateFlow<Boolean> = _descartado.asStateFlow()
+
+    fun marcarAberto() {
+        aberto = true
+    }
+
+    fun descartar() {
+        _descartado.value = true
+    }
+}
+
+/** Um pedido biométrico, chamado com a sonda da tentativa que o disparou. */
+typealias PedidorDeDesbloqueio = suspend (SondaDeAberturaDoPedido) -> ResultadoBiometria?
+
+/**
  * A máquina de estados do bloqueio, sem Android: o `ProcessLifecycleOwner`
  * avisa o `onStart` ([aoComecar]) e o `onStop` ([aoParar]) do processo; a
  * `MainActivity` liga quem sabe pedir a digital no Perfil ([ligarPedido]); a
@@ -90,14 +113,21 @@ class BloqueioDoApp(
     private var jaComecou = false
     private var paradoEm: Long? = null
 
-    /** Um pedido ao sistema está aberto (o `onStop` dele não conta). */
-    var pedindo: Boolean = false
-        private set
+    private class PedidoEmAndamento(
+        val pedidor: PedidorDeDesbloqueio,
+        val sonda: SondaDeAberturaDoPedido,
+    )
+
+    private var pedidoEmAndamento: PedidoEmAndamento? = null
+
+    /** Um pedido ao sistema está em andamento (o `onStop` dele não conta). */
+    val pedindo: Boolean
+        get() = pedidoEmAndamento != null
 
     /** Trancou e ainda não pediu: o próximo `onResume` pede sozinho, uma vez. */
     private var pedirSozinho = false
 
-    private var pedidor: (suspend () -> ResultadoBiometria?)? = null
+    private var pedidor: (PedidorDeDesbloqueio)? = null
 
     /**
      * O `onStop` que chegou durante um pedido: só vale se o pedido não terminar
@@ -146,16 +176,26 @@ class BloqueioDoApp(
     fun devePedirSozinho(): Boolean = _trancado.value && pedirSozinho && !pedindo
 
     /** A `MainActivity` liga quem pede ao sistema no Perfil; as outras entradas passam o seu na hora. */
-    fun ligarPedido(pedidor: suspend () -> ResultadoBiometria?) {
+    fun ligarPedido(pedidor: PedidorDeDesbloqueio) {
         this.pedidor = pedidor
     }
 
-    fun desligarPedido(pedidor: suspend () -> ResultadoBiometria?) {
+    fun desligarPedido(pedidor: PedidorDeDesbloqueio) {
         if (this.pedidor === pedidor) this.pedidor = null
     }
 
-    /** "Desbloquear" da cortina (e o pedido sozinho dela). Destrancado, não faz nada. */
-    suspend fun desbloquear(pedidorNaHora: (suspend () -> ResultadoBiometria?)? = null): ResultadoBiometria? {
+    /**
+     * O toque em "Desbloquear". Um pedido de outra entrada que ainda não abriu
+     * (esperando o `RESUMED`) é descartado para o pedido desta tela rodar.
+     * Destrancado, não faz nada.
+     */
+    suspend fun desbloquear(pedidorNaHora: (PedidorDeDesbloqueio)? = null): ResultadoBiometria? {
+        if (!_trancado.value) return null
+        return pedir(pedidorNaHora, peloToque = true)
+    }
+
+    /** O pedido automático da cortina: nunca passa por cima de um pedido em andamento. */
+    suspend fun desbloquearSozinho(pedidorNaHora: (PedidorDeDesbloqueio)? = null): ResultadoBiometria? {
         if (!_trancado.value) return null
         return pedir(pedidorNaHora)
     }
@@ -193,27 +233,44 @@ class BloqueioDoApp(
         paradoEm = null
     }
 
-    private suspend fun pedir(pedidorNaHora: (suspend () -> ResultadoBiometria?)? = null): ResultadoBiometria? {
+    private suspend fun pedir(
+        pedidorNaHora: (PedidorDeDesbloqueio)? = null,
+        peloToque: Boolean = false,
+    ): ResultadoBiometria? {
         val quem = pedidorNaHora ?: pedidor ?: return null
-        if (pedindo) return null
-        pedindo = true
+        pedidoEmAndamento?.let { atual ->
+            val podeTrocar = peloToque && quem !== atual.pedidor && !atual.sonda.aberto
+            if (!podeTrocar) return null
+            if (pedidoEmAndamento === atual) pedidoEmAndamento = null
+            atual.sonda.descartar()
+        }
+
+        val sonda = SondaDeAberturaDoPedido()
+        val corrente = PedidoEmAndamento(quem, sonda)
+        pedidoEmAndamento = corrente
         pedirSozinho = false
         paradoDuranteOPedido = null
         voltouDuranteOPedido = false
         var resultado: ResultadoBiometria? = null
+        var vigente = false
         try {
-            resultado = quem()
+            resultado = quem(sonda)
+            vigente = pedidoEmAndamento === corrente
         } catch (cancelamento: CancellationException) {
             throw cancelamento
         } catch (_: Exception) {
             resultado = null
+            vigente = pedidoEmAndamento === corrente
         } finally {
-            pedindo = false
-            // Cancelou, não abriu ou a tela morreu: o `onStop` do meio do pedido vale.
-            if (resultado != ResultadoBiometria.Desbloqueou) contarParadaDoPedido()
-            paradoDuranteOPedido = null
-            voltouDuranteOPedido = false
+            if (pedidoEmAndamento === corrente) {
+                pedidoEmAndamento = null
+                // Cancelou, não abriu ou a tela morreu: o `onStop` do meio do pedido vale.
+                if (resultado != ResultadoBiometria.Desbloqueou) contarParadaDoPedido()
+                paradoDuranteOPedido = null
+                voltouDuranteOPedido = false
+            }
         }
+        if (!vigente) return null
         when (resultado) {
             ResultadoBiometria.Desbloqueou -> _trancado.value = false
             ResultadoBiometria.SemTrava -> desligar()

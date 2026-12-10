@@ -18,8 +18,7 @@ A `MainActivity` virou `FragmentActivity` (o `BiometricPrompt` vive num fragment
 (AppCompat): no Android 8 (API 26 e 27) o pedido de digital é um diálogo do AppCompat, que exige esse tema.
 Os `onStart`/`onStop` que alimentam a máquina são os do `ProcessLifecycleOwner`, não os de uma Activity: abrir ou
 fechar o formulário do atalho dentro do app não zera nem reinicia a contagem dos 30 s. O pedido automático nasce na
-própria cortina (`ConteudoComBloqueio`) e espera a entrada ficar em `RESUMED`, então qualquer Activity coberta por
-ela recebe o mesmo comportamento.
+própria cortina (`ConteudoComBloqueio`), então qualquer Activity coberta por ela recebe o mesmo comportamento.
 
 ## Regras da máquina de estados
 
@@ -29,10 +28,18 @@ ela recebe o mesmo comportamento.
 4. O `onStop` causado pelo próprio pedido não conta (no Android 8 a 10 a senha do celular abre outra tela):
    durante o pedido ele fica guardado à parte e só some se o pedido **desbloquear**. Se o pedido cancelar (Home
    com o pedido do Perfil aberto, por exemplo), conta como um `onStop` comum e a regra dos 30 s vale.
-5. Trancou: a cortina pede sozinha **uma vez** quando a entrada fica em `RESUMED`. Cancelou: continua trancado e espera o toque em "Desbloquear".
+5. Trancou: a cortina pede sozinha **uma vez**. A entrada que ainda nem está visível (abaixo de `STARTED`) não
+   pede nada — o pedido devolve `null` na hora, sem ficar esperando uma tela de fundo; a já visível espera o
+   `RESUMED`, porque o prompt do sistema não abre antes. Cancelou: continua trancado e espera o toque em "Desbloquear".
 6. Sair da conta e apagar a conta desligam (o `logout` chama `desligar`; o `ApagarDadosLocais` limpa as preferências).
 7. O pedido responde "sem bloqueio de tela" (a pessoa tirou o PIN do celular): desliga e abre — sem isso a
    pessoa ficaria presa fora do app, e quem segura o celular destravado já teria acesso a ele.
+8. Duas entradas trancam juntas (`MainActivity` e `RegistrarGastoActivity` são tarefas separadas) e as duas cortinas
+   podem pedir ao mesmo tempo. O pedido de quem não está em primeiro plano não pode travar o botão da outra:
+   o toque em "Desbloquear" descarta um pedido de outra entrada que ainda não abriu (a espera do `RESUMED`) e roda
+   o seu; o pedido automático nunca passa por cima de outro; prompt já aberto não é descartado (dois prompts não se
+   empilham); e a resposta tardia de um pedido descartado é ignorada — não tranca de novo nem limpa o pedido que o
+   substituiu. Em todos os fins de um pedido (resposta, cancelamento da corrotina, `null`) o estado `pedindo` limpa.
 
 ## Cortina
 

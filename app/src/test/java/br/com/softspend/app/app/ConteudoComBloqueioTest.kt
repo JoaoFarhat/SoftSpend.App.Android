@@ -8,6 +8,7 @@ import androidx.compose.ui.test.performClick
 import br.com.softspend.app.scenes.TextosBloqueio
 import br.com.softspend.app.services.BloqueioDoApp
 import br.com.softspend.app.services.BloqueioEmMemoria
+import br.com.softspend.app.services.PedidorDeDesbloqueio
 import br.com.softspend.app.services.ResultadoBiometria
 import br.com.softspend.app.tema.SoftSpendTema
 import org.junit.Assert.assertEquals
@@ -34,7 +35,7 @@ class ConteudoComBloqueioTest {
         val bloqueio = BloqueioDoApp(BloqueioEmMemoria(ativo = true), agora = { 0L }, temSessao = { true })
         bloqueio.aoComecar()
         var pedidos = 0
-        val pedidorQuebrado: suspend () -> ResultadoBiometria? = {
+        val pedidorQuebrado: PedidorDeDesbloqueio = {
             pedidos++
             throw IllegalStateException("fragmento com estado já salvo")
         }
