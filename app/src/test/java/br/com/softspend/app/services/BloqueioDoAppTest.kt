@@ -118,6 +118,27 @@ class BloqueioDoAppTest {
         assertEquals(1, b.pedidos)
     }
 
+    @Test fun aSondaDizSeOPedidoEhAutomatico() = runTest {
+        val b = Bancada()
+        val sondas = mutableListOf<SondaDeAberturaDoPedido>()
+        b.bloqueio.ligarPedido { sonda ->
+            sondas += sonda
+            ResultadoBiometria.Cancelou
+        }
+        b.bloqueio.aoComecar()
+
+        b.bloqueio.desbloquearSozinho()
+        b.bloqueio.desbloquear()
+        b.bloqueio.ligarComConfirmacao()
+        b.bloqueio.desligarComConfirmacao()
+
+        assertEquals(4, sondas.size)
+        assertTrue(sondas[0].automatico)
+        assertFalse(sondas[1].automatico)
+        assertFalse(sondas[2].automatico)
+        assertFalse(sondas[3].automatico)
+    }
+
     /**
      * No Android 8 a 10 a senha do celular abre outra tela: a `MainActivity`
      * para (`onStop`) e volta (`onStart`) durante o pedido. Mesmo demorando

@@ -39,7 +39,7 @@ class PedidoDeBiometria(private val atividade: FragmentActivity) {
             }.first { (ciclo, foiDescartado) ->
                 foiDescartado || ciclo.isAtLeast(Lifecycle.State.RESUMED) || !ciclo.isAtLeast(Lifecycle.State.STARTED)
             }
-            if (!descartado && estado.isAtLeast(Lifecycle.State.RESUMED)) {
+            if (!descartado && estado.isAtLeast(Lifecycle.State.RESUMED) && sonda.automatico) {
                 // Na partida a frio de uma entrada translúcida no Android 14, RESUMED
                 // chega antes de a tarefa tomar o lugar da tela inicial. Se o prompt
                 // abre nesse intervalo, o SystemUI vê o launcher por cima e cancela o
@@ -51,7 +51,9 @@ class PedidoDeBiometria(private val atividade: FragmentActivity) {
                 null
             } else {
                 withContext(Dispatchers.Main.immediate) {
-                    if (!Biometria.celularTemTrava(atividade)) {
+                    if (sonda.descartado.value) {
+                        null
+                    } else if (!Biometria.celularTemTrava(atividade)) {
                         ResultadoBiometria.SemTrava
                     } else {
                         suspendCancellableCoroutine<ResultadoBiometria?> { continuacao ->
