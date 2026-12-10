@@ -55,7 +55,7 @@ class BloqueioEmMemoria(var ativo: Boolean = false) : GuardaBloqueio {
  * A ponte com o pedido biométrico: ele avisa quando o prompt abriu de verdade
  * e recebe o descarte enquanto ainda espera a tela ficar em `RESUMED`.
  */
-class SondaDeAberturaDoPedido {
+class SondaDeAberturaDoPedido(val automatico: Boolean) {
     @Volatile var aberto = false
         private set
 
@@ -197,7 +197,7 @@ class BloqueioDoApp(
     /** O pedido automático da cortina: nunca passa por cima de um pedido em andamento. */
     suspend fun desbloquearSozinho(pedidorNaHora: (PedidorDeDesbloqueio)? = null): ResultadoBiometria? {
         if (!_trancado.value) return null
-        return pedir(pedidorNaHora)
+        return pedir(pedidorNaHora, automatico = true)
     }
 
     /**
@@ -236,6 +236,7 @@ class BloqueioDoApp(
     private suspend fun pedir(
         pedidorNaHora: (PedidorDeDesbloqueio)? = null,
         peloToque: Boolean = false,
+        automatico: Boolean = false,
     ): ResultadoBiometria? {
         val quem = pedidorNaHora ?: pedidor ?: return null
         pedidoEmAndamento?.let { atual ->
@@ -245,7 +246,7 @@ class BloqueioDoApp(
             atual.sonda.descartar()
         }
 
-        val sonda = SondaDeAberturaDoPedido()
+        val sonda = SondaDeAberturaDoPedido(automatico)
         val corrente = PedidoEmAndamento(quem, sonda)
         pedidoEmAndamento = corrente
         pedirSozinho = false
