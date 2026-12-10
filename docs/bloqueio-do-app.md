@@ -50,6 +50,13 @@ própria cortina (`ConteudoComBloqueio`), então qualquer Activity coberta por e
   por baixo dela. O estado continua fora da janela: flags e rascunhos na tela, rolagem das folhas e, nos
   `DatePickerDialog`, um `SaveableStateHolder` guarda o `rememberSaveable` interno (inclusive a digitação manual
   do vencimento). O que estava aberto volta ao destrancar, e um erro que chega trancado espera o desbloqueio.
+- Regra para diálogo novo: todo `rememberSaveable` criado **dentro** da janela (campo de texto, aba, rolagem
+  interna) precisa ficar sob um `SaveableStateProvider` cujo `rememberSaveableStateHolder` vive fora do
+  `QuandoDestrancado`. Cada `Dialog` tem o próprio `LocalSaveableStateRegistry`, então o estado de lá dentro não
+  se salva sozinho quando a janela desmonta no trancamento — sem o provider, o próximo diálogo com campo de texto
+  repete o defeito que a digitação manual do `DatePicker` tinha. O padrão está em `CampoVencimento`
+  (ImportarFaturaView) e `SeletorDeData` (NewCicloView); o teste `textoDigitadoDentroDoDialogoVoltaAoDestrancar`
+  cobre o mecanismo.
 - Textos (regra 4): título "SoftSpend bloqueado", botão "Desbloquear" e "Sair da conta".
 - "Sair da conta" (regra 5) chama o `logout()`, que desliga o bloqueio e leva ao "Entrar": quem perdeu o acesso
   ao desbloqueio não fica preso fora do app.
