@@ -291,13 +291,17 @@ fun ConfirmarGastoView(
     // leitura: a pergunta em folha. Fechar sem responder anexa sem ler.
     if (estado.perguntandoConsentimento) {
         val estadoFolha = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val estadoRolagem = rememberScrollState()
         QuandoDestrancado {
             ModalBottomSheet(
                 onDismissRequest = { vm.consentimentoSemResposta() },
                 sheetState = estadoFolha,
                 containerColor = coresTema.fundo,
             ) {
-                ConsentimentoLeituraView(aoResponder = { vm.responderConsentimento(it) })
+                ConsentimentoLeituraView(
+                    aoResponder = { vm.responderConsentimento(it) },
+                    estadoRolagem = estadoRolagem,
+                )
             }
         }
     }

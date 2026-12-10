@@ -47,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -523,6 +524,7 @@ private fun CampoVencimento(data: LocalDate, aoEscolher: (LocalDate) -> Unit) {
     }
     if (aberto) {
         val estadoData = rememberDatePickerState(initialSelectedDateMillis = data.atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli())
+        val estadoJanela = rememberSaveableStateHolder()
         QuandoDestrancado {
             DatePickerDialog(
                 onDismissRequest = { aberto = false },
@@ -533,7 +535,11 @@ private fun CampoVencimento(data: LocalDate, aoEscolher: (LocalDate) -> Unit) {
                     }) { Text("OK", color = coresTema.marcaTexto) }
                 },
                 dismissButton = { TextButton(onClick = { aberto = false }) { Text("Cancelar", color = coresTema.marcaTexto) } },
-            ) { DatePicker(state = estadoData) }
+            ) {
+                estadoJanela.SaveableStateProvider("vencimento") {
+                    DatePicker(state = estadoData)
+                }
+            }
         }
     }
 }

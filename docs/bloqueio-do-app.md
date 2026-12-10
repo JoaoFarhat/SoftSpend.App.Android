@@ -40,8 +40,9 @@ ela recebe o mesmo comportamento.
 - O conteúdo de baixo fica com `clearAndSetSemantics {}`: o TalkBack não lê gasto nenhum.
 - `LocalBloqueado` acompanha esse conteúdo. `AlertDialog`, `DropdownMenu`, `ModalBottomSheet` e `DatePickerDialog`
   só se compõem destrancados (`QuandoDestrancado`): nenhum abre por cima da cortina nem fica numa janela legível
-  por baixo dela. O estado continua na tela — o que estava aberto volta ao destrancar, e um erro que chega
-  trancado espera o desbloqueio.
+  por baixo dela. O estado continua fora da janela: flags e rascunhos na tela, rolagem das folhas e, nos
+  `DatePickerDialog`, um `SaveableStateHolder` guarda o `rememberSaveable` interno (inclusive a digitação manual
+  do vencimento). O que estava aberto volta ao destrancar, e um erro que chega trancado espera o desbloqueio.
 - Textos (regra 4): título "SoftSpend bloqueado", botão "Desbloquear" e "Sair da conta".
 - "Sair da conta" (regra 5) chama o `logout()`, que desliga o bloqueio e leva ao "Entrar": quem perdeu o acesso
   ao desbloqueio não fica preso fora do app.

@@ -1,12 +1,19 @@
 package br.com.softspend.app.scenes
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -146,6 +153,41 @@ class BloqueioViewTest {
     }
 
     /**
+     * O estado `rememberSaveable` dentro da própria janela (o caso do modo de
+     * digitação do `DatePicker` do Material) atravessa a desmontagem do bloqueio
+     * quando o `SaveableStateHolder` fica fora dela: o texto parcial volta ao destrancar.
+     */
+    @Test fun textoDigitadoDentroDoDialogoVoltaAoDestrancar() {
+        desenhar {
+            val estadoJanela = rememberSaveableStateHolder()
+            QuandoDestrancado {
+                AlertDialog(
+                    onDismissRequest = {},
+                    title = { Text("Escolher data") },
+                    text = {
+                        estadoJanela.SaveableStateProvider("campo") {
+                            CampoInternoDoDialogo()
+                        }
+                    },
+                    confirmButton = { TextButton(onClick = {}) { Text("OK") } },
+                )
+            }
+        }
+
+        regra.onNode(hasContentDescription("Campo interno do diálogo")).performTextInput("1207")
+        regra.waitForIdle()
+        regra.onNode(hasContentDescription("Campo interno do diálogo") and hasText("1207")).assertIsDisplayed()
+
+        trancado = true
+        regra.waitForIdle()
+        regra.onNode(hasContentDescription("Campo interno do diálogo")).assertDoesNotExist()
+
+        trancado = false
+        regra.waitForIdle()
+        regra.onNode(hasContentDescription("Campo interno do diálogo") and hasText("1207")).assertIsDisplayed()
+    }
+
+    /**
      * Um erro que chega da sincronização já com o app trancado fica guardado
      * no estado e espera o desbloqueio; a janela dele nunca abre por cima da cortina.
      */
@@ -220,7 +262,20 @@ class BloqueioViewTest {
         regra.onNodeWithText("Apagar gasto de R$ 43,10?").assertIsDisplayed()
         regra.onNodeWithText("A confirmação continua aqui depois do desbloqueio.").assertIsDisplayed()
         assertEquals(antes, vm.estado.value.rascunho)
+        regra.onNode(hasContentDescription("Valor em reais") and hasText("43,10")).assertIsDisplayed()
         regra.onNode(hasContentDescription("Descrição") and hasText("Almoço")).performScrollTo().assertIsDisplayed()
         regra.onNodeWithText("Salvar gasto").assertExists()
     }
+}
+
+@androidx.compose.runtime.Composable
+private fun CampoInternoDoDialogo() {
+    var texto by rememberSaveable { mutableStateOf("") }
+    BasicTextField(
+        value = texto,
+        onValueChange = { texto = it },
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { contentDescription = "Campo interno do diálogo" },
+    )
 }
