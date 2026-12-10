@@ -1,4 +1,5 @@
 import br.com.softspend.versao.calcularVersionCode
+import org.gradle.api.tasks.testing.Test
 import java.util.Properties
 
 plugins {
@@ -177,6 +178,11 @@ dependencies {
 
 // O teste de isolamento da fase 10e lê o APK release final; subir os testes de
 // debug monta o release antes (na mesma chamada os dois `assemble*` saem já prontos).
-tasks.matching { it.name == "testDebugUnitTest" }.configureEach {
-    dependsOn("assembleRelease")
+// O Robolectric segura recursos de tela no mesmo processo dos testes; 2 GB dão
+// folga para a suíte inteira sem reiniciar a JVM a cada classe.
+tasks.withType<Test>().configureEach {
+    if (name == "testDebugUnitTest") {
+        dependsOn("assembleRelease")
+        maxHeapSize = "2g"
+    }
 }
