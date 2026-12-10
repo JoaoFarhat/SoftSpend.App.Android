@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import br.com.softspend.app.componentes.BarraDeNavegacao
 import br.com.softspend.app.componentes.DialogoDeErro
 import br.com.softspend.app.componentes.LinksLegais
+import br.com.softspend.app.componentes.iniciaisDoNome
 import br.com.softspend.app.componentes.larguraLegivel
 import br.com.softspend.app.services.NotificacoesDoAparelho
 import br.com.softspend.app.tema.Espaco
@@ -259,10 +260,6 @@ object TextosPerfil {
 
 // MARK: Partes (mesmo desenho do PerfilView.swift)
 
-/** Duas primeiras letras do nome, como o `UsuarioMenu.iniciais` do iOS. */
-private fun iniciaisDe(nome: String): String =
-    nome.trim().take(2).uppercase().ifEmpty { "?" }
-
 @Composable
 private fun Cabecalho(nome: String, email: String) {
     Column(
@@ -282,7 +279,7 @@ private fun Cabecalho(nome: String, email: String) {
                 .clearAndSetSemantics {},
         ) {
             Text(
-                text = iniciaisDe(nome),
+                text = iniciaisDoNome(nome),
                 fontSize = 26.sp,
                 fontWeight = FontWeight.Bold,
                 color = coresTema.marcaTexto,

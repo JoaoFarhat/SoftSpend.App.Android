@@ -1,6 +1,7 @@
 package br.com.softspend.app.viewmodels
 
 import androidx.lifecycle.ViewModel
+import br.com.softspend.app.componentes.iniciaisDoNome
 import br.com.softspend.app.services.AuthService
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.SyncManager
@@ -9,8 +10,8 @@ import kotlinx.coroutines.flow.StateFlow
 
 /** Nome e e-mail mostrados no avatar e no menu (`UsuarioMenu` do iOS). */
 data class UsuarioMenu(val nome: String, val email: String) {
-    /** "João Victor Farhat" → "JO" (duas primeiras letras do nome, como já era). */
-    val iniciais: String get() = nome.trim().take(2).uppercase().ifEmpty { "?" }
+    /** "João Victor Farhat" → "JO" (dois primeiros caracteres visíveis, como o iOS). */
+    val iniciais: String get() = iniciaisDoNome(nome)
 }
 
 /**

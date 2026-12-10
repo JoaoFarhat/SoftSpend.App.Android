@@ -15,6 +15,27 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.softspend.app.tema.coresTema
 import br.com.softspend.app.viewmodels.UsuarioMenu
+import java.text.BreakIterator
+
+/**
+ * Duas primeiras posições visíveis do nome (`prefix(2)` do iOS): o emoji
+ * inteiro conta como uma e o acento combinado fica com a letra. Vazio vira "?".
+ */
+fun iniciaisDoNome(nome: String): String {
+    val limpo = nome.trim()
+    if (limpo.isEmpty()) return "?"
+
+    val iterador = BreakIterator.getCharacterInstance().apply { setText(limpo) }
+    var fim = iterador.first()
+    var caracteres = 0
+    while (caracteres < 2) {
+        val proximo = iterador.next()
+        if (proximo == BreakIterator.DONE) break
+        fim = proximo
+        caracteres += 1
+    }
+    return limpo.substring(0, fim).uppercase()
+}
 
 /**
  * Círculo com as iniciais (`AvatarIniciais` do iOS). Aberto (menu visível)
