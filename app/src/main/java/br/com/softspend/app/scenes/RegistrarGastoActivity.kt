@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.CreationExtras
 import br.com.softspend.app.app.ConteudoComBloqueio
 import br.com.softspend.app.app.MainActivity
@@ -137,6 +138,7 @@ class RegistrarGastoActivity : FragmentActivity() {
                     registrar = { valor, estabelecimento ->
                         app.container.registrarRapido(valor, estabelecimento, usuario)
                     },
+                    salvo = extras.createSavedStateHandle(),
                 ) as T
             }
         }
