@@ -95,11 +95,14 @@ internal class VarreduraDeAcessibilidade(private val regra: ComposeContentTestRu
             parent?.config?.getOrNull(SemanticsProperties.Text)?.isNotEmpty() == true &&
             parent?.config?.getOrNull(SemanticsActions.OnClick) == null
 
+    private fun SemanticsNode.escondidoDaAcessibilidade(): Boolean =
+        config.getOrNull(SemanticsProperties.HideFromAccessibility) != null
+
     /** Clicável com rótulo falável e área ≥ 48 × 48 dp (§8). */
     fun conferirClicaveis(tela: String) {
         val problemas = mutableListOf<String>()
         varrer(hasClickAction()).forEach { no ->
-            if (!no.temRotuloParaTalkBack() && !no.ehLinkInline()) {
+            if (!no.escondidoDaAcessibilidade() && !no.temRotuloParaTalkBack() && !no.ehLinkInline()) {
                 problemas += "clicável sem rótulo para o TalkBack: $no"
             }
             if (!no.ehLinkInline()) {
@@ -136,8 +139,16 @@ internal class VarreduraDeAcessibilidade(private val regra: ComposeContentTestRu
             ) {
                 return false
             }
-            if (ancestral.config.getOrNull(SemanticsActions.OnClick) != null) return true
-            if (ancestral.config.getOrNull(SemanticsProperties.Role) == Role.Button) return true
+            if (ancestral.config.getOrNull(SemanticsActions.OnClick) != null &&
+                !ancestral.escondidoDaAcessibilidade()
+            ) {
+                return true
+            }
+            if (ancestral.config.getOrNull(SemanticsProperties.Role) == Role.Button &&
+                !ancestral.escondidoDaAcessibilidade()
+            ) {
+                return true
+            }
             ancestral = ancestral.parent
         }
         return false
