@@ -371,23 +371,25 @@ private fun BotaoGaleria(seletores: SeletoresDeComprovante) {
         TextButton(onClick = { aberto = true }, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Galeria", fontSize = 17.sp, color = textoDoVisor.copy(alpha = 0.9f))
         }
-        DropdownMenu(expanded = aberto, onDismissRequest = { aberto = false }) {
-            DropdownMenuItem(
-                text = { Text("Fotos") },
-                leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, contentDescription = null) },
-                onClick = {
-                    aberto = false
-                    seletores.abrirFotos()
-                },
-            )
-            DropdownMenuItem(
-                text = { Text("Arquivos") },
-                leadingIcon = { Icon(Icons.Outlined.Folder, contentDescription = null) },
-                onClick = {
-                    aberto = false
-                    seletores.abrirArquivos()
-                },
-            )
+        QuandoDestrancado {
+            DropdownMenu(expanded = aberto, onDismissRequest = { aberto = false }) {
+                DropdownMenuItem(
+                    text = { Text("Fotos") },
+                    leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, contentDescription = null) },
+                    onClick = {
+                        aberto = false
+                        seletores.abrirFotos()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("Arquivos") },
+                    leadingIcon = { Icon(Icons.Outlined.Folder, contentDescription = null) },
+                    onClick = {
+                        aberto = false
+                        seletores.abrirArquivos()
+                    },
+                )
+            }
         }
     }
 }

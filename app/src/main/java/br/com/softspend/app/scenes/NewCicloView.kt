@@ -296,21 +296,23 @@ fun NewCicloView(vm: NovaViagemViewModel, aoVoltar: () -> Unit) {
 
     // Encurtar com gastos fora das novas datas: confirma antes de excluir.
     if (estado.gastosEmRisco > 0) {
-        AlertDialog(
-            onDismissRequest = { vm.cancelarEncurtar() },
-            title = { Text("Encurtar a viagem?") },
-            text = { Text(textoEncurtar(estado.gastosEmRisco)) },
-            confirmButton = {
-                TextButton(onClick = { vm.confirmarEncurtar() }) {
-                    Text("Salvar e excluir", color = coresTema.estouro)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { vm.cancelarEncurtar() }) {
-                    Text("Cancelar")
-                }
-            },
-        )
+        QuandoDestrancado {
+            AlertDialog(
+                onDismissRequest = { vm.cancelarEncurtar() },
+                title = { Text("Encurtar a viagem?") },
+                text = { Text(textoEncurtar(estado.gastosEmRisco)) },
+                confirmButton = {
+                    TextButton(onClick = { vm.confirmarEncurtar() }) {
+                        Text("Salvar e excluir", color = coresTema.estouro)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { vm.cancelarEncurtar() }) {
+                        Text("Cancelar")
+                    }
+                },
+            )
+        }
     }
 }
 
@@ -456,34 +458,36 @@ private fun SeletorDeData(
             yearRange = intervalo.start.year..intervalo.endInclusive.year,
             selectableDates = selecionaveis,
         )
-        DatePickerDialog(
-            onDismissRequest = aoFechar,
-            confirmButton = {
-                TextButton(onClick = {
-                    val escolhida = estadoData.selectedDateMillis
-                    if (escolhida != null) aoEscolher(paraData(escolhida)) else aoFechar()
-                }) {
-                    Text("OK", color = coresTema.marcaTexto)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = aoFechar) {
-                    Text("Cancelar", color = coresTema.marcaTexto)
-                }
-            },
-        ) {
-            DatePicker(
-                state = estadoData,
-                showModeToggle = false,
-                title = {
-                    Text(
-                        titulo,
-                        modifier = Modifier
-                            .padding(start = 24.dp, end = 12.dp, top = 16.dp)
-                            .semantics { heading() },
-                    )
+        QuandoDestrancado {
+            DatePickerDialog(
+                onDismissRequest = aoFechar,
+                confirmButton = {
+                    TextButton(onClick = {
+                        val escolhida = estadoData.selectedDateMillis
+                        if (escolhida != null) aoEscolher(paraData(escolhida)) else aoFechar()
+                    }) {
+                        Text("OK", color = coresTema.marcaTexto)
+                    }
                 },
-            )
+                dismissButton = {
+                    TextButton(onClick = aoFechar) {
+                        Text("Cancelar", color = coresTema.marcaTexto)
+                    }
+                },
+            ) {
+                DatePicker(
+                    state = estadoData,
+                    showModeToggle = false,
+                    title = {
+                        Text(
+                            titulo,
+                            modifier = Modifier
+                                .padding(start = 24.dp, end = 12.dp, top = 16.dp)
+                                .semantics { heading() },
+                        )
+                    },
+                )
+            }
         }
     }
 }

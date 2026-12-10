@@ -6,6 +6,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.sp
 import br.com.softspend.app.models.MensagemDeErro
+import br.com.softspend.app.scenes.QuandoDestrancado
 import br.com.softspend.app.tema.coresTema
 
 /**
@@ -16,19 +17,21 @@ import br.com.softspend.app.tema.coresTema
 @Composable
 fun DialogoDeErro(erro: MensagemDeErro?, aoFechar: () -> Unit) {
     if (erro == null) return
-    AlertDialog(
-        onDismissRequest = aoFechar,
-        confirmButton = {
-            TextButton(onClick = aoFechar) {
-                Text("OK", color = coresTema.marcaTexto)
-            }
-        },
-        title = { Text(erro.titulo) },
-        text = {
-            androidx.compose.foundation.layout.Column {
-                Text(erro.mensagem)
-                erro.requestId?.let { Text("ID: $it", fontSize = 12.sp, color = coresTema.textoFraco) }
-            }
-        },
-    )
+    QuandoDestrancado {
+        AlertDialog(
+            onDismissRequest = aoFechar,
+            confirmButton = {
+                TextButton(onClick = aoFechar) {
+                    Text("OK", color = coresTema.marcaTexto)
+                }
+            },
+            title = { Text(erro.titulo) },
+            text = {
+                androidx.compose.foundation.layout.Column {
+                    Text(erro.mensagem)
+                    erro.requestId?.let { Text("ID: $it", fontSize = 12.sp, color = coresTema.textoFraco) }
+                }
+            },
+        )
+    }
 }

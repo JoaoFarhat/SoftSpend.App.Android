@@ -523,16 +523,18 @@ private fun CampoVencimento(data: LocalDate, aoEscolher: (LocalDate) -> Unit) {
     }
     if (aberto) {
         val estadoData = rememberDatePickerState(initialSelectedDateMillis = data.atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli())
-        DatePickerDialog(
-            onDismissRequest = { aberto = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    estadoData.selectedDateMillis?.let { aoEscolher(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()) }
-                    aberto = false
-                }) { Text("OK", color = coresTema.marcaTexto) }
-            },
-            dismissButton = { TextButton(onClick = { aberto = false }) { Text("Cancelar", color = coresTema.marcaTexto) } },
-        ) { DatePicker(state = estadoData) }
+        QuandoDestrancado {
+            DatePickerDialog(
+                onDismissRequest = { aberto = false },
+                confirmButton = {
+                    TextButton(onClick = {
+                        estadoData.selectedDateMillis?.let { aoEscolher(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()) }
+                        aberto = false
+                    }) { Text("OK", color = coresTema.marcaTexto) }
+                },
+                dismissButton = { TextButton(onClick = { aberto = false }) { Text("Cancelar", color = coresTema.marcaTexto) } },
+            ) { DatePicker(state = estadoData) }
+        }
     }
 }
 

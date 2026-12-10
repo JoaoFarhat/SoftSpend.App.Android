@@ -221,26 +221,28 @@ fun PerfilView(vm: PerfilViewModel, aoVoltar: () -> Unit, aoAbrirAtalho: () -> U
     // O `confirmationDialog` do iOS: mesmo título, mesma mensagem (com
     // "Play Store" no lugar de "App Store"), mesma ação destrutiva.
     if (estado.confirmandoExclusao) {
-        AlertDialog(
-            onDismissRequest = vm::cancelarExclusao,
-            title = { Text("Excluir conta permanentemente?") },
-            text = {
-                Text(
-                    "Todos os seus dados, ciclos e gastos serão apagados. Esta ação não pode ser desfeita.\n\n" +
-                        "Excluir a conta não cancela uma assinatura da Play Store.",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = vm::confirmarExclusao) {
-                    Text("Excluir minha conta", color = coresTema.estouro)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = vm::cancelarExclusao) {
-                    Text("Cancelar", color = coresTema.marcaTexto)
-                }
-            },
-        )
+        QuandoDestrancado {
+            AlertDialog(
+                onDismissRequest = vm::cancelarExclusao,
+                title = { Text("Excluir conta permanentemente?") },
+                text = {
+                    Text(
+                        "Todos os seus dados, ciclos e gastos serão apagados. Esta ação não pode ser desfeita.\n\n" +
+                            "Excluir a conta não cancela uma assinatura da Play Store.",
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = vm::confirmarExclusao) {
+                        Text("Excluir minha conta", color = coresTema.estouro)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = vm::cancelarExclusao) {
+                        Text("Cancelar", color = coresTema.marcaTexto)
+                    }
+                },
+            )
+        }
     }
 
     // O `errorManager?.show` do iOS: a exclusão falhou, a sessão continua.
@@ -465,19 +467,21 @@ private fun LinhaTema(tema: PreferenciaTema, aoEscolher: (PreferenciaTema) -> Un
                 modifier = Modifier.padding(start = 4.dp).size(18.dp),
             )
         }
-        DropdownMenu(expanded = aberto, onDismissRequest = { aberto = false }) {
-            for (opcao in PreferenciaTema.entries) {
-                DropdownMenuItem(
-                    text = { Text(opcao.nome) },
-                    onClick = {
-                        aberto = false
-                        aoEscolher(opcao)
-                    },
-                    trailingIcon = {
-                        if (opcao == tema) Icon(Icons.Filled.Check, contentDescription = null, tint = coresTema.marcaTexto)
-                    },
-                    modifier = Modifier.semantics { if (opcao == tema) contentDescription = "${opcao.nome}, escolhido" },
-                )
+        QuandoDestrancado {
+            DropdownMenu(expanded = aberto, onDismissRequest = { aberto = false }) {
+                for (opcao in PreferenciaTema.entries) {
+                    DropdownMenuItem(
+                        text = { Text(opcao.nome) },
+                        onClick = {
+                            aberto = false
+                            aoEscolher(opcao)
+                        },
+                        trailingIcon = {
+                            if (opcao == tema) Icon(Icons.Filled.Check, contentDescription = null, tint = coresTema.marcaTexto)
+                        },
+                        modifier = Modifier.semantics { if (opcao == tema) contentDescription = "${opcao.nome}, escolhido" },
+                    )
+                }
             }
         }
     }

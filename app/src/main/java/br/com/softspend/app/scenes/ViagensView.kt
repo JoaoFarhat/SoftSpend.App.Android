@@ -262,9 +262,11 @@ private fun CartaoAgora(
                 modifier = Modifier.padding(top = 6.dp),
             )
         }
-        DropdownMenu(expanded = menuAberto, onDismissRequest = { menuAberto = false }) {
-            DropdownMenuItem(text = { Text("Abrir viagem") }, onClick = { menuAberto = false; aoAbrir() })
-            DropdownMenuItem(text = { Text("Fechar viagem e PDF") }, onClick = { menuAberto = false; aoFechar() })
+        QuandoDestrancado {
+            DropdownMenu(expanded = menuAberto, onDismissRequest = { menuAberto = false }) {
+                DropdownMenuItem(text = { Text("Abrir viagem") }, onClick = { menuAberto = false; aoAbrir() })
+                DropdownMenuItem(text = { Text("Fechar viagem e PDF") }, onClick = { menuAberto = false; aoFechar() })
+            }
         }
     }
 }
@@ -314,9 +316,11 @@ private fun LinhaDeViagem(
                 }
             }
         }
-        DropdownMenu(expanded = menuAberto, onDismissRequest = { menuAberto = false }) {
-            DropdownMenuItem(text = { Text("Abrir viagem") }, onClick = { menuAberto = false; aoAbrir() })
-            DropdownMenuItem(text = { Text("Fechar viagem e PDF") }, onClick = { menuAberto = false; aoFechar() })
+        QuandoDestrancado {
+            DropdownMenu(expanded = menuAberto, onDismissRequest = { menuAberto = false }) {
+                DropdownMenuItem(text = { Text("Abrir viagem") }, onClick = { menuAberto = false; aoAbrir() })
+                DropdownMenuItem(text = { Text("Fechar viagem e PDF") }, onClick = { menuAberto = false; aoFechar() })
+            }
         }
     }
 }
@@ -349,48 +353,52 @@ fun DetalheViagemView(
                 ) {
                     Icon(Icons.Filled.MoreVert, contentDescription = null, tint = coresTema.marcaTexto)
                 }
-                DropdownMenu(expanded = menuAberto, onDismissRequest = { menuAberto = false }) {
-                    DropdownMenuItem(
-                        text = { Text("Lançar gasto") },
-                        onClick = { menuAberto = false; irPara("lancar/${viagem.id}") },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Importar fatura do cartão") },
-                        onClick = { menuAberto = false; irPara("importar_fatura/${viagem.id}") },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Fechar viagem e PDF") },
-                        onClick = { menuAberto = false; irPara("fechar_viagem/${viagem.id}") },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Editar viagem") },
-                        onClick = { menuAberto = false; irPara("editar_viagem/${viagem.id}") },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Excluir viagem", color = coresTema.estouro) },
-                        onClick = { menuAberto = false; vm.pedirExcluir() },
-                    )
+                QuandoDestrancado {
+                    DropdownMenu(expanded = menuAberto, onDismissRequest = { menuAberto = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Lançar gasto") },
+                            onClick = { menuAberto = false; irPara("lancar/${viagem.id}") },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Importar fatura do cartão") },
+                            onClick = { menuAberto = false; irPara("importar_fatura/${viagem.id}") },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Fechar viagem e PDF") },
+                            onClick = { menuAberto = false; irPara("fechar_viagem/${viagem.id}") },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Editar viagem") },
+                            onClick = { menuAberto = false; irPara("editar_viagem/${viagem.id}") },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Excluir viagem", color = coresTema.estouro) },
+                            onClick = { menuAberto = false; vm.pedirExcluir() },
+                        )
+                    }
                 }
             }
         }
     }
 
     if (estado.confirmandoExcluir) {
-        AlertDialog(
-            onDismissRequest = { vm.cancelarExcluir() },
-            title = { Text(estado.tituloExcluir) },
-            text = { Text("A viagem e todos os gastos dela serão apagados.") },
-            confirmButton = {
-                TextButton(onClick = { vm.confirmarExcluir() }) {
-                    Text("Excluir viagem", color = coresTema.estouro)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { vm.cancelarExcluir() }) {
-                    Text("Cancelar", color = coresTema.marcaTexto)
-                }
-            },
-        )
+        QuandoDestrancado {
+            AlertDialog(
+                onDismissRequest = { vm.cancelarExcluir() },
+                title = { Text(estado.tituloExcluir) },
+                text = { Text("A viagem e todos os gastos dela serão apagados.") },
+                confirmButton = {
+                    TextButton(onClick = { vm.confirmarExcluir() }) {
+                        Text("Excluir viagem", color = coresTema.estouro)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { vm.cancelarExcluir() }) {
+                        Text("Cancelar", color = coresTema.marcaTexto)
+                    }
+                },
+            )
+        }
     }
 
     DialogoDeErro(erro = estado.erro, aoFechar = { vm.erroLido() })

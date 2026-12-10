@@ -394,27 +394,29 @@ private fun TopoInicio(usuario: UsuarioMenu, aoPerfil: () -> Unit, aoSair: () ->
                         contentDescription = if (menuAberto) "Fechar menu da conta" else "Menu da conta"
                     },
             )
-            DropdownMenu(expanded = menuAberto, onDismissRequest = { menuAberto = false }) {
-                Column(Modifier.padding(horizontal = Espaco.g, vertical = Espaco.p)) {
-                    Text(
-                        usuario.nome.ifEmpty { "Usuário" },
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = coresTema.texto,
-                    )
-                    if (usuario.email.isNotEmpty()) {
-                        Text(usuario.email, fontSize = 13.sp, color = coresTema.textoFraco)
+            QuandoDestrancado {
+                DropdownMenu(expanded = menuAberto, onDismissRequest = { menuAberto = false }) {
+                    Column(Modifier.padding(horizontal = Espaco.g, vertical = Espaco.p)) {
+                        Text(
+                            usuario.nome.ifEmpty { "Usuário" },
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = coresTema.texto,
+                        )
+                        if (usuario.email.isNotEmpty()) {
+                            Text(usuario.email, fontSize = 13.sp, color = coresTema.textoFraco)
+                        }
                     }
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text("Perfil e ajustes") },
+                        onClick = { menuAberto = false; aoPerfil() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Sair", color = coresTema.estouro) },
+                        onClick = { menuAberto = false; aoSair() },
+                    )
                 }
-                HorizontalDivider()
-                DropdownMenuItem(
-                    text = { Text("Perfil e ajustes") },
-                    onClick = { menuAberto = false; aoPerfil() },
-                )
-                DropdownMenuItem(
-                    text = { Text("Sair", color = coresTema.estouro) },
-                    onClick = { menuAberto = false; aoSair() },
-                )
             }
         }
     }
@@ -453,11 +455,13 @@ private fun LinhaGastoComMenu(gasto: Gasto, aoAbrir: () -> Unit, aoApagar: () ->
         ) {
             LinhaGasto(gasto)
         }
-        DropdownMenu(expanded = menuAberto, onDismissRequest = { menuAberto = false }) {
-            DropdownMenuItem(
-                text = { Text("Apagar gasto", color = coresTema.estouro) },
-                onClick = { menuAberto = false; aoApagar() },
-            )
+        QuandoDestrancado {
+            DropdownMenu(expanded = menuAberto, onDismissRequest = { menuAberto = false }) {
+                DropdownMenuItem(
+                    text = { Text("Apagar gasto", color = coresTema.estouro) },
+                    onClick = { menuAberto = false; aoApagar() },
+                )
+            }
         }
     }
 }
