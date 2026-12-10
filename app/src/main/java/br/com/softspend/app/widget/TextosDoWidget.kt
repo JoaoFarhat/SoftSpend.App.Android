@@ -120,4 +120,4 @@ internal fun diasPorExtenso(n: Int): String = if (n == 1) "1 dia" else "$n dias"
 private fun frase(cidade: String?, resto: String): String = if (cidade == null) resto else "$cidade. $resto"
 
 private const val NOME_APP = "SoftSpend"
-internal const val ABRA_PARA_VER = "Abra o SoftSpend para ver"
+internal const val ABRA_PARA_VER = "Abra o app para ver"
