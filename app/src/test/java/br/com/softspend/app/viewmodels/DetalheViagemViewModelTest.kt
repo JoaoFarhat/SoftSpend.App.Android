@@ -85,7 +85,7 @@ class DetalheViagemViewModelTest {
         vm.confirmarExcluir()
         scheduler.advanceUntilIdle()
         assertEquals("Erro", vm.estado.value.erro?.titulo)
-        assertEquals("Erro no servidor", vm.estado.value.erro?.mensagem)
+        assertEquals("Erro inesperado", vm.estado.value.erro?.mensagem)
         assertFalse(vm.estado.value.concluido)
         vm.erroLido()
         assertNull(vm.estado.value.erro)
