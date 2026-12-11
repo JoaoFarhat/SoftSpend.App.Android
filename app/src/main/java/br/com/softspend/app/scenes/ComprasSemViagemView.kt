@@ -64,7 +64,8 @@ fun ComprasSemViagemView(
     aoFechar: () -> Unit,
     aoLancar: (CompraAguardandoViagem) -> Unit,
     aoDescartar: (CompraAguardandoViagem) -> Unit,
-    fuso: ZoneId = ZoneId.systemDefault(),
+    /** O fuso em que a data e a hora de cada compra aparecem (o do celular agora); sem padrão. */
+    fuso: ZoneId,
 ) {
     /** Compra esperando o "sim" do diálogo de descarte — a compra some da
      *  fila para sempre, então um toque não basta. */

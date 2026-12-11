@@ -49,7 +49,7 @@ class EdicaoCicloSyncTest {
 
         // O que veio de outro aparelho: existe no servidor, não existe aqui.
         val cicloId = api.ciclos.single().id
-        api.postDiasLote(cicloId, listOf(DiaLoteRequest.de("dia-outro-aparelho", cenario.agora)))
+        api.postDiasLote(cicloId, listOf(DiaLoteRequest.de("dia-outro-aparelho", cenario.hoje())))
         val diaOutro = api.dias.single { it.clientId == "dia-outro-aparelho" }
         api.postGasto(GastoCreateRequest("gasto-outro-aparelho", "Táxi", BigDecimal("30"), "TRANSPORTE", diaOutro.id))
         api.limparChamadas()

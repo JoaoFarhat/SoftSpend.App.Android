@@ -49,8 +49,10 @@ class ViagensViewModel(
             combine(repositorio.observarViagens(), relogio.hoje, repositorio.estadoDaLeitura) { v, h, l ->
                 Triple(v, h, l)
             }.collect { (viagens, hoje, leitura) ->
-                val agora = cicloDoInicio(viagens, hoje)
-                val grupos: GruposViagens = gruposViagens(viagens, agora, hoje)
+                // O fuso só serve ao ano do `periodo` de viagem sem dias; lido na hora.
+                val fuso = relogio.fusoAgora()
+                val agora = cicloDoInicio(viagens, hoje, fuso)
+                val grupos: GruposViagens = gruposViagens(viagens, agora, hoje, fuso)
                 _estado.update {
                     it.copy(
                         hoje = hoje, agora = agora, proximas = grupos.proximas,

@@ -17,14 +17,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.softspend.app.models.Gasto
+import br.com.softspend.app.services.fusoDoCelular
 import br.com.softspend.app.tema.Espaco
 import br.com.softspend.app.tema.coresTema
 import br.com.softspend.app.tema.formatarBRL
 import br.com.softspend.app.tema.horaCurta
+import java.time.ZoneId
 
 /** A frase única do TalkBack da linha (o `rotuloAcessivel` do iOS). */
-fun rotuloAcessivelLinhaGasto(gasto: Gasto): String {
-    val hora = horaCurta(gasto.criadoEm)
+fun rotuloAcessivelLinhaGasto(gasto: Gasto, fuso: ZoneId): String {
+    val hora = horaCurta(gasto.criadoEm, fuso)
     val apoio = if (!gasto.comprovanteAnexado) {
         "${gasto.categoria.nomeLocalizado}, $hora, falta a foto"
     } else {
@@ -43,12 +45,14 @@ fun rotuloAcessivelLinhaGasto(gasto: Gasto): String {
 fun LinhaGasto(gasto: Gasto, modifier: Modifier = Modifier) {
     val tamanhoIcone = 36
     val faltaFoto = !gasto.comprovanteAnexado
+    // A hora do gasto no fuso do celular agora (docs/fuso-horario.md §3).
+    val fuso = fusoDoCelular()
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .heightIn(min = 48.dp)
             .padding(horizontal = Espaco.g, vertical = 10.dp)
-            .semantics(mergeDescendants = true) { contentDescription = rotuloAcessivelLinhaGasto(gasto) },
+            .semantics(mergeDescendants = true) { contentDescription = rotuloAcessivelLinhaGasto(gasto, fuso) },
     ) {
         IconeCategoria(gasto.categoria, tamanho = tamanhoIcone)
         Column(Modifier.padding(start = Espaco.m).weight(1f)) {
@@ -72,7 +76,7 @@ fun LinhaGasto(gasto: Gasto, modifier: Modifier = Modifier) {
                     estilo = if (faltaFoto) EstiloSelo.ALERTA else EstiloSelo.NEUTRO,
                 )
                 Text(
-                    horaCurta(gasto.criadoEm),
+                    horaCurta(gasto.criadoEm, fuso),
                     fontSize = 12.sp,
                     color = coresTema.textoFraco,
                 )

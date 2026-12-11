@@ -200,8 +200,8 @@ fun formatarBRLCurto(valor: BigDecimal): String {
 /** O valor sem o "R$ " ("104,60"), como nas listas de gastos. */
 fun formatarValorSemSimbolo(valor: BigDecimal): String = formatarBRL(valor).replace("R$ ", "")
 
-/** "13:42": hora do gasto (`criadoEm`) em 24h, independente do idioma do aparelho. */
-fun horaCurta(data: java.time.Instant, fuso: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
+/** "13:42": hora do gasto (`criadoEm`) em 24h no [fuso] (sem padrão: a tela passa o `fusoDoCelular()`). */
+fun horaCurta(data: java.time.Instant, fuso: java.time.ZoneId): String {
     val z = data.atZone(fuso)
     return String.format(Locale.ROOT, "%02d:%02d", z.hour, z.minute)
 }

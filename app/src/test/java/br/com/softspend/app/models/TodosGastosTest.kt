@@ -126,7 +126,7 @@ class TodosGastosTest {
     }
 
     @Test fun subtituloComCidadeEPeriodo() {
-        assertEquals("Cuiabá · 21 a 23 de julho", subtituloViagem(viagem()))
+        assertEquals("Cuiabá · 21 a 23 de julho", subtituloViagem(viagem(), java.time.ZoneId.of("America/Sao_Paulo")))
     }
 
     @Test fun linhaCompactaUmaFraseSo() {

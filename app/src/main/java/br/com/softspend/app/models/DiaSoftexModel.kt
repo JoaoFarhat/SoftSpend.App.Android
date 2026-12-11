@@ -7,6 +7,7 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import java.math.BigDecimal
 import java.time.Instant
+import java.time.LocalDate
 import java.util.UUID
 
 /**
@@ -17,10 +18,11 @@ import java.util.UUID
  * com `ON DELETE CASCADE` — não existe dia sem viagem, e apagar a linha da
  * viagem leva os dias (e, pela cascata do gasto, os gastos).
  *
- * [data] é o dia como data de calendário, guardado como a **meia-noite UTC**
- * dessa data em milissegundos (`FusoDoDia`, docs/fuso-horario.md §3; desde a
- * versão 2 do banco). Não depende do fuso do celular: ler com
- * `DiaDoCalendario.dataDoInstante`, gravar com `DiaDoCalendario.instanteDoDia`.
+ * [data] é o dia como data de calendário pura, guardado como texto
+ * `"yyyy-MM-dd"` (docs/fuso-horario.md §3; desde a versão 3 do banco). Não é
+ * um instante e não depende do fuso do celular: "21/07" gravado em Paris é
+ * "21/07" lido em São Paulo. O texto de tamanho fixo mantém `ORDER BY` e
+ * `MIN`/`MAX` na ordem das datas.
  */
 @Entity(
     tableName = "dia",
@@ -43,7 +45,7 @@ data class DiaSoftex(
     val cicloId: UUID,
     val clientId: String = UUID.randomUUID().toString(),
     val backendId: Long? = null,
-    val data: Instant,
+    val data: LocalDate,
     val saldo: BigDecimal,
     @ColumnInfo(defaultValue = SYNC_STATUS_PADRAO) val syncStatusRaw: String = SYNC_STATUS_PADRAO,
     val syncError: String? = null,

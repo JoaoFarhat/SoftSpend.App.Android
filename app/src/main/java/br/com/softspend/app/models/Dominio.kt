@@ -1,5 +1,6 @@
 package br.com.softspend.app.models
 
+import br.com.softspend.app.services.DiaDoCalendario
 import br.com.softspend.app.services.SyncEngine
 import java.math.BigDecimal
 import java.time.Instant
@@ -9,7 +10,7 @@ import java.util.UUID
 
 // Modelos de domínio imutáveis das telas (docs/telas-android.md §3): as telas
 // nunca veem a entidade do Room. Dinheiro em [BigDecimal], datas de calendário
-// em [LocalDate] no fuso do aparelho.
+// em [LocalDate] puro, sem fuso (docs/fuso-horario.md §3).
 
 /** `temAlteracaoLocal` do iOS (`CicloSoftex.temAlteracaoLocal`): edição ou exclusão ainda não enviada. */
 fun temAlteracaoLocal(status: SyncStatus, deletadoEm: Instant?): Boolean =
@@ -155,5 +156,5 @@ fun textoGastosSemFoto(quantidade: Int): String =
 fun textoComprasSemViagem(quantidade: Int): String =
     if (quantidade == 1) "1 compra esperando uma viagem" else "$quantidade compras esperando uma viagem"
 
-fun Instant.comoLocalDate(fuso: ZoneId = ZoneId.systemDefault()): LocalDate =
-    atZone(fuso).toLocalDate()
+/** A data em que este instante (hora de um gasto, chegada de uma compra) cai no [fuso]; o fuso é sempre de quem chama. */
+fun Instant.comoLocalDate(fuso: ZoneId): LocalDate = DiaDoCalendario.diaDoInstante(this, fuso)

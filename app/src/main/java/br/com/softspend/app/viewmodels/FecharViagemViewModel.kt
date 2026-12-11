@@ -19,6 +19,7 @@ import br.com.softspend.app.services.AuthService
 import br.com.softspend.app.services.EsperaComTeto
 import br.com.softspend.app.services.PastaDeRelatorios
 import br.com.softspend.app.services.Repositorio
+import br.com.softspend.app.services.fusoDoCelular
 import java.io.File
 import java.math.BigDecimal
 import java.net.ConnectException
@@ -261,6 +262,6 @@ private fun EstadoFecharViagem.comViagem(viagem: Viagem?, hoje: LocalDate): Esta
 
 /** "Cuiabá, 20 a 25 de julho". */
 private fun cidadeEPeriodoFechamento(viagem: Viagem): String {
-    val (ini, fim) = intervaloViagem(viagem) ?: return nomeCidade(viagem.titulo)
+    val (ini, fim) = intervaloViagem(viagem, fusoDoCelular()) ?: return nomeCidade(viagem.titulo)
     return "${nomeCidade(viagem.titulo)}, ${periodoPorExtenso(ini, fim)}"
 }

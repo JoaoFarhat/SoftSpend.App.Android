@@ -42,30 +42,39 @@ outro dia, `editarViagem` acha que dias existentes saíram do intervalo e **apag
   sincronizar: a linha local continua sendo o instante antigo. O iOS tem a mesma falha de leitura do §1, só menos exposta.
 - **O Android já copia o `data_local`** (`DiaDoCalendario`, `DiaSoftexDTO`), mas ainda lê o dia local com um fuso guardado.
 
-## 3. A regra (decisão)
+## 3. A regra (decisão; revista em 11/12, igual nos dois apps)
 
-1. **O dia de uma viagem é uma data de calendário (`LocalDate`), sem fuso.** "21/07" é 21/07 em qualquer lugar do mundo. A
-   pessoa digita as datas da viagem; elas nunca se mexem porque o celular mudou de fuso.
-2. **O "hoje" é a data no fuso do celular no instante da conta** (a viagem acompanha a pessoa: se ela está em Paris, "hoje" é o
-   dia de Paris). Igual ao iOS (`Calendar.current` lido na hora). O fuso nunca é guardado em campo `val`; é lido a cada uso.
-3. **Como o Room guarda o dia:** a coluna `dia.data` continua `Instant` (sem mudar o esquema nem as consultas
-   `MIN/MAX(dia.data)` e `ORDER BY dia.data`), mas passa a ser **a meia-noite UTC da data** (`LocalDate.atStartOfDay(UTC)`),
-   lida de volta com `atZone(UTC).toLocalDate()`. O fuso do dia é uma constante, `ZoneOffset.UTC`, e não depende mais do
-   celular. A ordem dos dias e os `MIN/MAX` continuam certos (a ordem por data é a mesma).
-4. **Fio (servidor e iPhone):** o Android manda `data_local` = a data (igual à que já manda) e `data` = `…T00:00:00Z`. O
-   servidor novo usa `data_local`; o servidor/app antigo que só lê `data` lê `00:00Z` como o mesmo dia (a regra da §4 de
-   `docs/data-do-dia.md` já trata 00:00Z como mesmo dia), então o dia sai certo até para quem não atualizou. O iPhone reconstrói
-   o início do dia no fuso dele a partir do `data_local`.
-5. **Dia que chega sem `data_local`** (servidor antigo): usar a heurística de `docs/data-do-dia.md` §4 sobre o instante: hora UTC
-   ≥ 11 → dia UTC + 1; senão, o dia UTC. Serve para meia-noite de qualquer fuso e é inofensiva para 00:00Z.
-6. **Instantes de verdade** (hora do gasto, `criadoEm`, `recebidaEm` da fila "sem viagem") continuam instantes. A data de uma
-   compra da fila é lida no fuso do celular **no momento de lançar** (`comoLocalDate(fusoAgora)`), não num fuso guardado.
+Esta seção é a fonte. A revisão de 11/12 trocou a solução da §4 (dia como "meia-noite UTC" num `Instant`) pela correta: o dia
+**não é instante em lugar nenhum**. O iOS segue a mesma regra (tarefa própria no repositório do iOS, mesmos vetores da §6).
 
-**Divergência do iOS (vai para o usuário, não bloqueia):** o iPhone guarda o dia como meia-noite local e tem a falha do §1.
-O fio é compatível (os dois mandam `data_local`), então os dois apps concordam sobre o dia depois de sincronizar. Quem quiser a
-mesma garantia no iPhone precisa de tarefa própria no repositório do iOS: não faz parte desta.
+1. **O dia de uma viagem é uma data de calendário pura** — `LocalDate` no Android, `"yyyy-MM-dd"` no fio e no banco. "21/07"
+   é 21/07 em qualquer lugar do mundo. A pessoa digita as datas da viagem; elas nunca se mexem porque o celular mudou de fuso.
+   Vale no domínio (`Dia.data`), na entidade (`DiaSoftex.data: LocalDate`) e na gravação (coluna `dia.data` TEXT
+   `"yyyy-MM-dd"`, desde a versão 3 do banco). O texto de tamanho fixo mantém `ORDER BY dia.data` e `MIN/MAX(dia.data)` na
+   ordem do calendário.
+2. **O fuso só aparece para converter um instante de verdade** (a hora de um gasto, o `criadoEm` de uma viagem, o `recebidaEm`
+   de uma compra da fila, o "agora" do relógio) na data em que ele caiu: `DiaDoCalendario.diaDoInstante(instante, fuso)`.
+   **O fuso é sempre passado por quem chama; nenhum parâmetro tem fuso como valor padrão** (nem `ZoneId.systemDefault()`, nem
+   `LocalDate.now()`).
+3. **O fuso de quem chama é o do celular no instante da conta**: `fusoDoCelular()` (`services/RelogioDoDia.kt`), o único lugar
+   do app que lê `ZoneId.systemDefault()`. O `RelogioDoDia` recebe essa função e a lê a cada conta (`fusoAgora()`); os
+   ViewModels usam a do relógio. O fuso nunca é guardado em campo. Igual ao iOS (`Calendar.current` lido na hora).
+4. **Fio (servidor e iPhone):** o app manda `data_local` = `"yyyy-MM-dd"` do dia e `data` = `…T00:00:00Z` da mesma data
+   (`DiaDoCalendario.instanteNoFio`). O servidor novo usa `data_local`; o antigo, que só lê `data`, lê 00:00Z como o mesmo dia.
+5. **Dia que chega sem `data_local`** (servidor antigo): `DiaDoCalendario.diaDeCalendario` sobre o instante (heurística de
+   `docs/data-do-dia.md` §4 do iOS): hora UTC ≥ 11 → dia UTC + 1; senão, o dia UTC. Serve para a meia-noite de qualquer fuso.
+6. **Sync:** a data que volta do servidor é comparada como data de calendário; servidor antigo que devolve outra meia-noite do
+   mesmo dia não marca o dia como alterado nem faz reenviar.
 
-## 4. Tarefa para o Devin (uma PR)
+O fuso que ainda aparece em assinatura (sempre obrigatório): `horaCurta` e `comoLocalDate` (hora/data de um instante),
+`PainelHoje.situacao` e `RegistroRapido.registrar` (o "hoje" de um instante), e `intervaloViagem`/`cicloDoInicio`/
+`gruposViagens`/`ViagemDoDia.viagemEDia`/`PainelHojeApp` (só para o ano do `periodo` "dd/MM - dd/MM" de viagem sem dias,
+tirado do `criadoEm`). `ResumoViagem` e `ComparacaoViagens.comparar` não recebem mais fuso.
+
+## 4. Tarefa de 08/12 (feita; histórico)
+
+> Substituída pela §3 revista e pelas §5–§6 em 11/12: o `FusoDoDia`, o `instanteDoDia`/`dataDoInstante` e a coluna em
+> INTEGER não existem mais. O texto abaixo fica só como registro do que a versão 2 do banco fez.
 
 **Fuso horário: dia da viagem em UTC e "hoje" sem fuso guardado.** Depois do merge do PR #36 e do #45 (já na main); não depende
 de outras fases. Arquivos: `services/RelogioDoDia.kt`, `services/DiaDoCalendario.kt`, `services/RepositorioViagens.kt`,
@@ -167,7 +176,37 @@ em parâmetro padrão de função de teste, em `RelogioDoDia` (padrão da lambda
   fuso próprio. Conferir no PR que o `PainelHoje` gravado antes e depois da troca de fuso traz as mesmas datas dos dias.
 - Segurança: nenhum dado novo sai do aparelho; a migração só reescreve o instante dos dias. Nenhum log com data de gasto.
 
-## 5. Perguntas para o usuário
+## 5. Migração dos dados gravados (Room 2 → 3)
 
-Nenhuma bloqueia a tarefa. Uma recomendação: abrir tarefa no repositório do iOS para a mesma garantia (§3, divergência do iOS),
-quando o iPhone tiver usuários que viajam entre fusos.
+`MigracaoDiaEmTexto` (`models/SoftSpendSchema.kt`), sem mudar o dia que a pessoa vê:
+
+- Cada `dia.data` (INTEGER, milissegundos) vira `DiaDoCalendario.texto(diaDeCalendario(instante))`. Na versão 2 o valor é a
+  meia-noite UTC, que dá o próprio dia; uma meia-noite local que tenha sobrado (03:00Z de São Paulo, 22:00Z de Paris) também cai
+  no dia certo.
+- O SQLite não troca o tipo de coluna: a tabela `dia` é refeita (cria `dia_novo`, copia, apaga `dia`, renomeia, recria os 3
+  índices), o roteiro das migrações automáticas do Room. Nenhuma outra coluna muda: dia enviado não volta a pendente.
+- Apagar `dia` com as chaves estrangeiras ligadas levaria os gastos pela cascata. O Room só as liga depois das migrações; a
+  migração confere isso antes de começar (se estiverem ligadas, recusa e o banco vai inteiro para a quarentena) e roda
+  `PRAGMA foreign_key_check` no fim.
+- Banco da versão 1 passa pela 1 → 2 (`MigracaoDiaEmUtc`) e depois pela 2 → 3.
+- Esquema exportado: `app/schemas/.../3.json` (o build regrava o `identityHash`).
+
+## 6. Vetores de teste comuns aos dois apps
+
+Os mesmos casos, com os mesmos números, no Android (`DiaDoCalendarioTest`, `DiaDoFusoTest`, `DiaSoftexDTOTest`,
+`MigracaoTest`) e no iOS (`DiaDoCalendarioTests` e a migração do SwiftData):
+
+| Caso | Entrada | Dia esperado |
+| --- | --- | --- |
+| Gasto às 23h30 em São Paulo | `2026-07-22T02:30:00Z`, fuso `America/Sao_Paulo` | 2026-07-21 |
+| Gasto às 23h30 em Lisboa | `2026-07-21T22:30:00Z`, fuso `Europe/Lisbon` | 2026-07-21 |
+| Gasto às 23h30 em Tóquio | `2026-07-21T14:30:00Z`, fuso `Asia/Tokyo` | 2026-07-21 |
+| Mesmo instante, fusos diferentes | `2026-07-21T22:30:00Z` em SP / Lisboa / Tóquio | 21 / 21 / 22 |
+| Viagem que cruza fuso | viagem 21–23/07 criada em SP; gasto `2026-07-22T14:30:00Z` com o celular em Tóquio | dia 22; dias seguem 21–23 |
+| Dia no fio | dia 2026-07-21, celular em qualquer fuso | `data_local` `"2026-07-21"`, `data` `2026-07-21T00:00:00Z` |
+| Resposta sem `data_local` | `2026-07-20T22:00:00Z` / `2026-07-21T03:00:00Z` / `2026-07-21T00:00:00Z` | 2026-07-21 nos três |
+| Migração preserva o dia | dias gravados como `03:00Z` (SP), `22:00Z` de 20/07 (Paris), `00:00Z` | 2026-07-21 nos três; gasto e status intactos |
+
+## 7. Perguntas para o usuário
+
+Nenhuma bloqueia a tarefa.

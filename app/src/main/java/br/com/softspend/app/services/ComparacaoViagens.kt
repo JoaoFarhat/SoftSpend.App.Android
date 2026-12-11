@@ -8,7 +8,6 @@ import br.com.softspend.app.models.Viagem
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
-import java.time.ZoneId
 import java.util.UUID
 
 private val ZERO = BigDecimal.ZERO
@@ -54,10 +53,9 @@ object ComparacaoViagens {
     fun comparar(
         viagens: List<Viagem>,
         hoje: LocalDate,
-        fuso: ZoneId = ZoneId.systemDefault(),
     ): List<ViagemComparada> {
         val lista = viagens.mapNotNull { viagem ->
-            val resumo = ResumoViagem(viagem, hoje, fuso)
+            val resumo = ResumoViagem(viagem, hoje)
             if (resumo.estado != EstadoViagem.Encerrada) return@mapNotNull null
             val fim = resumo.dias.lastOrNull()?.data ?: return@mapNotNull null
 

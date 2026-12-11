@@ -68,8 +68,8 @@ Todo `data class` com `ByteArray` precisa de `equals` próprio (`contentEquals`)
 ### 2.3 `dia` (iOS `DiaSoftex`)
 
 `id` TEXT PK; `cicloId` TEXT NOT NULL, **chave estrangeira para `ciclo.id` com `ON DELETE CASCADE`** e índice;
-`clientId`; `backendId`; `data` INTEGER (o dia como data de calendário, guardado como a **meia-noite UTC** da
-data — `FusoDoDia`, desde a versão 2 do banco; ver `docs/fuso-horario.md`, `docs/data-do-dia.md` do iOS e
+`clientId`; `backendId`; `data` TEXT (o dia como data de calendário pura, `"yyyy-MM-dd"`, sem fuso — desde a
+versão 3 do banco; na 2 era a meia-noite UTC em INTEGER; ver `docs/fuso-horario.md`, `docs/data-do-dia.md` do iOS e
 `DiaDoCalendario`); `saldo` TEXT; mais as 7 colunas de sync iguais às da viagem
 (`syncStatusRaw`, `syncError`, `tentativas`, `proximaTentativaEm`, `criadoEm`, `atualizadoEm`, `deletadoEm`).
 
@@ -381,8 +381,10 @@ falsos. Os nomes entre parênteses são os `@Test` do iOS de onde o caso vem (em
 forma equivalente. **Cada caso abaixo é obrigatório**; o Devin pode acrescentar, não cortar.
 
 ### 8.1 Banco e migração (`MigracaoV2Tests`, `FaltaDeEspacoBancoTests`, `QuarentenaArquivoTests`)
-- banco novo abre na versão atual (2); a versão 1 migra para a 2 passando `dia.data` para a meia-noite UTC
-  (`bancoV1AbreNoV2ComODiaEmUtc`, `migracaoDoDiaEmUtcEIdempotente` e o `MigracaoTest` instrumentado); entidades têm os nomes de tabela esperados; exclusão em cascata: apagar `ciclo` apaga dias e gastos;
+- banco novo abre na versão atual (3); a versão 1 migra para a 2 passando `dia.data` para a meia-noite UTC e a 2 para a 3
+  passando `dia.data` para o texto `"yyyy-MM-dd"`, sem mudar o dia que a pessoa vê (`bancoV1AbreNaVersaoAtualComODiaCerto`,
+  `migracaoDoDiaEmUtcEIdempotente`, `bancoV2AbreNaV3ComODiaEmTexto`, `migracaoDoDiaEmTextoRecusaComChavesEstrangeirasLigadas`
+  e o `MigracaoTest` instrumentado); entidades têm os nomes de tabela esperados; exclusão em cascata: apagar `ciclo` apaga dias e gastos;
 - decimais fazem ida e volta sem perder casas (`0.1 + 0.2` fica `0.3`, `1.10` volta `1.10`), datas em UTC;
 - mudança futura: teste de `Migration` de exemplo com o schema exportado (o mesmo padrão do `bancoV1AbreNoV2SemPerderPendentes`);
 - erro de abertura por espaço (`SQLiteFullException`, `ENOSPC` direto e via `cause`) → em memória, arquivos intocados (`arquivoSemEspaco`, `sqliteCheio`, `enospc`, `espacoEmErroSubjacente`);

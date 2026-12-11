@@ -94,7 +94,7 @@ data class EstadoImportarFatura(
     /** "N gasto(s) ainda não enviado(s) pode(m) aparecer como faltando" (sem o ponto final). */
     val avisoPendentes: String? = null,
     /** O vencimento que a pessoa informa quando o arquivo não trouxe a data. */
-    val vencimentoInformado: LocalDate = LocalDate.now(),
+    val vencimentoInformado: LocalDate,
     /** O `403 subscription_required` (D9): a tela de escolha mostra o aviso. */
     val avisoAssinatura: String? = null,
 ) {
@@ -150,7 +150,8 @@ class ImportarFaturaViewModel(
     private val escopoDoApp: CoroutineScope,
     salvo: SavedStateHandle,
     private val acesso: AcessoAssinatura = AcessoSemPlanos,
-    private val hoje: () -> LocalDate = { LocalDate.now() },
+    /** O "hoje" do `RelogioDoDia` (sem padrão: `LocalDate.now()` esconderia o fuso, docs/fuso-horario.md §3). */
+    private val hoje: () -> LocalDate,
     private val tetoSync: Duration = 20.seconds,
     private val abrirArquivo: suspend (Uri) -> ArquivoFatura.Aberto = { throw ArquivoFatura.Erro.Ilegivel },
     private val criarGasto: suspend (CompraLida, Dia) -> Unit = { compra, dia ->

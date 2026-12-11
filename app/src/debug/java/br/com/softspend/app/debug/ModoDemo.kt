@@ -54,6 +54,7 @@ import br.com.softspend.app.services.NotificacoesDoAparelho
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.RepositorioViagens
 import br.com.softspend.app.services.SituacaoDaCamera
+import br.com.softspend.app.services.fusoDoCelular
 import br.com.softspend.app.tema.SoftSpendTema
 import br.com.softspend.app.tema.coresTema
 import br.com.softspend.app.viewmodels.FecharViagemViewModel
@@ -202,7 +203,7 @@ private class ContextoDemo(activity: ComponentActivity, val estado: EstadoCaptur
 
 private fun relogioFixo(dia: LocalDate): RelogioDoDia {
     val instante = dia.atTime(LocalTime.NOON).toInstant(ZoneOffset.UTC)
-    return RelogioDoDia(relogio = Clock.fixed(instante, ZoneOffset.UTC))
+    return RelogioDoDia(relogio = Clock.fixed(instante, ZoneOffset.UTC), fuso = ::fusoDoCelular)
 }
 
 /** Nenhuma leitura do servidor sai no modo de captura: estas funções nunca devem ser chamadas. */
