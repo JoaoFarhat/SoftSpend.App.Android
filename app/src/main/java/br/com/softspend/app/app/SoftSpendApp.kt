@@ -79,6 +79,9 @@ class SoftSpendApp : Application() {
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
                 bloqueio.aoComecar()
+                // Exclusão de conta que não terminou de apagar os dados locais
+                // (docs/exclusao-de-conta.md): retoma a cada abertura até concluir.
+                authService.retomarExclusoesPendentes()
                 observarMudancasDoBloqueio()
             }
             override fun onStop(owner: LifecycleOwner) = bloqueio.aoParar()

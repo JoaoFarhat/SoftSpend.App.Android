@@ -1,7 +1,6 @@
 package br.com.softspend.app.services
 
 import android.content.Context
-import androidx.core.content.edit
 import br.com.softspend.app.models.BancoLocal
 import br.com.softspend.app.models.PainelHoje
 import br.com.softspend.app.network.Cofre
@@ -16,8 +15,9 @@ import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * O ponto único que apaga os dados locais de um `userId`. Chamado pelo
- * `AuthService.deleteAccount` só depois do `DELETE /auth/conta` dar certo —
- * falhou no servidor, nada local sai.
+ * `AuthService` para cada exclusão pendente ([ExclusoesPendentes]): depois do
+ * `DELETE /auth/conta` dar certo, ou depois de a sessão da conta acabar com a
+ * resposta do DELETE perdida. Recusado pelo servidor, nada local sai.
  *
  * O banco guarda várias contas, então a limpeza dele é por `userId` (os
  * dados dos outros usuários do aparelho ficam); as SharedPreferences e o
@@ -57,9 +57,20 @@ object ApagarDadosLocais {
      *
      * [banco] é preguiçoso: abrir o banco não é motivo para deixar as
      * preferências e o cofre para trás. Falha numa parte não impede as
-     * outras; a falha do banco — e a das notas, da fila, das quarentenas e do resumo —
-     * sobe no fim para o chamador (no `deleteAccount` ela só sai no log,
-     * porque a conta já não existe no servidor e não há o que desfazer).
+     * outras; a falha do banco — e a das preferências, do cofre, das notas,
+     * da fila, das quarentenas e do resumo — sobe no fim para o chamador. A
+     * limpeza é idempotente: o `AuthService` guarda a exclusão como pendente
+     * ([ExclusoesPendentes]) e repete até ela terminar sem falha.
+     *
+     * [somenteDaConta]: outra conta já entrou no aparelho (a limpeza foi
+     * retomada depois). Saem só as partes que são do [userId] — as linhas
+     * dele no banco, as notas, as compras da fila — e as quarentenas, que
+     * misturam usuários; as preferências, o cofre, os relatórios, a câmera e o
+     * resumo do widget são da conta logada agora e ficam (os da conta
+     * excluída já saíram na saída da sessão dela). Com o banco só em memória
+     * ([BancoLocal.Abertura.semEspacoNoDisco]) as linhas dele no disco não são
+     * alcançáveis sem apagar a conta de agora junto: falha, e a limpeza tenta
+     * de novo na próxima abertura.
      *
      * [apagarNotasDoUsuario] e [removerComprasDoUsuario] entram por parâmetro
      * para o teste simular a falha sem depender de permissão do sistema de
@@ -73,11 +84,13 @@ object ApagarDadosLocais {
         removerComprasDoUsuario: (File, String) -> Boolean = { raiz, id -> ComprasAguardandoViagem.removerDoUsuario(raiz, id) },
         apagarResumoDoWidget: (File) -> Boolean = { arquivo -> PainelHoje.apagar(arquivo) },
         avisadorDoWidget: AvisadorDoWidget = AvisadorDoWidget.Nenhum,
+        somenteDaConta: Boolean = false,
         banco: suspend () -> BancoLocal.Abertura,
     ) {
         val falhaNoBanco = try {
             val abertura = banco()
             if (abertura.semEspacoNoDisco) {
+                check(!somenteDaConta) { "Banco só em memória: as linhas da conta no disco ficam para a próxima abertura." }
                 apagarArquivosDoBanco(contexto)
             } else {
                 abertura.banco.cicloDao().apagarDoUsuario(userId)
@@ -88,12 +101,20 @@ object ApagarDadosLocais {
         } catch (e: Exception) {
             e
         }
-        apagarPreferencias(contexto)
-        apagarCofre(cofre)
-        PastaDeRelatorios.apagarTodos(contexto.cacheDir)
+        if (somenteDaConta) {
+            val falhaNosArquivos = apagarArquivos(
+                contexto, userId, apagarNotasDoUsuario, removerComprasDoUsuario, incluirCamera = false,
+            )
+            (falhaNoBanco ?: falhaNosArquivos)?.let { throw it }
+            return
+        }
+        val falhaNasPreferencias = runCatching { apagarPreferencias(contexto) }.exceptionOrNull()
+        val falhaNoCofre = runCatching { apagarCofre(cofre) }.exceptionOrNull()
+        val falhaNosRelatorios = runCatching { PastaDeRelatorios.apagarTodos(contexto.cacheDir) }.exceptionOrNull()
         val falhaNosArquivos = apagarArquivos(contexto, userId, apagarNotasDoUsuario, removerComprasDoUsuario)
         val falhaNoResumo = apagarResumo(contexto, apagarResumoDoWidget, avisadorDoWidget)
-        (falhaNoBanco ?: falhaNosArquivos ?: falhaNoResumo)?.let { throw it }
+        (falhaNoBanco ?: falhaNasPreferencias ?: falhaNoCofre ?: falhaNosRelatorios ?: falhaNosArquivos ?: falhaNoResumo)
+            ?.let { throw it }
     }
 
     /**
@@ -144,6 +165,7 @@ object ApagarDadosLocais {
         userId: String,
         apagarNotasDoUsuario: (File, String) -> Boolean,
         removerComprasDoUsuario: (File, String) -> Boolean,
+        incluirCamera: Boolean = true,
     ): Throwable? {
         var falha: Throwable? = null
         fun registrar(e: Throwable) {
@@ -152,7 +174,12 @@ object ApagarDadosLocais {
         runCatching {
             check(apagarNotasDoUsuario(contexto.noBackupFilesDir, userId)) { "As notas cifradas não saíram." }
         }.onFailure(::registrar)
-        runCatching { File(contexto.cacheDir, PASTA_CAMERA).deleteRecursively() }.onFailure(::registrar)
+        if (incluirCamera) {
+            runCatching {
+                val camera = File(contexto.cacheDir, PASTA_CAMERA)
+                check(camera.deleteRecursively() || !camera.exists()) { "A pasta da câmera não saiu." }
+            }.onFailure(::registrar)
+        }
         runCatching {
             check(removerComprasDoUsuario(contexto.noBackupFilesDir, userId)) { "A fila sem viagem não saiu." }
         }.onFailure(::registrar)
@@ -199,8 +226,10 @@ object ApagarDadosLocais {
     /** Todas as SharedPreferences do app, em commit síncrono: exclusão de
      *  conta não pode ficar valendo a batida do `apply`. Exceção: a escolha
      *  "Avisos de diária" (fase 6a) fica; as chaves dos avisos já enviados e a
-     *  marca de "permissão já pedida" saem com o resto. */
+     *  marca de "permissão já pedida" saem com o resto. Um `commit` que não
+     *  gravou conta como falha. */
     private fun apagarPreferencias(contexto: Context) {
+        val naoGravaram = mutableListOf<String>()
         File(contexto.applicationInfo.dataDir, "shared_prefs")
             .listFiles()
             ?.filter { it.isFile && it.extension == "xml" }
@@ -213,17 +242,20 @@ object ApagarDadosLocais {
                 } else {
                     null
                 }
-                preferencias.edit(commit = true) {
-                    clear()
-                    avisosAtivos?.let { putBoolean(AvisoDiaria.CHAVE_ATIVOS, it) }
-                }
+                val edicao = preferencias.edit().clear()
+                avisosAtivos?.let { edicao.putBoolean(AvisoDiaria.CHAVE_ATIVOS, it) }
+                if (!edicao.commit()) naoGravaram += arquivo.nameWithoutExtension
             }
+        check(naoGravaram.isEmpty()) { "Preferências que não saíram: ${naoGravaram.joinToString()}" }
     }
 
     /** Todo segredo do cofre, um `apagar` por nome (o `nomes()` existe para
-     *  isto: segredos que entrarem depois saem junto, sem editar aqui). */
+     *  isto: segredos que entrarem depois saem junto, sem editar aqui). No
+     *  fim o cofre tem que estar vazio: sobrou segredo, é falha. */
     private fun apagarCofre(cofre: Cofre) {
         cofre.nomes().forEach { nome -> runCatching { cofre.apagar(nome) } }
+        val restantes = cofre.nomes().size
+        check(restantes == 0) { "Segredos do cofre que não saíram: $restantes" }
     }
 
     /** O `softspend.db` do disco com o `-wal` e o `-shm` — só eles: outros

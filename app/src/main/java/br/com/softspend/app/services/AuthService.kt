@@ -21,6 +21,7 @@ import br.com.softspend.app.network.RedefinicaoSenhaAPI
 import br.com.softspend.app.network.SyncApi
 import br.com.softspend.app.network.ListasAPI
 import br.com.softspend.app.network.ResultadoGravacaoToken
+import java.io.File
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -34,6 +35,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 // Espelho de `SoftexVamo/Services/AuthService.swift`. As regras são as da
@@ -68,9 +71,9 @@ data class EstadoAutenticacao(
  *   `POST /auth/register`.
  * - [deletarContaNoServidor]: o `DELETE /auth/conta` (pelo cliente de upload,
  *   porque a cascata do servidor demora).
- * - [apagarDadosLocais]: a limpeza local depois do DELETE dar certo — o ponto
- *   único [ApagarDadosLocais] (exigência das lojas: banco, preferências e
- *   cofre).
+ * - [apagarDadosLocais]: a limpeza local da conta excluída — o ponto único
+ *   [ApagarDadosLocais] (exigência das lojas: banco, arquivos, preferências e
+ *   cofre). Lança quando alguma parte não saiu: a exclusão fica pendente.
  * - [gravarParDeTokens]: a gravação do par na entrada (§1.2): refresh primeiro,
  *   access depois — recusou o refresh, o access nem tenta.
  * - [apagarTokensDoCofre]: `deleteAllTokens` — fail-closed da §1.2 e logout.
@@ -138,7 +141,25 @@ class AuthService(
      * sessão chama — a escolha é de quem saiu, não da próxima conta.
      */
     private val desligarBloqueio: () -> Unit = {},
+    /**
+     * O marcador "apagar dados de <userId> pendente" (docs/exclusao-de-conta.md):
+     * gravado antes do `DELETE /auth/conta`, só sai quando a limpeza local
+     * terminou sem falha. No aparelho é um arquivo em `noBackupFilesDir`.
+     */
+    private val exclusoes: ExclusoesPendentes = ExclusoesPendentesEmMemoria(),
+    /**
+     * A limpeza retomada com OUTRA conta já logada no aparelho: só as partes
+     * da conta excluída (`ApagarDadosLocais.apagar(somenteDaConta = true)`) —
+     * as preferências e o cofre agora são da conta nova.
+     */
+    private val apagarDadosDaConta: suspend (String) -> Unit = {
+        throw IllegalStateException("Limpeza só da conta não configurada.")
+    },
 ) {
+    /** Uma limpeza de conta por vez, e nunca no meio da gravação de um login
+     *  novo (a limpeza completa apaga o cofre e as preferências). */
+    private val travaDaLimpeza = Mutex()
+
     private val _estado = MutableStateFlow(EstadoAutenticacao())
     val estado: StateFlow<EstadoAutenticacao> = _estado.asStateFlow()
 
@@ -171,7 +192,7 @@ class AuthService(
         try {
             val dados = LoginRequest.de(email, senha)
             val resposta = entrarNoServidor(dados)
-            guardarUsuario(resposta, MENSAGEM_SE_NAO_GRAVAR_LOGIN)
+            travaDaLimpeza.withLock { guardarUsuario(resposta, MENSAGEM_SE_NAO_GRAVAR_LOGIN) }
         } catch (e: CancellationException) {
             // O escopo da tela morreu (girou o aparelho, por exemplo): não é
             // erro de formulário — repassa para a corrotina morrer direito.
@@ -191,7 +212,7 @@ class AuthService(
         try {
             val dados = RegisterRequest.de(nome, username, email, senha)
             val resposta = registrarNoServidor(dados)
-            guardarUsuario(resposta, MENSAGEM_SE_NAO_GRAVAR_CADASTRO)
+            travaDaLimpeza.withLock { guardarUsuario(resposta, MENSAGEM_SE_NAO_GRAVAR_CADASTRO) }
         } catch (e: CancellationException) {
             // Idem ao `login`: cancelamento não é erro de formulário.
             throw e
@@ -219,8 +240,24 @@ class AuthService(
      * o cofre (§1.1, regra 5), e a revogação só sai quando o refresh token
      * pôde ser lido — a leitura vem ANTES do descarte porque o pendente vale
      * como o cofre e guarda o refresh atual.
+     *
+     * Com exclusão de conta pendente, a saída dispara a limpeza (em segundo
+     * plano, no [escopo]): é por aqui que chega o "a conta não existe mais"
+     * quando a resposta do DELETE se perdeu — o pedido seguinte dá 401, o
+     * refresh é recusado e o `NetworkManager` chama este logout.
      */
     fun logout(revogandoNoServidor: Boolean = true) {
+        encerrarSessao(revogandoNoServidor)
+        val haPendente = try {
+            exclusoes.ler().isNotEmpty()
+        } catch (erro: Exception) {
+            true // a retomada tenta ler de novo e deixa o motivo no log
+        }
+        if (haPendente) escopo.launch { concluirExclusoesPendentes() }
+    }
+
+    /** A saída de sessão em si (o corpo do [logout]), sem retomar exclusões. */
+    private fun encerrarSessao(revogandoNoServidor: Boolean) {
         val refreshToken = lerRefreshTokenParaRevogar()
         descartarTokensEmMemoria()
 
@@ -248,36 +285,57 @@ class AuthService(
     }
 
     /**
-     * Exclui a conta (`deleteAccount` do iOS): `DELETE /auth/conta` e, só
-     * depois de dar certo, apaga os dados locais pelo ponto único
-     * [ApagarDadosLocais] e sai SEM revogar — a conta (e os refresh tokens,
-     * via cascade) já saiu do backend. Falhou: a frase fica no
-     * `mensagemDeErro` para a tela mostrar e a sessão continua.
+     * Exclui a conta (`deleteAccount` do iOS), pelo desenho de
+     * docs/exclusao-de-conta.md:
+     *
+     * 1. grava "apagar dados de <userId> pendente" ANTES do
+     *    `DELETE /auth/conta` — não gravou, o DELETE nem sai;
+     * 2. o DELETE deu certo: marca a exclusão como confirmada, sai SEM
+     *    revogar (a conta e os refresh tokens já saíram do backend) e apaga
+     *    os dados locais pelo ponto único [ApagarDadosLocais]. A limpeza que
+     *    falha deixa o marcador, e a próxima abertura (ou saída) retoma;
+     * 3. o servidor recusou com resposta clara (4xx): nada foi apagado lá,
+     *    o marcador sai e a sessão continua com a frase na tela;
+     * 4. a resposta se perdeu (rede, timeout, 5xx do proxy): o marcador fica,
+     *    não confirmado — se a conta saiu mesmo, o próximo pedido dá 401, o
+     *    refresh é recusado e o [logout] desse caminho apaga tudo.
      */
     suspend fun deleteAccount() {
         _estado.update { it.copy(carregando = true) }
         limparErro()
 
         try {
-            deletarContaNoServidor()
+            // O `user_data` é o fallback para quando o `usuarioAtual` ainda
+            // não foi repovoado (o app acordado por uma ação externa).
+            val userId = idDaContaLogada()
+                ?: throw IllegalStateException("Sem conta para excluir.")
+            exclusoes.marcar(userId, confirmada = false)
 
-            // Só depois do DELETE dar certo: apaga os dados locais da conta —
-            // exigência das lojas (a §2 de docs/publicacao.md do iOS). Falha
-            // na limpeza só sai no log: a conta já não existe no servidor,
-            // não há o que desfazer, e a saída acontece do mesmo jeito. O
-            // `user_data` é o fallback para quando o `usuarioAtual` ainda não
-            // foi repovoado (o app acordado por uma ação externa).
-            val userId = _estado.value.usuarioAtual?.id
-                ?: usuario.ler()?.id?.takeIf { it.isNotEmpty() }
-            if (userId != null) {
-                try {
-                    apagarDadosLocais(userId)
-                } catch (erro: Throwable) {
-                    registrar("Falha ao apagar dados locais da conta: ${erro::class.simpleName}")
+            try {
+                deletarContaNoServidor()
+            } catch (erro: Throwable) {
+                if (servidorRecusouAExclusao(erro)) {
+                    try {
+                        exclusoes.remover(userId)
+                    } catch (e: Exception) {
+                        registrar("Falha ao tirar o marcador da exclusão: ${e::class.simpleName}")
+                    }
                 }
+                throw erro
             }
 
-            logout(revogandoNoServidor = false)
+            try {
+                exclusoes.marcar(userId, confirmada = true)
+            } catch (erro: Exception) {
+                // Fica o não confirmado: com a sessão encerrada logo abaixo, a
+                // limpeza roda do mesmo jeito.
+                registrar("Falha ao confirmar o marcador da exclusão: ${erro::class.simpleName}")
+            }
+
+            // A sessão sai antes da limpeza: o sync e as telas param de
+            // escrever dados desta conta enquanto ela é apagada.
+            encerrarSessao(revogandoNoServidor = false)
+            concluirExclusoesPendentes()
         } catch (e: CancellationException) {
             // Idem ao `login`: cancelamento não é erro de formulário.
             throw e
@@ -303,6 +361,61 @@ class AuthService(
         _estado.update { it.copy(carregando = true) }
         return escopo.launch { deleteAccount() }
     }
+
+    /** A retomada da abertura do app (`SoftSpendApp`): roda no [escopo] do serviço. */
+    fun retomarExclusoesPendentes(): Job = escopo.launch { concluirExclusoesPendentes() }
+
+    /**
+     * Conclui as exclusões de conta pendentes ([ExclusoesPendentes]). Para
+     * cada uma:
+     *
+     * - a conta ainda é a logada e a exclusão não foi confirmada: espera — a
+     *   conta pode existir (o DELETE não chegou); se não existe, o próximo
+     *   pedido derruba a sessão e a saída volta aqui;
+     * - a conta ainda é a logada e a exclusão foi confirmada (o processo
+     *   morreu entre o DELETE e a saída): encerra a sessão e apaga tudo;
+     * - ninguém logado: apaga tudo ([apagarDadosLocais]);
+     * - outra conta logada: apaga só as partes da conta excluída
+     *   ([apagarDadosDaConta]).
+     *
+     * O marcador só sai depois da limpeza terminar sem falha; a que falha fica
+     * para a próxima abertura. Idempotente. Devolve `true` quando não sobrou
+     * nenhuma pendência.
+     */
+    suspend fun concluirExclusoesPendentes(): Boolean = travaDaLimpeza.withLock {
+        val pendentes = try {
+            exclusoes.ler()
+        } catch (erro: Exception) {
+            registrar("Falha ao ler o marcador da exclusão: ${erro::class.simpleName}")
+            return@withLock false
+        }
+        var tudoLimpo = true
+        for (pendente in pendentes) {
+            if (idDaContaLogada() == pendente.userId) {
+                if (!pendente.confirmada) {
+                    tudoLimpo = false
+                    continue
+                }
+                encerrarSessao(revogandoNoServidor = false)
+            }
+            val outraContaLogada = idDaContaLogada() != null
+            try {
+                if (outraContaLogada) apagarDadosDaConta(pendente.userId) else apagarDadosLocais(pendente.userId)
+                exclusoes.remover(pendente.userId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (erro: Throwable) {
+                registrar("Falha ao apagar dados locais da conta: ${erro::class.simpleName}")
+                tudoLimpo = false
+            }
+        }
+        tudoLimpo
+    }
+
+    /** A conta logada agora: o `usuarioAtual` ou, sem ele, o `user_data` salvo. */
+    private fun idDaContaLogada(): String? =
+        _estado.value.usuarioAtual?.id?.takeIf { it.isNotEmpty() }
+            ?: usuario.ler()?.id?.takeIf { it.isNotEmpty() }
 
     /// Logout local por login ilegível (§2.2 de docs/keychain-login.md): a
     /// mesma limpeza do `logout(revogandoNoServidor = false)` — quem falhou
@@ -396,6 +509,15 @@ class AuthService(
             (erro as? APIError)?.message ?: MENSAGEM_SE_NAO_APAGAR_CONTA
 
         /**
+         * O servidor respondeu ao DELETE e disse que não apagou: um 4xx com
+         * corpo (o 401 nunca chega aqui como `ServerError` — vira renovação).
+         * Rede, timeout e 5xx (o proxy pode responder 502/504 com a cascata
+         * ainda rodando lá dentro) ficam como "não se sabe".
+         */
+        fun servidorRecusouAExclusao(erro: Throwable): Boolean =
+            erro is APIError.ServerError && erro.statusCode in 400..499
+
+        /**
          * O serviço do app: `NetworkManager` sobre o cofre do aparelho
          * (`CofreDeTokensNoCofre` + `CofreKeystore`), com os deslogares
          * apontando para cá — como manda `docs/rede-e-sessao.md`. Os
@@ -426,12 +548,24 @@ class AuthService(
                 entrarNoServidor = { dados -> rede.login(dados) },
                 registrarNoServidor = { dados -> rede.register(dados) },
                 deletarContaNoServidor = { rede.deleteAccount() },
+                // Banco, arquivos e preferências: fora da thread principal.
                 apagarDadosLocais = { userId ->
-                    ApagarDadosLocais.apagar(userId, contexto, cofre, avisadorDoWidget = avisadorDoWidget) {
-                        // Abrir o banco lê e grava disco: fora da thread principal.
-                        withContext(Dispatchers.IO) { BancoLocal.abertura(contexto) }
+                    withContext(Dispatchers.IO) {
+                        ApagarDadosLocais.apagar(userId, contexto, cofre, avisadorDoWidget = avisadorDoWidget) {
+                            BancoLocal.abertura(contexto)
+                        }
                     }
                 },
+                apagarDadosDaConta = { userId ->
+                    withContext(Dispatchers.IO) {
+                        ApagarDadosLocais.apagar(userId, contexto, cofre, somenteDaConta = true) {
+                            BancoLocal.abertura(contexto)
+                        }
+                    }
+                },
+                exclusoes = ExclusoesPendentesNoArquivo(
+                    File(contexto.noBackupFilesDir, ExclusoesPendentesNoArquivo.NOME_ARQUIVO),
+                ),
                 lerRefreshTokenParaRevogar = { rede.buscarRefreshToken().token },
                 descartarTokensEmMemoria = { rede.descartarParDeTokensPendente() },
                 revogarSessaoNoServidor = { refreshToken ->
