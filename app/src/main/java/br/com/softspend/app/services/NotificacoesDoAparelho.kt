@@ -101,7 +101,7 @@ class NotificacoesDoAparelho(contexto: Context) : NotificadorDeAvisos, Permissao
     companion object {
         const val CANAL = "avisos_diaria"
         const val NOME_CANAL = "Avisos de diária"
-        const val TITULO_PUBLICO = "Aviso de diária"
+        const val TITULO_PUBLICO = ConteudoAviso.TITULO_SEM_VALORES
         private const val TAG = "AvisosDeDiaria"
 
         /** "Abrir configurações" do Perfil: as notificações deste app nas configurações do Android. */

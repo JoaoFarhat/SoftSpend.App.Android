@@ -152,6 +152,7 @@ class SoftSpendApp : Application() {
             notificador = notificacoes,
             permissao = notificacoes,
             escopo = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+            bloqueioAtivo = { bloqueio.ativo.value },
         )
     }
 
