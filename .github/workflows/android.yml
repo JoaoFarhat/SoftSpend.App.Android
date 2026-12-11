@@ -52,4 +52,4 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       # bundleRelease: a Play só aceita AAB (docs/lancamento-play-store.md §4).
-      - run: ./gradlew assembleDebug assembleRelease bundleRelease
+      - run: ./gradlew assembleDebug bundleRelease
