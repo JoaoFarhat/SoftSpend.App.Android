@@ -1,11 +1,16 @@
 package br.com.softspend.app.models
 
 import android.content.Context
+import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import java.math.BigDecimal
-import java.time.Instant
+import java.time.LocalDate
 import java.util.UUID
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -35,9 +40,9 @@ import org.robolectric.annotation.Config
  * depois de uma migração, valida tabela por tabela: entidade mudada sem
  * versão nova, ou migração que não chega ao schema novo, quebra aqui.
  *
- * **Versão nova (3):** acrescentar a `Migration(2, 3)` em
- * `SoftSpendDatabase.MIGRACOES`, subir `VERSAO` e copiar o teste da 1 → 2
- * ([bancoV1AbreNoV2ComODiaEmUtc]): monta com `criarBancoNaVersao(2)`, grava
+ * **Versão nova (4):** acrescentar a `Migration(3, 4)` em
+ * `SoftSpendDatabase.MIGRACOES`, subir `VERSAO` e copiar o teste da 2 → 3
+ * ([bancoV2AbreNaV3ComODiaEmTexto]): monta com `criarBancoNaVersao(3)`, grava
  * pendentes, abre com o [BancoLocal] e confere que nada se perdeu. O teste da
  * mesma migração no aparelho, com o `MigrationTestHelper`, fica em
  * `src/androidTest/.../models/MigracaoTest.kt`.
@@ -120,13 +125,13 @@ class MigracaoTest {
     }
 
     /**
-     * Versão 1 → 2 (docs/fuso-horario.md §4.1, item 7): cada `dia.data` vira a
-     * meia-noite UTC da data de calendário — a meia-noite de São Paulo
-     * (03:00Z), a de Paris (22:00Z do dia anterior) e a meia-noite UTC dão as
-     * três 00:00Z do dia 21/07 — e nada mais muda: viagem, gastos, status de
-     * envio e `backendId` ficam como estavam (dia já enviado não volta a pendente).
+     * Versão 1 → 2 → 3 (docs/fuso-horario.md §5): a meia-noite de São Paulo
+     * (03:00Z), a de Paris (22:00Z do dia anterior) e a meia-noite UTC viram o
+     * mesmo dia 21/07 — o dia que a pessoa via — e nada mais muda: viagem,
+     * gastos, status de envio e `backendId` ficam como estavam (dia já
+     * enviado não volta a pendente).
      */
-    @Test fun bancoV1AbreNoV2ComODiaEmUtc() = runTest {
+    @Test fun bancoV1AbreNaVersaoAtualComODiaCerto() = runTest {
         val cicloId = UUID.randomUUID()
         val diaSaoPaulo = UUID.randomUUID()
         val diaParis = UUID.randomUUID()
@@ -139,10 +144,9 @@ class MigracaoTest {
 
         val banco = BancoLocal.construir(contexto)
         try {
-            assertEquals(2, banco.openHelper.writableDatabase.version)
-            val vinteEUm = Instant.parse("2026-07-21T00:00:00Z")
+            assertEquals(SoftSpendDatabase.VERSAO, banco.openHelper.writableDatabase.version)
             for (id in listOf(diaSaoPaulo, diaParis, diaUtc)) {
-                assertEquals(vinteEUm, banco.diaDao().buscar(id, "u1")!!.data)
+                assertEquals(VINTE_E_UM, banco.diaDao().buscar(id, "u1")!!.data)
             }
             // Os já enviados continuam enviados, com o id do servidor.
             val enviado = banco.diaDao().buscar(diaSaoPaulo, "u1")!!
@@ -163,36 +167,89 @@ class MigracaoTest {
         }
     }
 
-    /** A migração aplicada de novo sobre o banco já migrado não muda nada (00:00Z fica 00:00Z). */
+    /** A migração 1 → 2 aplicada duas vezes dá o mesmo resultado (00:00Z fica 00:00Z). */
     @Test fun migracaoDoDiaEmUtcEIdempotente() {
         val cicloId = UUID.randomUUID()
         val ids = List(3) { UUID.randomUUID() }
         criarBancoNaVersao(1).use { db ->
             inserirViagemComTresDias(db, cicloId, ids[0], ids[1], ids[2], UUID.randomUUID())
         }
-        BancoLocal.construir(contexto).close()
+        fun datas(): List<Long> = consultar("SELECT data FROM dia ORDER BY id") { it.getLong(0) }
 
-        val arquivo = contexto.getDatabasePath(BancoLocal.NOME_ARQUIVO)
-        fun datas(): List<Long> = SQLiteDatabase.openDatabase(arquivo.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
-            db.rawQuery("SELECT data FROM dia ORDER BY id", emptyArray<String>()).use { c ->
-                buildList { while (c.moveToNext()) add(c.getLong(0)) }
-            }
-        }
+        rodarMigracao(versaoDoArquivo = 1, MigracaoDiaEmUtc)
         val depoisDaPrimeira = datas()
-        assertEquals(List(3) { 1784592000000L }, depoisDaPrimeira)
+        assertEquals(List(3) { VINTE_E_UM_UTC_MS }, depoisDaPrimeira)
 
-        // Roda a mesma Migration de novo, direto no arquivo já na versão 2.
-        androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory().create(
-            androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(contexto)
-                .name(BancoLocal.NOME_ARQUIVO)
-                .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(2) {
-                    override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) = Unit
-                    override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
-                })
-                .build(),
-        ).use { helper -> MigracaoDiaEmUtc.migrate(helper.writableDatabase) }
-
+        rodarMigracao(versaoDoArquivo = 1, MigracaoDiaEmUtc)
         assertEquals(depoisDaPrimeira, datas())
+    }
+
+    /**
+     * Versão 2 → 3 (docs/fuso-horario.md §5): `dia.data` deixa de ser o
+     * instante da meia-noite UTC e vira o texto `"yyyy-MM-dd"` da mesma data.
+     * Uma meia-noite local que tenha sobrado (São Paulo 03:00Z, Paris 22:00Z)
+     * também cai no dia certo. Nada mais muda: o gasto continua no dia dele (a
+     * tabela é refeita sem a cascata levar os gastos), o status de envio e o
+     * `backendId` ficam, e o banco continua gravável.
+     */
+    @Test fun bancoV2AbreNaV3ComODiaEmTexto() = runTest {
+        val cicloId = UUID.randomUUID()
+        val diaSaoPaulo = UUID.randomUUID()
+        val diaParis = UUID.randomUUID()
+        val diaUtc = UUID.randomUUID()
+        val gastoId = UUID.randomUUID()
+
+        criarBancoNaVersao(2).use { db ->
+            inserirViagemComTresDias(db, cicloId, diaSaoPaulo, diaParis, diaUtc, gastoId)
+        }
+
+        val banco = BancoLocal.construir(contexto)
+        try {
+            assertEquals(3, banco.openHelper.writableDatabase.version)
+            for (id in listOf(diaSaoPaulo, diaParis, diaUtc)) {
+                assertEquals(VINTE_E_UM, banco.diaDao().buscar(id, "u1")!!.data)
+            }
+            assertEquals(
+                List(3) { "2026-07-21" },
+                banco.openHelper.readableDatabase.query("SELECT data FROM dia").use { c ->
+                    buildList { while (c.moveToNext()) add(c.getString(0)) }
+                },
+            )
+            val enviado = banco.diaDao().buscar(diaSaoPaulo, "u1")!!
+            assertEquals(SyncStatus.SYNCED, enviado.syncStatus)
+            assertEquals(41L, enviado.backendId)
+            assertEquals(SyncStatus.PENDING, banco.diaDao().buscar(diaUtc, "u1")!!.syncStatus)
+
+            val gasto = banco.gastoDao().buscar(gastoId, "u1")!!
+            assertEquals(diaParis, gasto.diaId)
+            assertNull(gasto.deletadoEm)
+            assertEquals(SyncStatus.SYNCED, gasto.syncStatus)
+            assertEquals("Paris", banco.cicloDao().buscar(cicloId, "u1")!!.titulo)
+
+            // Gravável: um dia novo entra e a ordem por data segue a do calendário.
+            assertTrue(banco.diaDao().inserir(DiaSoftex(cicloId = cicloId, data = LocalDate.of(2026, 7, 9), saldo = BigDecimal.ONE), "u1"))
+            assertEquals(LocalDate.of(2026, 7, 9), banco.diaDao().listarDaViagem(cicloId, "u1").first().data)
+        } finally {
+            banco.close()
+        }
+    }
+
+    /**
+     * Refazer a tabela `dia` com as chaves estrangeiras ligadas levaria os
+     * gastos pela cascata: a migração 2 → 3 recusa antes de mexer em qualquer
+     * coisa (o banco vai para a quarentena inteiro, sem perder linha).
+     */
+    @Test fun migracaoDoDiaEmTextoRecusaComChavesEstrangeirasLigadas() {
+        val gastoId = UUID.randomUUID()
+        criarBancoNaVersao(2).use { db ->
+            inserirViagemComTresDias(db, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), gastoId)
+        }
+        val erro = runCatching {
+            rodarMigracao(versaoDoArquivo = 2, MigracaoDiaEmTexto, chavesEstrangeiras = true)
+        }.exceptionOrNull()
+        assertTrue("esperava IllegalStateException, veio $erro", erro is IllegalStateException)
+        assertEquals(listOf(gastoId.toString()), consultar("SELECT id FROM gasto") { it.getString(0) })
+        assertEquals(3, consultar("SELECT data FROM dia") { it.getLong(0) }.size)
     }
 
     /**
@@ -266,6 +323,35 @@ class MigracaoTest {
         )
     }
 
+    /**
+     * Roda a [migracao] direto no `softspend.db` (sem o Room), com o arquivo
+     * já na [versaoDoArquivo]. [chavesEstrangeiras] liga o `PRAGMA
+     * foreign_keys` antes, para o teste da trava da 2 → 3.
+     */
+    private fun rodarMigracao(versaoDoArquivo: Int, migracao: Migration, chavesEstrangeiras: Boolean = false) {
+        FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(contexto)
+                .name(BancoLocal.NOME_ARQUIVO)
+                .callback(object : SupportSQLiteOpenHelper.Callback(versaoDoArquivo) {
+                    override fun onCreate(db: SupportSQLiteDatabase) = Unit
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                })
+                .build(),
+        ).use { helper ->
+            val db = helper.writableDatabase
+            if (chavesEstrangeiras) db.execSQL("PRAGMA foreign_keys = ON")
+            migracao.migrate(db)
+        }
+    }
+
+    /** As linhas de [sql] no `softspend.db`, lidas com [ler]. */
+    private fun <T> consultar(sql: String, ler: (Cursor) -> T): List<T> {
+        val arquivo = contexto.getDatabasePath(BancoLocal.NOME_ARQUIVO)
+        return SQLiteDatabase.openDatabase(arquivo.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+            db.rawQuery(sql, emptyArray<String>()).use { c -> buildList { while (c.moveToNext()) add(ler(c)) } }
+        }
+    }
+
     /** O JSON que o Room exportou para a [versao] (a pasta é o nome da classe do banco). */
     private fun arquivoDoSchema(versao: Int): File =
         File("schemas/${SoftSpendDatabase::class.java.name}/$versao.json")
@@ -298,5 +384,10 @@ class MigracaoTest {
         for (consulta in schema["setupQueries"]!!.jsonArray) db.execSQL(consulta.jsonPrimitive.content)
         db.version = versao
         return db
+    }
+
+    private companion object {
+        val VINTE_E_UM: LocalDate = LocalDate.of(2026, 7, 21)
+        const val VINTE_E_UM_UTC_MS = 1784592000000L // 2026-07-21T00:00:00Z
     }
 }

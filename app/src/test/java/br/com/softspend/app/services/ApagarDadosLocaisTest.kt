@@ -375,6 +375,72 @@ class ApagarDadosLocaisTest {
         assertEquals(emptyList<String>(), cofre.nomes())
     }
 
+    /** Segredo que não sai do cofre é falha: a exclusão fica pendente em vez de deixar token no aparelho. */
+    @Test fun segredoQueNaoSaiDoCofreSobeNoFim() = runTest {
+        val teimoso = object : br.com.softspend.app.network.Cofre by CofreEmMemoria() {
+            override fun apagar(nome: String) {
+                throw IllegalStateException("keystore")
+            }
+        }
+        teimoso.gravar("refresh_token", "r".encodeToByteArray())
+
+        try {
+            ApagarDadosLocais.apagar("u1", contexto, teimoso) { aberturaNoArquivo() }
+            fail("o segredo que ficou tinha que subir")
+        } catch (e: IllegalStateException) {
+            assertEquals("Segredos do cofre que não saíram: 1", e.message)
+        }
+    }
+
+    /**
+     * Retomada com outra conta logada (docs/exclusao-de-conta.md): saem só as
+     * linhas, notas e compras da conta excluída; as preferências, o cofre, os
+     * relatórios, a câmera e o resumo do widget são da conta de agora e ficam.
+     */
+    @Test fun somenteDaContaNaoTocaNaSessaoDaOutra() = runTest {
+        banco.semearViagem("u1")
+        val outra = banco.semearViagem("u2")
+        val cofre = CofreEmMemoria()
+        cofre.gravar("refresh_token", "r2".encodeToByteArray())
+        contexto.getSharedPreferences("usuario", Context.MODE_PRIVATE)
+            .edit().putString(GuardaUsuarioSalvo.CHAVE, """{"id":"u2"}""").commit()
+        val notas = NotasCifradas(contexto.noBackupFilesDir, ComprovanteCrypto(ArmazemDeChaveEmMemoria(), registrar = {}), registrar = {})
+        notas.gravar("u1", byteArrayOf(1))
+        val relatorio = PastaDeRelatorios.gravar(contexto.cacheDir, "relatorio.pdf", byteArrayOf(1))
+        val camera = File(contexto.cacheDir, "camera").apply { mkdirs() }
+        val resumo = PainelHoje.arquivo(contexto)
+        PainelHoje.gravar(painelDeTeste().copy(userId = "u2"), resumo)
+
+        ApagarDadosLocais.apagar("u1", contexto, cofre, somenteDaConta = true) { aberturaNoArquivo() }
+
+        assertEquals(emptyList<Any>(), banco.cicloDao().listar("u1"))
+        assertEquals(listOf(outra.ciclo), banco.cicloDao().listar("u2"))
+        assertFalse(notas.pasta("u1").exists())
+        assertEquals(listOf("refresh_token"), cofre.nomes())
+        assertEquals(
+            """{"id":"u2"}""",
+            contexto.getSharedPreferences("usuario", Context.MODE_PRIVATE).getString(GuardaUsuarioSalvo.CHAVE, null),
+        )
+        assertTrue(relatorio.exists())
+        assertTrue(camera.exists())
+        assertTrue(resumo.exists())
+    }
+
+    /** Só da conta, com o banco só em memória: o arquivo do disco é da conta de agora também — falha e fica para depois. */
+    @Test fun somenteDaContaComBancoSoEmMemoriaFalhaSemApagarOArquivo() = runTest {
+        val arquivo = contexto.getDatabasePath(BancoLocal.NOME_ARQUIVO)
+        arquivo.parentFile!!.mkdirs()
+        arquivo.writeText("dados")
+        val abertura = BancoLocal.Abertura(banco, semEspacoNoDisco = true, pastaDeBackup = null)
+
+        try {
+            ApagarDadosLocais.apagar("u1", contexto, CofreEmMemoria(), somenteDaConta = true) { abertura }
+            fail("devia falhar para tentar de novo depois")
+        } catch (e: IllegalStateException) {
+            assertTrue(arquivo.exists())
+        }
+    }
+
     /**
      * O banco abriu só em memória por falta de espaço: a limpeza por `userId`
      * não alcançaria o `softspend.db` do disco, então a conta excluída apaga o

@@ -19,6 +19,7 @@ import br.com.softspend.app.services.AuthService
 import br.com.softspend.app.services.GuardaUsuarioEmMemoria
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.SyncManager
+import br.com.softspend.app.services.fusoDoCelular
 import br.com.softspend.app.tema.SoftSpendTema
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -78,7 +79,7 @@ class NavegacaoAppTest {
         return ContainerDoApp(
             authService = auth,
             syncManager = sync,
-            relogio = RelogioDoDia(),
+            relogio = RelogioDoDia(fuso = ::fusoDoCelular),
             estaConectado = { true },
             contexto = contexto,
         ).also {

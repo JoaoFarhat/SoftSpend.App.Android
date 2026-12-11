@@ -33,7 +33,8 @@ internal class FakeRepositorioViagens : Repositorio {
     override fun observarViagem(cicloId: UUID): Flow<Viagem?> =
         viagens.map { lista -> lista.firstOrNull { it.id == cicloId } }
     override fun observarViagemDoInicio(hoje: Flow<LocalDate>): Flow<Viagem?> =
-        combine(viagens, hoje) { lista, h -> cicloDoInicio(lista, h) }
+        // O fuso só entra no ano do `periodo` de viagem sem dias; o do teste é o da máquina.
+        combine(viagens, hoje) { lista, h -> cicloDoInicio(lista, h, fusoDoCelular()) }
     override fun observarGasto(gastoId: UUID): Flow<GastoComViagem?> =
         viagens.map { lista ->
             lista.firstNotNullOfOrNull { v ->

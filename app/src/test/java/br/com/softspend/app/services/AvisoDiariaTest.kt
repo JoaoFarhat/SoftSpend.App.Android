@@ -202,6 +202,19 @@ class AvisoDiariaTest {
         assertEquals(setOf(chave("80", cicloA, "2025-07-21"), chave("passou", cicloA, "2025-07-21")), b.guarda.chaves)
     }
 
+    @Test fun bloqueioAtivoEscondeOsValoresDaNotificacao() = runTest {
+        val bloqueio = BloqueioDoApp(BloqueioEmMemoria(true), agora = { 0L }, temSessao = { true })
+        val b = BancadaDeAvisos(this, bloqueioAtivo = { bloqueio.ativo.value })
+
+        b.avisos.verificar(viagem("488"), hoje)
+        advanceUntilIdle()
+
+        val (enviada, conteudo) = b.notificador.enviadas.single()
+        assertEquals(chave("passou", cicloA, "2025-07-21"), enviada)
+        assertEquals("Aviso de diária", conteudo.titulo)
+        assertEquals("", conteudo.corpo)
+    }
+
     @Test fun mesmoAvisoNaoSaiDuasVezes() = runTest {
         val b = bancada()
         b.avisos.verificar(viagem("360"), hoje)

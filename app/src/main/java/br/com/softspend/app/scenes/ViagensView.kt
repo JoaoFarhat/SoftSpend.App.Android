@@ -54,6 +54,7 @@ import br.com.softspend.app.models.codigoCidade
 import br.com.softspend.app.models.intervaloViagem
 import br.com.softspend.app.models.nomeCidade
 import br.com.softspend.app.models.periodoPorExtenso
+import br.com.softspend.app.services.fusoDoCelular
 import br.com.softspend.app.tema.Espaco
 import br.com.softspend.app.tema.Raio
 import br.com.softspend.app.tema.coresTema
@@ -68,7 +69,7 @@ import java.time.temporal.ChronoUnit
 
 /** Estado da viagem à direita do código ("dia 4/6", "amanhã", "em N dias", "encerrada"). */
 private fun estadoCurto(viagem: Viagem, hoje: LocalDate): String {
-    val intervalo = intervaloViagem(viagem) ?: return ""
+    val intervalo = intervaloViagem(viagem, fusoDoCelular()) ?: return ""
     val (ini, fim) = intervalo
     val total = ChronoUnit.DAYS.between(ini, fim).toInt() + 1
     return when {
@@ -83,7 +84,7 @@ private fun estadoCurto(viagem: Viagem, hoje: LocalDate): String {
 
 /** Frase única do TalkBack do cartão da viagem "Agora" (§7.2). */
 private fun rotuloAgora(viagem: Viagem, hoje: LocalDate): String {
-    val intervalo = intervaloViagem(viagem)
+    val intervalo = intervaloViagem(viagem, fusoDoCelular())
     val periodo = intervalo?.let { periodoPorExtenso(it.first, it.second) } ?: viagem.periodo
     val posicao = intervalo?.let { (ini, fim) ->
         when {
@@ -99,7 +100,7 @@ private fun rotuloAgora(viagem: Viagem, hoje: LocalDate): String {
 
 /** Linha de texto da viagem (Próximas/Anteriores): "{Cidade}, {20 a 25 de julho}". */
 private fun linhaDeViagem(viagem: Viagem): String {
-    val intervalo = intervaloViagem(viagem)
+    val intervalo = intervaloViagem(viagem, fusoDoCelular())
     val periodo = intervalo?.let { periodoPorExtenso(it.first, it.second) } ?: viagem.periodo
     return "${nomeCidade(viagem.titulo)}, $periodo"
 }

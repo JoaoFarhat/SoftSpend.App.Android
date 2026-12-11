@@ -18,8 +18,12 @@ import java.util.UUID
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
@@ -51,6 +55,10 @@ class AuthServiceTest {
         val api = FakeRedefinicaoSenhaAPI()
         val revogadas = mutableListOf<String>()
         val dadosApagados = mutableListOf<String>()
+        /** Limpezas só da conta excluída (outra conta logada). */
+        val dadosDaContaApagados = mutableListOf<String>()
+        /** O marcador "apagar dados pendente": sobrevive a um novo [servico] (a "próxima abertura"). */
+        val exclusoes = ExclusoesPendentesEmMemoria()
         var apagadas = 0
         var descartadas = 0
         var refreshParaRevogar: String? = null
@@ -60,6 +68,12 @@ class AuthServiceTest {
         var falharLimpeza = false
         var naRevogacao: () -> Unit = {}
         var apagarResumo: () -> Unit = {}
+
+        /** O escopo do serviço: `Unconfined` roda a limpeza disparada pelo logout na hora. */
+        val pai = SupervisorJob()
+        val escopo = CoroutineScope(pai + Dispatchers.Unconfined)
+
+        suspend fun esperarSegundoPlano() = pai.children.toList().joinAll()
 
         fun servico() = AuthService(
             usuario = usuario,
@@ -74,7 +88,12 @@ class AuthServiceTest {
             revogarSessaoNoServidor = { revogadas.add(it); naRevogacao() },
             apagarTokensDoCofre = { apagadas++; cofre.apagarTokens() },
             registrar = {},
+            escopo = escopo,
             apagarResumoDoWidget = { apagarResumo() },
+            exclusoes = exclusoes,
+            apagarDadosDaConta = {
+                if (falharLimpeza) throw IllegalStateException("disco") else dadosDaContaApagados.add(it)
+            },
         )
     }
 
@@ -391,12 +410,13 @@ class AuthServiceTest {
         assertEquals(AuthService.MENSAGEM_SE_NAO_APAGAR_CONTA, auth.mensagemDeErro)
     }
 
-    @Test fun apagarContaComLimpezaFalhandoSaiDoMesmoJeito() = runBlocking {
+    @Test fun apagarContaComLimpezaFalhandoSaiEDeixaOPendente() = runBlocking {
         val b = bancada()
         val auth = b.servico()
         auth.login("u1@x.com", "senha")
-        // A limpeza falha (só sai no log): a conta já não existe no servidor
-        // e a saída acontece do mesmo jeito.
+        // A limpeza falha (banco ocupado pelo sync, nota travada): a conta já
+        // não existe no servidor e a saída acontece do mesmo jeito — mas o
+        // marcador fica para a próxima abertura terminar.
         b.falharLimpeza = true
 
         auth.deleteAccount()
@@ -404,6 +424,144 @@ class AuthServiceTest {
         assertFalse(auth.autenticado)
         assertTrue(b.revogadas.isEmpty())
         assertNull(auth.mensagemDeErro)
+        assertEquals(listOf(ExclusaoPendente("u1", confirmada = true)), b.exclusoes.ler())
+    }
+
+    @Test fun falhaNaLimpezaDeixaOPendenteEAProximaAberturaConclui() = runBlocking {
+        val b = bancada()
+        val auth = b.servico()
+        auth.login("u1@x.com", "senha")
+        b.falharLimpeza = true
+        auth.deleteAccount()
+        // Outra tentativa no mesmo processo também falha: o marcador continua.
+        assertFalse(auth.concluirExclusoesPendentes())
+        assertEquals(listOf(ExclusaoPendente("u1", confirmada = true)), b.exclusoes.ler())
+
+        // Próxima abertura: o serviço novo lê o marcador e termina a limpeza.
+        b.falharLimpeza = false
+        val reaberto = b.servico()
+        assertTrue(reaberto.concluirExclusoesPendentes())
+
+        assertEquals(listOf("u1"), b.dadosApagados)
+        assertTrue(b.exclusoes.ler().isEmpty())
+        assertFalse(reaberto.autenticado)
+        // Concluída, a retomada seguinte não apaga nada de novo (idempotente).
+        assertTrue(reaberto.concluirExclusoesPendentes())
+        assertEquals(listOf("u1"), b.dadosApagados)
+    }
+
+    @Test fun oPendenteEGravadoAntesDoDelete() = runBlocking {
+        val b = bancada()
+        val auth = b.servico()
+        auth.login("u1@x.com", "senha")
+        var noDelete: List<ExclusaoPendente>? = null
+        b.deletarConta = { noDelete = b.exclusoes.ler() }
+
+        auth.deleteAccount()
+
+        assertEquals(listOf(ExclusaoPendente("u1", confirmada = false)), noDelete)
+        // DELETE certo e limpeza concluída: o marcador sai.
+        assertEquals(listOf("u1"), b.dadosApagados)
+        assertTrue(b.exclusoes.ler().isEmpty())
+    }
+
+    @Test fun semGravarOPendenteODeleteNaoSai() = runBlocking {
+        val b = bancada()
+        val auth = b.servico()
+        auth.login("u1@x.com", "senha")
+        b.exclusoes.recusarGravacao = true
+        var deletes = 0
+        b.deletarConta = { deletes++ }
+
+        auth.deleteAccount()
+
+        // Sem o marcador, uma limpeza que falhasse ficaria sem ninguém para
+        // terminar: a conta nem é excluída no servidor.
+        assertEquals(0, deletes)
+        assertTrue(auth.autenticado)
+        assertTrue(b.dadosApagados.isEmpty())
+        assertEquals(AuthService.MENSAGEM_SE_NAO_APAGAR_CONTA, auth.mensagemDeErro)
+    }
+
+    @Test fun recusaClaraDoServidorTiraOPendente() = runBlocking {
+        val b = bancada()
+        val auth = b.servico()
+        auth.login("u1@x.com", "senha")
+        b.deletarConta = { throw APIError.ServerError("Muitas tentativas.", "r", 429) }
+
+        auth.deleteAccount()
+
+        // O servidor respondeu que não apagou: nada local sai, a sessão
+        // continua e o marcador não fica valendo para uma saída futura.
+        assertTrue(auth.autenticado)
+        assertTrue(b.exclusoes.ler().isEmpty())
+        auth.logout()
+        b.esperarSegundoPlano()
+        assertTrue(b.dadosApagados.isEmpty())
+    }
+
+    @Test fun respostaPerdidaDoDeleteSeguidaDe401ApagaTudo() = runBlocking {
+        val b = bancada()
+        val auth = b.servico()
+        auth.login("u1@x.com", "senha")
+        // O servidor aplicou o DELETE, mas a resposta se perdeu no caminho.
+        b.deletarConta = { throw SocketTimeoutException("timeout") }
+
+        auth.deleteAccount()
+
+        // Não se sabe se a conta saiu: a sessão continua e nada é apagado ainda.
+        assertTrue(auth.autenticado)
+        assertTrue(b.dadosApagados.isEmpty())
+        assertEquals(listOf(ExclusaoPendente("u1", confirmada = false)), b.exclusoes.ler())
+        // A abertura com a pessoa ainda logada espera o servidor dizer.
+        assertFalse(auth.concluirExclusoesPendentes())
+        assertTrue(b.dadosApagados.isEmpty())
+
+        // O próximo pedido dá 401 e o refresh é recusado (a conta não existe):
+        // o `NetworkManager` chama o logout sem revogar — e ele apaga tudo.
+        auth.logout(revogandoNoServidor = false)
+        b.esperarSegundoPlano()
+
+        assertFalse(auth.autenticado)
+        assertEquals(listOf("u1"), b.dadosApagados)
+        assertTrue(b.exclusoes.ler().isEmpty())
+    }
+
+    @Test fun exclusaoConfirmadaComOProcessoMortoAntesDeSairConcluiNaAbertura() = runBlocking {
+        val b = bancada()
+        // O DELETE deu 204 e o processo morreu antes da saída: a sessão
+        // continua salva, mas a conta não existe mais.
+        b.cofre.accessToken = "access-teste"
+        b.cofre.refreshToken = "refresh-teste"
+        b.usuario.salvo = UserDTO("u1", "Teste", "u1", "u1@x.com")
+        b.exclusoes.marcar("u1", confirmada = true)
+        val auth = b.servico()
+        assertTrue(auth.autenticado)
+
+        assertTrue(auth.concluirExclusoesPendentes())
+
+        assertFalse(auth.autenticado)
+        assertNull(b.usuario.salvo)
+        assertNull(b.cofre.accessToken)
+        assertTrue(b.revogadas.isEmpty())
+        assertEquals(listOf("u1"), b.dadosApagados)
+        assertTrue(b.exclusoes.ler().isEmpty())
+    }
+
+    @Test fun comOutraContaLogadaApagaSoOsDadosDaContaExcluida() = runBlocking {
+        val b = bancada()
+        b.exclusoes.marcar("u0", confirmada = true)
+        val auth = b.servico()
+        auth.login("u1@x.com", "senha")
+
+        assertTrue(auth.concluirExclusoesPendentes())
+
+        // A conta nova continua logada: o cofre e as preferências dela ficam.
+        assertTrue(auth.autenticado)
+        assertEquals("access-teste", b.cofre.accessToken)
+        assertEquals(listOf("u0"), b.dadosDaContaApagados)
+        assertTrue(b.dadosApagados.isEmpty())
+        assertTrue(b.exclusoes.ler().isEmpty())
     }
 
     @Test fun apagarContaSemUsuarioAtualUsaOUserData() = runBlocking {

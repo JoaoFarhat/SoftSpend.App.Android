@@ -58,23 +58,27 @@ class DiasEmLoteTest {
 
         val lote = api.lotesDias.single()
         assertEquals(3, lote.size)
+        assertEquals(cenario.dias().map { DiaDoCalendario.texto(it.data) }.toSet(), lote.map { it.dataLocal }.toSet())
         for (pedido in lote) {
-            assertEquals(DiaDoCalendario.texto(pedido.data, ZoneOffset.UTC), pedido.dataLocal)
-            assertEquals(0, pedido.data.atZone(ZoneOffset.UTC).toLocalTime().toSecondOfDay())
+            val dia = DiaDoCalendario.data(pedido.dataLocal!!)!!
+            assertEquals(dia.atStartOfDay(ZoneOffset.UTC).toInstant(), pedido.data)
         }
         assertEquals(lote.map { it.dataLocal }.toSet(), api.dias.map { it.dataLocal }.toSet())
     }
 
     /**
-     * Dia guardado às 15h: a resposta traz `data_local` e o app normaliza a
-     * data para o início do dia — e essa troca não é mudança do usuário. Um
-     * único `postDiasLote` e o dia fica `synced`.
+     * Servidor antigo: a resposta vem sem `data_local` e com o `data` em
+     * outra meia-noite. O app lê o mesmo dia de calendário, não troca a data
+     * guardada e não conta isso como mudança do usuário: um único
+     * `postDiasLote` e o dia fica `synced`.
      */
-    @Test fun diaComHoraForaDaMeiaNoiteSobeNumEnvioSo() = runTest {
+    @Test fun respostaSemDataLocalNaoMudaODiaNemReenvia() = runTest {
         cenario.criarViagem(qtdDias = 3)
-        val primeiro = cenario.dias().first()
-        val meiaNoite = primeiro.data
-        cenario.alterarDia(primeiro.id) { it.copy(data = meiaNoite.plusSeconds(15 * 3600)) }
+        val antes = cenario.dias().associate { it.id to it.data }
+        // Servidor antigo: sem `data_local` e com o `data` na meia-noite de São Paulo (03:00Z).
+        api.reescreverRespostaDosDias = { resposta, _ ->
+            resposta.map { it.copy(data = it.data.plusSeconds(3 * 3600), dataLocal = null) }
+        }
 
         assertEquals(0, cenario.sync())
 
@@ -83,9 +87,8 @@ class DiasEmLoteTest {
         for (dia in cenario.dias()) {
             assertEquals(SyncStatus.SYNCED, dia.syncStatus)
             assertNotNull(dia.backendId)
+            assertEquals(antes[dia.id], dia.data)
         }
-        // A resposta normalizou a data para o início daquele dia no fuso.
-        assertEquals(meiaNoite, cenario.dia(primeiro.id)?.data)
     }
 
     /**
@@ -146,7 +149,7 @@ class DiasEmLoteTest {
         post1.aguardarChegada()
 
         val editado = cenario.dias().first().id
-        cenario.editarDia(editado) { it.copy(data = it.data.plusSeconds(86_400L * 100)) }
+        cenario.editarDia(editado) { it.copy(data = it.data.plusDays(100)) }
 
         val post2 = api.segurar(POST_DIAS_LOTE)
         post1.liberar()

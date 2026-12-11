@@ -12,7 +12,6 @@ import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.contar
 import br.com.softspend.app.network.FakeListasAPI
 import java.math.BigDecimal
-import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Collections
@@ -90,7 +89,7 @@ class RepositorioViagensTest {
             s.alterarCiclo(it.id) { x -> x.copy(backendId = backendId, clientId = clientId, syncStatusRaw = SyncStatus.SYNCED.valor) }
         }
 
-    private suspend fun diaServidor(s: CenarioDeSync, cicloId: UUID, backendId: Long, clientId: String = "d-$backendId", data: Instant = s.hoje()): DiaSoftex =
+    private suspend fun diaServidor(s: CenarioDeSync, cicloId: UUID, backendId: Long, clientId: String = "d-$backendId", data: LocalDate = s.hoje()): DiaSoftex =
         s.inserirDia(cicloId, data = data).also {
             s.alterarDia(it.id) { x -> x.copy(backendId = backendId, clientId = clientId, syncStatusRaw = SyncStatus.SYNCED.valor) }
         }
@@ -109,8 +108,9 @@ class RepositorioViagensTest {
             periodo = "01/09 - 03/09", diaria = BigDecimal("100"), titulo = titulo,
         )
 
-    private fun diaResp(id: Long, clientId: String? = null, data: Instant, saldo: String = "100", gastos: List<GastosDiaResponse>? = null): DiaSoftexResponse =
-        DiaSoftexResponse(id = id, clientId = clientId, data = data, saldo = BigDecimal(saldo), gastos = gastos)
+    /** Resposta de servidor antigo (sem `data_local`): o `data` é a meia-noite UTC do dia. */
+    private fun diaResp(id: Long, clientId: String? = null, data: LocalDate, saldo: String = "100", gastos: List<GastosDiaResponse>? = null): DiaSoftexResponse =
+        DiaSoftexResponse(id = id, clientId = clientId, data = DiaDoCalendario.instanteNoFio(data), saldo = BigDecimal(saldo), gastos = gastos)
 
     private fun gastoResp(id: Long?, clientId: String? = null, valor: String = "25", titulo: String = "Do servidor", diaId: Long? = null): GastosDiaResponse =
         GastosDiaResponse(id = id, clientId = clientId, diaId = diaId, valor = BigDecimal(valor), titulo = titulo, categoria = "ALIMENTACAO")

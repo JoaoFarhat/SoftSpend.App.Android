@@ -9,6 +9,7 @@ import br.com.softspend.app.network.FakeListasAPI
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.util.TimeZone
 import java.util.UUID
 import kotlinx.coroutines.flow.first
@@ -22,9 +23,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * O dia da viagem não depende do fuso do celular (docs/fuso-horario.md §4.2):
- * gravado como meia-noite UTC, lido de volta como a mesma data em São Paulo,
- * Paris, Auckland ou Honolulu — inclusive quando o fuso muda depois de gravar.
+ * O dia da viagem não depende do fuso do celular (docs/fuso-horario.md §3):
+ * gravado como a data de calendário (`"yyyy-MM-dd"` no Room), lido de volta
+ * como a mesma data em São Paulo, Paris, Auckland ou Honolulu — inclusive
+ * quando o fuso muda depois de gravar.
  */
 @RunWith(RobolectricTestRunner::class)
 // O build roda em Java 17; o SDK 36 do targetSdk pediria Java 21 no Robolectric.
@@ -49,8 +51,8 @@ class DiaDoFusoTest {
     }
 
     private fun mudarFuso(fuso: String) = TimeZone.setDefault(TimeZone.getTimeZone(fuso))
+    private fun fusoAtual(): ZoneId = ZoneId.systemDefault()
     private fun julho(n: Int): LocalDate = LocalDate.of(2026, 7, n)
-    private fun meiaNoiteUtc(n: Int): Instant = Instant.parse("2026-07-%02dT00:00:00Z".format(n))
 
     private suspend fun criar(destino: String, ida: Int, volta: Int): UUID {
         repo.criarViagem(destino, julho(ida), julho(volta), BigDecimal("300"))
@@ -59,16 +61,20 @@ class DiaDoFusoTest {
 
     private suspend fun datas(cicloId: UUID): List<LocalDate> = repo.observarViagem(cicloId).first()!!.dias.map { it.data }
 
-    private suspend fun instantesNoBanco(cicloId: UUID): List<Instant> =
-        s.banco.diaDao().listarDaViagem(cicloId, s.userId).filter { it.deletadoEm == null }.map { it.data }.sorted()
+    /** O texto cru da coluna `dia.data` dos dias vivos, sem passar pelo conversor do Room. */
+    private fun textosNoBanco(cicloId: UUID): List<String> =
+        s.banco.openHelper.readableDatabase.query(
+            "SELECT data FROM dia WHERE cicloId = ? AND deletadoEm IS NULL ORDER BY data",
+            arrayOf<Any>(cicloId.toString()),
+        ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
 
     // region Gravar e ler
 
-    @Test fun criarViagemGravaAMeiaNoiteUtcEmQualquerFuso() = runTest {
+    @Test fun criarViagemGravaADataDeCalendarioEmQualquerFuso() = runTest {
         for (fuso in fusos) {
             mudarFuso(fuso)
             val id = criar("Viagem $fuso", 21, 23)
-            assertEquals(fuso, listOf(meiaNoiteUtc(21), meiaNoiteUtc(22), meiaNoiteUtc(23)), instantesNoBanco(id))
+            assertEquals(fuso, listOf("2026-07-21", "2026-07-22", "2026-07-23"), textosNoBanco(id))
             assertEquals(fuso, listOf(julho(21), julho(22), julho(23)), datas(id))
         }
     }
@@ -85,13 +91,42 @@ class DiaDoFusoTest {
 
     // endregion
 
+    // region Viagem que cruza fuso
+
+    /**
+     * Viagem 21–23/07 criada em São Paulo; a pessoa voa para Tóquio. Um gasto
+     * às 23h30 de 22/07 em Tóquio (14:30Z) vai para o dia 22 da viagem, e os
+     * dias da viagem continuam 21–23 com o celular em Tóquio. O mesmo instante
+     * lido em São Paulo seria 22/07 às 11h30 — também dia 22 —, e um gasto às
+     * 23h30 de 21/07 em São Paulo (02:30Z do dia 22) fica no dia 21.
+     */
+    @Test fun viagemQueCruzaFusoPoeCadaGastoNoDiaCerto() = runTest {
+        mudarFuso("America/Sao_Paulo")
+        val id = criar("Tóquio", 21, 23)
+
+        val noBrasil = Instant.parse("2026-07-22T02:30:00Z")
+        val viagensNoBrasil = repo.observarViagens().first()
+        val destinoNoBrasil = ViagemDoDia.viagemEDia(DiaDoCalendario.diaDoInstante(noBrasil, fusoAtual()), viagensNoBrasil, fusoAtual())
+        assertEquals(julho(21), destinoNoBrasil?.dia?.data)
+
+        mudarFuso("Asia/Tokyo")
+        assertEquals(listOf(julho(21), julho(22), julho(23)), datas(id))
+        val noJapao = Instant.parse("2026-07-22T14:30:00Z")
+        val viagens = repo.observarViagens().first()
+        val destino = ViagemDoDia.viagemEDia(DiaDoCalendario.diaDoInstante(noJapao, fusoAtual()), viagens, fusoAtual())
+        assertEquals(id, destino?.viagem?.id)
+        assertEquals(julho(22), destino?.dia?.data)
+    }
+
+    // endregion
+
     // region Editar depois de trocar de fuso
 
     /** Mesmas datas depois de trocar de fuso: nenhum dia apagado, nenhum gasto apagado, nenhum dia novo. */
     @Test fun editarComAsMesmasDatasDepoisDeTrocarOFusoNaoApagaNada() = runTest {
         mudarFuso("Europe/Paris")
         val id = criar("Paris", 21, 23)
-        val dia21 = s.banco.diaDao().listarDaViagem(id, s.userId).single { it.data == meiaNoiteUtc(21) }
+        val dia21 = s.banco.diaDao().listarDaViagem(id, s.userId).single { it.data == julho(21) }
         s.inserirGasto(dia21.id)
 
         for (fuso in listOf("America/Sao_Paulo", "Pacific/Honolulu", "Pacific/Auckland")) {
@@ -111,14 +146,14 @@ class DiaDoFusoTest {
         mudarFuso("Europe/Paris")
         val id = criar("Paris", 21, 23)
         val porData = s.banco.diaDao().listarDaViagem(id, s.userId).associateBy { it.data }
-        s.inserirGasto(porData.getValue(meiaNoiteUtc(21)).id, titulo = "No 21")
-        s.inserirGasto(porData.getValue(meiaNoiteUtc(23)).id, titulo = "No 23")
+        s.inserirGasto(porData.getValue(julho(21)).id, titulo = "No 21")
+        s.inserirGasto(porData.getValue(julho(23)).id, titulo = "No 23")
 
         mudarFuso("America/Sao_Paulo")
         repo.editarViagem(id, "Paris", julho(21), julho(22), BigDecimal("200"))
 
         val apagados = s.banco.diaDao().listarDaViagem(id, s.userId).filter { it.deletadoEm != null }
-        assertEquals(listOf(meiaNoiteUtc(23)), apagados.map { it.data })
+        assertEquals(listOf(julho(23)), apagados.map { it.data })
         assertEquals(listOf("No 23"), s.gastos().filter { it.deletadoEm != null }.map { it.titulo })
         assertEquals(listOf(julho(21), julho(22)), datas(id))
     }
@@ -137,10 +172,10 @@ class DiaDoFusoTest {
         for (fuso in fusos) {
             mudarFuso(fuso)
             val viagens: List<Viagem> = repo.observarViagens().first()
-            val inicio = cicloDoInicio(viagens, julho(22))
+            val inicio = cicloDoInicio(viagens, julho(22), fusoAtual())
             assertEquals(fuso, "Agora", inicio?.titulo)
             assertEquals(fuso, EstadoViagem.Durante(dia = 2, de = 3), ResumoViagem(inicio, julho(22)).estado)
-            val grupos = gruposViagens(viagens, inicio, julho(22))
+            val grupos = gruposViagens(viagens, inicio, julho(22), fusoAtual())
             assertEquals(fuso, listOf("Depois"), grupos.proximas.map { it.titulo })
             assertEquals(fuso, listOf("Antes"), grupos.anteriores.map { it.titulo })
         }

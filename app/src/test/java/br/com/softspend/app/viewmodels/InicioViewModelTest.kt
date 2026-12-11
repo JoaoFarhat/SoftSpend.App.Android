@@ -18,6 +18,7 @@ import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -268,12 +269,13 @@ class InicioViewModelTest {
             fila.adicionar(compra)
             repo.viagens.value = listOf(viagemDeTeste(ida = dia(20), volta = dia(21)))
             var fusoAgora: ZoneId = ZoneId.of("America/Sao_Paulo")
+            // O ViewModel lê o fuso do mesmo RelogioDoDia que dá o "hoje".
+            val relogioComFuso = RelogioDoDia(relogio = Clock.fixed(agora, ZoneOffset.UTC), fuso = { fusoAgora })
             val vm = InicioViewModel(
                 repo,
-                relogio,
+                relogioComFuso,
                 fila = fila,
                 usuarioId = { "u1" },
-                fuso = { fusoAgora },
                 despachanteIO = dispatcher,
             ) {}
             scheduler.advanceUntilIdle()

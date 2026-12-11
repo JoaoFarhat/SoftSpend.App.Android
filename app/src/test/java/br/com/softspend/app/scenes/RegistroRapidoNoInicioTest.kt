@@ -96,7 +96,6 @@ class RegistroRapidoNoInicioTest {
             fila = fila,
             usuarioId = { userId },
             semEspaco = { semEspaco },
-            fuso = { fuso },
             sincronizar = {},
         )
         regra.setContent {
