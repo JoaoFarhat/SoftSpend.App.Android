@@ -24,6 +24,7 @@ import br.com.softspend.app.services.NotificacoesDoAparelho
 import br.com.softspend.app.services.PastaDeRelatorios
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.SyncManager
+import br.com.softspend.app.services.fusoDoCelular
 import br.com.softspend.app.widget.AvisadorDoGlance
 import br.com.softspend.app.widget.redesenharWidgets
 import java.io.File
@@ -78,6 +79,9 @@ class SoftSpendApp : Application() {
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
                 bloqueio.aoComecar()
+                // Exclusão de conta que não terminou de apagar os dados locais
+                // (docs/exclusao-de-conta.md): retoma a cada abertura até concluir.
+                authService.retomarExclusoesPendentes()
                 observarMudancasDoBloqueio()
             }
             override fun onStop(owner: LifecycleOwner) = bloqueio.aoParar()
@@ -148,11 +152,12 @@ class SoftSpendApp : Application() {
             notificador = notificacoes,
             permissao = notificacoes,
             escopo = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+            bloqueioAtivo = { bloqueio.ativo.value },
         )
     }
 
     /** O "hoje" do app (docs/telas-android.md §2.2): único, lido por todos os ViewModels. */
-    val relogio: RelogioDoDia by lazy { RelogioDoDia() }
+    val relogio: RelogioDoDia by lazy { RelogioDoDia(fuso = ::fusoDoCelular) }
 
     /** A fábrica manual das dependências das telas (docs/telas-android.md §4). */
     val container: ContainerDoApp by lazy {

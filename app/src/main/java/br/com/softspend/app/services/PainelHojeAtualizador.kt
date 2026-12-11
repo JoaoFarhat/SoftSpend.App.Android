@@ -51,8 +51,8 @@ class PainelHojeAtualizador(
     private val avisador: AvisadorDoWidget,
     /** O usuário logado agora (o `AuthService.usuarioAtual?.id`). */
     private val usuarioAtual: () -> String?,
-    /** O fuso do celular, lido a cada gravação (só para o ano do `periodo`; o dia usa o `FusoDoDia`). */
-    private val fuso: () -> ZoneId = { ZoneId.systemDefault() },
+    /** O fuso do celular, lido a cada gravação (só para o ano do `periodo`; o dia não tem fuso). Sem padrão. */
+    private val fuso: () -> ZoneId,
     private val espera: Long = ESPERA_MS,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val registrar: (String) -> Unit = { Log.w(TAG, it) },

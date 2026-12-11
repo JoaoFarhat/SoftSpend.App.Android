@@ -114,6 +114,7 @@ class ContainerDoApp(
             arquivo = PainelHoje.arquivo(contexto),
             avisador = avisadorDoWidget,
             usuarioAtual = { authService.usuarioAtual?.id },
+            fuso = relogio::fusoAgora,
         ).iniciar(escopo)
     }
 
@@ -203,6 +204,8 @@ class ContainerDoApp(
             repositorio = repositorio(api, banco, usuarioAtual = dono),
             semEspaco = { semEspacoNoDisco },
             agora = agora,
+            // O "hoje" da compra no fuso do celular no momento do registro.
+            fuso = relogio.fusoAgora(),
             avisos = avisos,
         )
     }

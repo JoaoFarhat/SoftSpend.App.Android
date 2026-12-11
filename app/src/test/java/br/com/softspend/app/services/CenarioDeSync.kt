@@ -75,9 +75,9 @@ internal class CenarioDeSync(val userId: String = "usuario-teste") : AutoCloseab
     /** Sync em segundo plano, para mexer no banco com a requisição parada no portão. */
     fun CoroutineScope.iniciarSync(forcar: Boolean = false): Deferred<Int> = async { sync(forcar) }
 
-    /** O `dia.data` de hoje (+[mais] dias): a meia-noite UTC da data de hoje no fuso do aparelho. */
-    fun hoje(mais: Long = 0): Instant =
-        DiaDoCalendario.instanteDoDia(LocalDate.ofInstant(relogio.instant(), ZoneId.systemDefault()).plusDays(mais))
+    /** O `dia.data` de hoje (+[mais] dias): a data de hoje no fuso do relógio do teste. */
+    fun hoje(mais: Long = 0): LocalDate =
+        DiaDoCalendario.diaDoInstante(relogio.instant(), relogio.zone).plusDays(mais)
 
     private fun criadoEm(): Instant = proximoCriadoEm.also { proximoCriadoEm = it.plusSeconds(1) }
 
@@ -104,7 +104,7 @@ internal class CenarioDeSync(val userId: String = "usuario-teste") : AutoCloseab
         return ciclo
     }
 
-    suspend fun inserirDia(cicloId: UUID, data: Instant = hoje(), saldo: BigDecimal = BigDecimal("100"), dono: String = userId): DiaSoftex {
+    suspend fun inserirDia(cicloId: UUID, data: LocalDate = hoje(), saldo: BigDecimal = BigDecimal("100"), dono: String = userId): DiaSoftex {
         val dia = DiaSoftex(cicloId = cicloId, data = data, saldo = saldo, criadoEm = criadoEm())
         check(banco.diaDao().inserir(dia, dono))
         return dia

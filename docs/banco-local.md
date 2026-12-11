@@ -15,7 +15,7 @@ Implementa o §2 de `docs/sync-android.md`. Referência: `Models/SoftSpendSchema
 
 ## Onde está
 
-- `models/SoftSpendSchema.kt`: `SoftSpendDatabase` (versão 1, `exportSchema = true`), `Conversores` e `MIGRACOES` (vazia).
+- `models/SoftSpendSchema.kt`: `SoftSpendDatabase` (versão 3 desde 11/12, `exportSchema = true`), `Conversores` e `MIGRACOES` (1 → 2 e 2 → 3, ver `docs/fuso-horario.md` §5).
 - `models/CicloSoftexModel.kt`, `DiaSoftexModel.kt`, `GastosDiaModel.kt`: tabelas `ciclo`, `dia` e `gasto`.
 - `models/CategoriaEnum.kt`, `SyncStatusEnum.kt`, `OpenFinanceModels.kt`: os enums com o `rawValue` do iOS.
 - `models/SoftSpendDaos.kt`: `CicloDao`, `DiaDao`, `GastoDao` (tudo `suspend` e filtrado por `userId`).

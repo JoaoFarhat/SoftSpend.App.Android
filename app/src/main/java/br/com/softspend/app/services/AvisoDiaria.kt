@@ -126,7 +126,12 @@ sealed class AvisoDiaria {
 }
 
 /** Título e corpo de uma notificação de aviso. */
-data class ConteudoAviso(val titulo: String, val corpo: String)
+data class ConteudoAviso(val titulo: String, val corpo: String) {
+    companion object {
+        const val TITULO_SEM_VALORES = "Aviso de diária"
+        val SEM_VALORES = ConteudoAviso(TITULO_SEM_VALORES, "")
+    }
+}
 
 /** Mostra a notificação (no app: `NotificacoesDoAparelho`; nos testes: um falso). */
 interface NotificadorDeAvisos {
@@ -204,6 +209,7 @@ class AvisosDeDiaria(
     private val notificador: NotificadorDeAvisos,
     val permissao: PermissaoDeNotificacao,
     private val escopo: CoroutineScope,
+    private val bloqueioAtivo: () -> Boolean = { false },
 ) {
 
     /**
@@ -246,7 +252,10 @@ class AvisosDeDiaria(
             guarda.permissaoPedida = true
             if (!permitiu) return
         }
-        for ((chave, conteudo) in notificacoes) notificador.notificar(chave, conteudo)
+        val esconderValores = bloqueioAtivo()
+        for ((chave, conteudo) in notificacoes) {
+            notificador.notificar(chave, if (esconderValores) ConteudoAviso.SEM_VALORES else conteudo)
+        }
     }
 
     companion object {

@@ -82,8 +82,10 @@ import br.com.softspend.app.tema.Raio
 import br.com.softspend.app.tema.coresTema
 import br.com.softspend.app.tema.formatarBRL
 import br.com.softspend.app.tema.horaCurta
+import br.com.softspend.app.services.fusoDoCelular
 import br.com.softspend.app.viewmodels.DetalheGastoViewModel
 import br.com.softspend.app.viewmodels.EstadoNotaDetalhe
+import java.time.ZoneId
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -91,9 +93,9 @@ import kotlinx.coroutines.launch
 internal fun mensagemApagarGasto(item: GastoComViagem): String =
     "${item.gasto.titulo}, ${formatarBRL(item.gasto.valor)}. O gasto sai da viagem."
 
-/** Valor da linha "Data": "23/07, 13:42" (a data do dia + a hora do `criadoEm`). */
-internal fun textoDataDoGasto(item: GastoComViagem): String =
-    "${dataCurta(item.dia.data)}, ${horaCurta(item.gasto.criadoEm)}"
+/** Valor da linha "Data": "23/07, 13:42" (a data do dia + a hora do `criadoEm` no [fuso]). */
+internal fun textoDataDoGasto(item: GastoComViagem, fuso: ZoneId): String =
+    "${dataCurta(item.dia.data)}, ${horaCurta(item.gasto.criadoEm, fuso)}"
 
 /** A linha "Comprovante" com nota boa também é o jeito de "Trocar/Remover" (§7.5). */
 private const val ROTULO_OPCOES = "Trocar ou remover comprovante"
@@ -261,7 +263,7 @@ private fun Conteudo(
                 .clip(forma)
                 .background(coresTema.superficie),
         ) {
-            Linha("Data") { Text(textoDataDoGasto(item), fontSize = 17.sp, color = coresTema.texto) }
+            Linha("Data") { Text(textoDataDoGasto(item, fusoDoCelular()), fontSize = 17.sp, color = coresTema.texto) }
             Divisoria()
             Linha("Categoria") { Text(item.gasto.categoria.nomeLocalizado, fontSize = 17.sp, color = coresTema.texto) }
             Divisoria()
@@ -295,13 +297,13 @@ private fun Conteudo(
             Linha("Envio") { Envio(item.gasto.estadoEnvio) }
         }
 
+        Spacer(Modifier.height(Espaco.g))
         TextButton(
             onClick = aoApagar,
             enabled = !apagando,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .padding(top = Espaco.g),
+                .heightIn(min = 48.dp),
         ) {
             Text("Apagar gasto", fontSize = 17.sp, color = coresTema.estouro)
         }

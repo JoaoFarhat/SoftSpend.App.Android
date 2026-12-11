@@ -7,7 +7,8 @@ Decisão do usuário de 08/12: opcional, ligado no Perfil, **só no Android por 
 
 | Peça | Arquivo | O que faz |
 |---|---|---|
-| Máquina de estados | `services/BloqueioDoApp.kt` | Sem Android; relógio injetado (`SystemClock.elapsedRealtime`). Vive no `SoftSpendApp` (o processo). |
+| Máquina de estados | `services/EstadoDoBloqueio.kt` | Função pura `transicao(estado, evento, podeTrancar)`: a tabela abaixo, sem Android, relógio nem corrotina. |
+| Bloqueio | `services/BloqueioDoApp.kt` | Guarda o estado, traduz `onStart`/`onStop`/pedidos em eventos; relógio injetado (`SystemClock.elapsedRealtime`). Vive no `SoftSpendApp` (o processo). |
 | Preferência | `BloqueioSalvo` (mesmo arquivo) | `bloqueioAtivo` nas SharedPreferences `softspend`, padrão desligado, gravação com `commit`. |
 | Pedido ao sistema | `services/Biometria.kt` | `BIOMETRIC_WEAK or DEVICE_CREDENTIAL`, título "SoftSpend", subtítulo "Desbloqueie para ver seus gastos"; só abre com a Activity em `RESUMED`. |
 | Cortina | `scenes/BloqueioView.kt` | Na raiz do `setContent`, por cima da navegação, sem tirá-la da composição. |
@@ -40,6 +41,77 @@ própria cortina (`ConteudoComBloqueio`), então qualquer Activity coberta por e
    o seu; o pedido automático nunca passa por cima de outro; prompt já aberto não é descartado (dois prompts não se
    empilham); e a resposta tardia de um pedido descartado é ignorada — não tranca de novo nem limpa o pedido que o
    substituiu. Em todos os fins de um pedido (resposta, cancelamento da corrotina, `null`) o estado `pedindo` limpa.
+
+## Tabela de estados e transições (fonte do iOS)
+
+Esta tabela é a máquina inteira: `transicao` em `services/EstadoDoBloqueio.kt` tem um ramo por linha e
+`EstadoDoBloqueioTest` um teste por linha (o nome do teste começa com o código). O iOS repete a mesma tabela,
+trocando `onStart`/`onStop` do processo pelas fases da cena (`scenePhase` ativo / em segundo plano).
+
+### Estados
+
+| Estado | Cortina | Quando |
+|---|---|---|
+| `Livre` | aberta | App na frente, destrancado (ou sem prazo correndo). |
+| `Contando(paradoEm)` | aberta | App fora desde `paradoEm`. `Contando(null)` é o estado inicial: o processo nunca esteve na frente (partida a frio = fora desde sempre). |
+| `Trancado(pedirSozinho)` | fechada | `pedirSozinho`: o próximo `onResume` pede uma vez, sem toque. |
+| `Pedindo(id, origem, paradoDuranteOPedido)` | fechada se `origem = Trancado` | Um pedido ao sistema aberto. `origem` (`Livre` ou `Trancado`) é para onde volta se não desbloquear. `paradoDuranteOPedido` = o `onStop` do meio do pedido: `(desde, voltou)`, onde `voltou` diz se o `onStart` já chegou depois dele. `id` separa o pedido vigente de um descartado. |
+
+`podeTrancar` = "Bloquear o app" ligado **e** há sessão; só é consultado quando o prazo já mandaria trancar.
+"Passou do prazo" = `paradoEm` nulo (partida a frio) ou `agora − paradoEm > 30 s` (30 s cravados não trancam).
+
+### Eventos
+
+- `Comecou(agora)`: `onStart` do processo.
+- `Parou(agora)`: `onStop` do processo.
+- `PedidoComecou(id, peloToque, podeDescartarOAtual)`: um pedido quer abrir. `peloToque` = botão "Desbloquear"
+  (o automático da cortina e os do Perfil não são); `podeDescartarOAtual` = o pedido aberto é de outra entrada e o
+  prompt dele ainda não abriu (espera o `RESUMED`).
+- `PedidoTerminou(id, fim, agora)`: `fim` é `Desbloqueou`, `SemTrava` ou um "não desbloqueou" — `Cancelou` (a
+  pessoa ou o sistema fechou), `NaoAbriu` (sem tela em `RESUMED` ou descartado), `Falhou` (exceção do
+  `BiometricPrompt`; vai ao log, só o tipo) e `Interrompido` (a corrotina de quem pediu morreu).
+- `Desligou`: sair da conta, apagar a conta, desligar no Perfil, celular sem bloqueio de tela.
+
+### Transições
+
+| Código | Estado | Evento | Condição | Próximo estado |
+|---|---|---|---|---|
+| C1 | `Contando(null)` | `Comecou` | `podeTrancar` | `Trancado(true)` |
+| C2 | `Contando(null)` | `Comecou` | não `podeTrancar` | `Livre` |
+| C3 | `Contando(p)` | `Comecou` | passou do prazo e `podeTrancar` | `Trancado(true)` |
+| C4 | `Contando(p)` | `Comecou` | até 30 s | `Livre` |
+| C5 | `Contando(p)` | `Comecou` | passou do prazo, não `podeTrancar` | `Livre` |
+| C6 | `Livre` | `Comecou` | — | `Livre` |
+| C7 | `Trancado(x)` | `Comecou` | — | `Trancado(x)` |
+| C8 | `Pedindo(…, parada = nada)` | `Comecou` | — | igual |
+| C9 | `Pedindo(…, parada = (d, _))` | `Comecou` | — | `Pedindo(…, (d, voltou = sim))` (quem decide é o fim do pedido) |
+| P1 | `Livre` | `Parou(t)` | — | `Contando(t)` |
+| P2 | `Contando(p)` | `Parou` | — | `Contando(p)` (vale a primeira saída) |
+| P3 | `Trancado(x)` | `Parou` | — | `Trancado(x)` |
+| P4 | `Pedindo(…, nada)` | `Parou(t)` | — | `Pedindo(…, (t, não))` |
+| P5 | `Pedindo(…, (d, não))` | `Parou` | — | igual (vale a primeira saída) |
+| P6 | `Pedindo(…, (d, sim))` | `Parou(t)` | — | `Pedindo(…, (t, não))` |
+| Q1 | `Livre` | `PedidoComecou(id)` | — | `Pedindo(id, Livre, nada)` |
+| Q2 | `Contando(p)` | `PedidoComecou(id)` | — (só em teste: o prompt precisa da tela) | `Pedindo(id, Livre, (p, não))` |
+| Q3 | `Trancado(x)` | `PedidoComecou(id)` | — | `Pedindo(id, Trancado, nada)` |
+| Q4 | `Pedindo(id0, o, parada)` | `PedidoComecou(id)` | `peloToque` e `podeDescartarOAtual` | `Pedindo(id, o, parada)`; o pedido `id0` é descartado |
+| Q5 | `Pedindo(…)` | `PedidoComecou` | qualquer outro caso | igual (o novo pedido devolve "nada" sem abrir) |
+| T1 | qualquer um que não seja `Pedindo(id)` | `PedidoTerminou(id)` | — | igual (resposta tardia de pedido descartado é ignorada) |
+| T2 | `Pedindo(id, …)` | `PedidoTerminou(id, Desbloqueou)` | — | `Livre` (o `onStop` do meio some: senha do Android 8 a 10) |
+| T3 | `Pedindo(id, …)` | `PedidoTerminou(id, SemTrava)` | — | `Livre`, e o bloqueio desliga |
+| T4 | `Pedindo(id, Trancado, _)` | `PedidoTerminou(id, não desbloqueou)` | — | `Trancado(false)` (espera o toque) |
+| T5 | `Pedindo(id, Livre, nada)` | `PedidoTerminou(id, não desbloqueou)` | — | `Livre` |
+| T6 | `Pedindo(id, Livre, (d, não))` | `PedidoTerminou(id, não desbloqueou)` | — | `Contando(d)` (o `onStart` decide) |
+| T7 | `Pedindo(id, Livre, (d, sim))` | `PedidoTerminou(id, não desbloqueou, agora)` | passou do prazo e `podeTrancar` | `Trancado(true)` |
+| T8 | `Pedindo(id, Livre, (d, sim))` | `PedidoTerminou(id, não desbloqueou)` | qualquer outro caso | `Livre` |
+| D1 | `Trancado(x)` | `Desligou` | — | `Livre` |
+| D2 | `Pedindo(id, Trancado, parada)` | `Desligou` | — | `Pedindo(id, Livre, parada)` |
+| D3 | `Livre` ou `Contando(p)` | `Desligou` | — | igual (desligado, o próximo `onStart` não tranca) |
+
+Fora da tabela, no `BloqueioDoApp`: "Desbloquear" (toque ou automático) com a cortina aberta não pede nada; os
+pedidos do Perfil (ligar e desligar) pedem sempre. Erro do pedido nunca sobe para a tela e não se confunde com o
+cancelamento: vira `Falhou` e uma linha no log (`pedido de desbloqueio falhou (<tipo da exceção>)`, sem mensagem).
+O cancelamento da corrotina continua subindo, depois de virar `Interrompido`.
 
 ## Cortina
 

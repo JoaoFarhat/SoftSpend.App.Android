@@ -2,6 +2,7 @@ package br.com.softspend.app.services
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.util.Log
 import androidx.core.content.edit
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -75,8 +76,10 @@ class SondaDeAberturaDoPedido(val automatico: Boolean) {
 typealias PedidorDeDesbloqueio = suspend (SondaDeAberturaDoPedido) -> ResultadoBiometria?
 
 /**
- * A máquina de estados do bloqueio, sem Android: o `ProcessLifecycleOwner`
- * avisa o `onStart` ([aoComecar]) e o `onStop` ([aoParar]) do processo; a
+ * O bloqueio do app: guarda o [EstadoDoBloqueio] e traduz os avisos do sistema
+ * em eventos da [transicao] pura (`services/EstadoDoBloqueio.kt`; a tabela
+ * está em `docs/bloqueio-do-app.md`). O `ProcessLifecycleOwner` avisa o
+ * `onStart` ([aoComecar]) e o `onStop` ([aoParar]) do processo; a
  * `MainActivity` liga quem sabe pedir a digital no Perfil ([ligarPedido]); a
  * cortina ([trancado]) e o Perfil ([ativo]) leem daqui. Tudo na thread principal.
  *
@@ -93,87 +96,62 @@ typealias PedidorDeDesbloqueio = suspend (SondaDeAberturaDoPedido) -> ResultadoB
  *   (o pedido responde [ResultadoBiometria.SemTrava]).
  *
  * [agora] é o relógio que não volta para trás (`SystemClock.elapsedRealtime`):
- * mudar a hora do celular não abre nem fecha o app.
+ * mudar a hora do celular não abre nem fecha o app. [registrar] recebe o erro
+ * de um pedido (só o nome da exceção), que não se confunde com o cancelamento.
  */
 class BloqueioDoApp(
     private val guarda: GuardaBloqueio,
     private val agora: () -> Long,
     private val temSessao: () -> Boolean,
+    private val registrar: (String) -> Unit = { Log.w(TAG, it) },
 ) {
     private val _ativo = MutableStateFlow(guarda.ler())
 
     /** "Bloquear o app" ligado no Perfil. */
     val ativo: StateFlow<Boolean> = _ativo.asStateFlow()
 
-    private val _trancado = MutableStateFlow(false)
+    /** O estado da máquina agora (testes e diagnóstico). */
+    var estado: EstadoDoBloqueio = EstadoDoBloqueio.INICIAL
+        private set
+
+    private val _trancado = MutableStateFlow(estado.trancado)
 
     /** A cortina está fechada: nada do app aparece até o desbloqueio. */
     val trancado: StateFlow<Boolean> = _trancado.asStateFlow()
 
-    private var jaComecou = false
-    private var paradoEm: Long? = null
-
+    /** O pedido vigente: quem pediu e a sonda dele (o id é o do [EstadoDoBloqueio.Pedindo]). */
     private class PedidoEmAndamento(
+        val id: Long,
         val pedidor: PedidorDeDesbloqueio,
         val sonda: SondaDeAberturaDoPedido,
     )
 
     private var pedidoEmAndamento: PedidoEmAndamento? = null
+    private var ultimoId = 0L
 
     /** Um pedido ao sistema está em andamento (o `onStop` dele não conta). */
     val pedindo: Boolean
-        get() = pedidoEmAndamento != null
-
-    /** Trancou e ainda não pediu: o próximo `onResume` pede sozinho, uma vez. */
-    private var pedirSozinho = false
+        get() = estado is EstadoDoBloqueio.Pedindo
 
     private var pedidor: (PedidorDeDesbloqueio)? = null
 
-    /**
-     * O `onStop` que chegou durante um pedido: só vale se o pedido não terminar
-     * em desbloqueio (Home com o pedido do Perfil aberto não pode zerar o prazo).
-     */
-    private var paradoDuranteOPedido: Long? = null
-
-    /** A tela já voltou (`onStart`) depois desse `onStop`, ainda com o pedido aberto. */
-    private var voltouDuranteOPedido = false
+    private fun aplicar(evento: EventoDoBloqueio) {
+        estado = transicao(estado, evento) { _ativo.value && temSessao() }
+        _trancado.value = estado.trancado
+    }
 
     /** O `onStart` do processo. */
-    fun aoComecar() {
-        if (pedindo) {
-            // A volta da tela de senha do Android 8 a 10 (ou do Home com o pedido
-            // aberto): quem decide é o fim do pedido ([pedir]).
-            jaComecou = true
-            if (paradoDuranteOPedido != null) voltouDuranteOPedido = true
-            return
-        }
-        val primeira = !jaComecou
-        jaComecou = true
-        val parado = paradoEm
-        paradoEm = null
-        if (!_ativo.value || _trancado.value || !temSessao()) return
-        when {
-            primeira -> trancar()
-            parado != null && agora() - parado > ESPERA_MS -> trancar()
-        }
-    }
+    fun aoComecar() = aplicar(EventoDoBloqueio.Comecou(agora()))
 
     /**
      * O `onStop` do processo. Durante um pedido fica guardado à parte: o
      * causado pelo próprio pedido (a senha do celular no Android 8 a 10) some
-     * se o pedido desbloquear; se cancelar, conta como um `onStop` comum.
+     * se o pedido desbloquear; se não, conta como um `onStop` comum.
      */
-    fun aoParar() {
-        if (pedindo) {
-            paradoDuranteOPedido = agora()
-            voltouDuranteOPedido = false
-            return
-        }
-        paradoEm = agora()
-    }
+    fun aoParar() = aplicar(EventoDoBloqueio.Parou(agora()))
 
     /** A cortina pede sozinho só uma vez por trancada (cancelou = espera o toque em "Desbloquear"). */
-    fun devePedirSozinho(): Boolean = _trancado.value && pedirSozinho && !pedindo
+    fun devePedirSozinho(): Boolean = (estado as? EstadoDoBloqueio.Trancado)?.pedirSozinho == true
 
     /** A `MainActivity` liga quem pede ao sistema no Perfil; as outras entradas passam o seu na hora. */
     fun ligarPedido(pedidor: PedidorDeDesbloqueio) {
@@ -228,81 +206,68 @@ class BloqueioDoApp(
     fun desligar() {
         guarda.gravar(false)
         _ativo.value = false
-        _trancado.value = false
-        pedirSozinho = false
-        paradoEm = null
+        aplicar(EventoDoBloqueio.Desligou)
     }
 
+    /**
+     * Abre um pedido ao sistema se a máquina aceitar ([EventoDoBloqueio.PedidoComecou]);
+     * recusado, devolve `null` sem chamar ninguém. A resposta de um pedido que
+     * deixou de ser o vigente (descartado pelo toque de outra entrada) também vira `null`.
+     */
     private suspend fun pedir(
         pedidorNaHora: (PedidorDeDesbloqueio)? = null,
         peloToque: Boolean = false,
         automatico: Boolean = false,
     ): ResultadoBiometria? {
         val quem = pedidorNaHora ?: pedidor ?: return null
-        pedidoEmAndamento?.let { atual ->
-            val podeTrocar = peloToque && quem !== atual.pedidor && !atual.sonda.aberto
-            if (!podeTrocar) return null
-            if (pedidoEmAndamento === atual) pedidoEmAndamento = null
-            atual.sonda.descartar()
-        }
+        val atual = pedidoEmAndamento
+        val id = ++ultimoId
+        aplicar(
+            EventoDoBloqueio.PedidoComecou(
+                id = id,
+                peloToque = peloToque,
+                podeDescartarOAtual = atual != null && quem !== atual.pedidor && !atual.sonda.aberto,
+            ),
+        )
+        if ((estado as? EstadoDoBloqueio.Pedindo)?.id != id) return null
+        atual?.sonda?.descartar()
 
         val sonda = SondaDeAberturaDoPedido(automatico)
-        val corrente = PedidoEmAndamento(quem, sonda)
-        pedidoEmAndamento = corrente
-        pedirSozinho = false
-        paradoDuranteOPedido = null
-        voltouDuranteOPedido = false
+        pedidoEmAndamento = PedidoEmAndamento(id, quem, sonda)
         var resultado: ResultadoBiometria? = null
+        // Se a corrotina morrer antes de o pedido responder, fica este.
+        var fim = FimDoPedido.Interrompido
         var vigente = false
         try {
             resultado = quem(sonda)
-            vigente = pedidoEmAndamento === corrente
+            fim = when (resultado) {
+                ResultadoBiometria.Desbloqueou -> FimDoPedido.Desbloqueou
+                ResultadoBiometria.Cancelou -> FimDoPedido.Cancelou
+                ResultadoBiometria.SemTrava -> FimDoPedido.SemTrava
+                null -> FimDoPedido.NaoAbriu
+            }
         } catch (cancelamento: CancellationException) {
             throw cancelamento
-        } catch (_: Exception) {
-            resultado = null
-            vigente = pedidoEmAndamento === corrente
+        } catch (erro: Exception) {
+            // Erro não é cancelamento: fica no log (só o tipo, nada do pedido) e a cortina continua.
+            registrar("pedido de desbloqueio falhou (${erro::class.simpleName})")
+            fim = FimDoPedido.Falhou
         } finally {
-            if (pedidoEmAndamento === corrente) {
-                pedidoEmAndamento = null
-                // Cancelou, não abriu ou a tela morreu: o `onStop` do meio do pedido vale.
-                if (resultado != ResultadoBiometria.Desbloqueou) contarParadaDoPedido()
-                paradoDuranteOPedido = null
-                voltouDuranteOPedido = false
-            }
+            vigente = pedidoEmAndamento?.id == id
+            if (vigente) pedidoEmAndamento = null
+            aplicar(EventoDoBloqueio.PedidoTerminou(id, fim, agora()))
         }
         if (!vigente) return null
-        when (resultado) {
-            ResultadoBiometria.Desbloqueou -> _trancado.value = false
-            ResultadoBiometria.SemTrava -> desligar()
-            ResultadoBiometria.Cancelou, null -> Unit
-        }
+        if (fim == FimDoPedido.SemTrava) desligar()
         return resultado
-    }
-
-    /**
-     * O pedido não desbloqueou: o `onStop` que chegou no meio dele conta. Se a
-     * tela ainda não voltou, o próximo `onStart` decide (vira [paradoEm]); se
-     * já voltou, decide agora, com a mesma regra dos 30 s.
-     */
-    private fun contarParadaDoPedido() {
-        val parado = paradoDuranteOPedido ?: return
-        if (!voltouDuranteOPedido) {
-            paradoEm = parado
-            return
-        }
-        if (_ativo.value && !_trancado.value && temSessao() && agora() - parado > ESPERA_MS) trancar()
-    }
-
-    private fun trancar() {
-        _trancado.value = true
-        pedirSozinho = true
     }
 
     companion object {
         const val CHAVE = "bloqueioAtivo"
 
         /** Fora do app por mais que isto, tranca na volta. */
-        const val ESPERA_MS = 30_000L
+        const val ESPERA_MS = ESPERA_DO_BLOQUEIO_MS
+
+        private const val TAG = "BloqueioDoApp"
     }
 }

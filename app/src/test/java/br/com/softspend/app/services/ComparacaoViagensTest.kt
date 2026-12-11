@@ -88,7 +88,7 @@ class ComparacaoViagensTest {
         )
         check(banco().cicloDao().inserir(c, userId))
         for (n in de..ate) {
-            val data = LocalDate.of(2026, mes, n).atStartOfDay(fuso).toInstant()
+            val data = LocalDate.of(2026, mes, n)
             check(banco().diaDao().inserir(DiaSoftex(cicloId = c.id, data = data, saldo = diaria), userId))
         }
         return c
@@ -96,7 +96,7 @@ class ComparacaoViagensTest {
 
     private suspend fun dia(c: CicloSoftex, n: Int, mes: Int = 7): DiaSoftex =
         banco().diaDao().listarDaViagem(c.id, userId).first {
-            it.data.atZone(fuso).toLocalDate() == LocalDate.of(2026, mes, n)
+            it.data == LocalDate.of(2026, mes, n)
         }
 
     private suspend fun gasto(
@@ -126,7 +126,7 @@ class ComparacaoViagensTest {
     }
 
     private suspend fun comparar(hoje: String = "20/07"): List<ComparacaoViagens.ViagemComparada> =
-        ComparacaoViagens.comparar(repositorio().observarViagens().first(), d(hoje), fuso)
+        ComparacaoViagens.comparar(repositorio().observarViagens().first(), d(hoje))
 
     // endregion
 
@@ -208,7 +208,7 @@ class ComparacaoViagensTest {
         // dia 4 sem gasto
         val v = comparar().first()
         val viagem = repositorio().observarViagens().first().first { it.id == c.id }
-        val resumo = ResumoViagem(viagem, d("20/07"), fuso)
+        val resumo = ResumoViagem(viagem, d("20/07"))
         assertEquals(resumo.diasEstourados, v.diasAcimaDaDiaria)
         assertEquals(2, v.diasAcimaDaDiaria)
     }

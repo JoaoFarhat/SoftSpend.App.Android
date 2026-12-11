@@ -65,7 +65,8 @@ object RegistroRapido {
         repositorio: Repositorio,
         semEspaco: () -> Boolean,
         agora: Instant,
-        fuso: ZoneId = ZoneId.systemDefault(),
+        /** O fuso do celular no momento do registro (o "hoje" da compra); sem padrão. */
+        fuso: ZoneId,
         avisos: AvisosDeDiaria? = null,
     ): ResultadoRegistro {
         // Com o banco só em memória, o gasto sumiria ao fechar o app: recusa
@@ -84,7 +85,7 @@ object RegistroRapido {
         val viagens = repositorio.observarViagens().first()
         if (ehDuplicata(titulo, quantia, userId, viagens, fila, agora)) return ResultadoRegistro.Duplicado
 
-        val hoje = agora.atZone(fuso).toLocalDate()
+        val hoje = DiaDoCalendario.diaDoInstante(agora, fuso)
         val destino = ViagemDoDia.viagemEDia(hoje, viagens, fuso)
         if (destino != null) {
             repositorio.criarGasto(

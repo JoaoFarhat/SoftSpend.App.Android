@@ -6,6 +6,7 @@ import br.com.softspend.app.tema.formatarValorSemSimbolo
 import java.math.BigDecimal
 import java.text.Normalizer
 import java.time.LocalDate
+import java.time.ZoneId
 import java.util.Locale
 
 // A lógica pura de "Todos os gastos" (`TodosGastosView.swift` do iOS,
@@ -119,10 +120,10 @@ fun secoesTodosGastos(viagem: Viagem?, filtro: FiltroGastos, busca: String): Lis
 fun contagemSemComprovante(viagem: Viagem?): Int =
     viagem?.dias.orEmpty().flatMap { it.gastos }.count { !it.comprovanteAnexado }
 
-/** "Cuiabá · 20 a 25 de julho" (o subtítulo da barra); sem datas, só a cidade. */
-fun subtituloViagem(viagem: Viagem): String {
+/** "Cuiabá · 20 a 25 de julho" (o subtítulo da barra); sem datas, só a cidade. [fuso]: o do `intervaloViagem`. */
+fun subtituloViagem(viagem: Viagem, fuso: ZoneId): String {
     val cidade = nomeCidade(viagem.titulo)
-    val datas = intervaloViagem(viagem) ?: return cidade
+    val datas = intervaloViagem(viagem, fuso) ?: return cidade
     return "$cidade · ${periodoPorExtenso(datas.first, datas.second)}"
 }
 

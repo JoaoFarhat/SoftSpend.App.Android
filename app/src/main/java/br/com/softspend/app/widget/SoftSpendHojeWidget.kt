@@ -34,10 +34,12 @@ import br.com.softspend.app.models.PainelHoje
 import br.com.softspend.app.models.SituacaoHoje
 import br.com.softspend.app.services.AvisadorDoWidget
 import br.com.softspend.app.services.BloqueioSalvo
+import br.com.softspend.app.services.fusoDoCelular
 import br.com.softspend.app.tema.Cores
 import br.com.softspend.app.tema.CoresDoTema
 import java.io.File
 import java.time.Instant
+import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -83,17 +85,18 @@ class SoftSpendHojeWidget : GlanceAppWidget() {
         }
     }
 
-    /** O resumo lido e o instante da leitura: a situação de "hoje" sai dos dois. */
-    private class Leitura(val painel: PainelHoje?, val agora: Instant, val bloqueioAtivo: Boolean) {
+    /** O resumo lido, o instante e o fuso do celular na leitura: a situação de "hoje" sai dos três. */
+    private class Leitura(val painel: PainelHoje?, val agora: Instant, val fuso: ZoneId, val bloqueioAtivo: Boolean) {
         val textos: TextosDoWidget
             get() = textosDoWidgetComBloqueio(
-                painel?.situacao(agora) ?: SituacaoHoje.SemViagem,
+                painel?.situacao(agora, fuso) ?: SituacaoHoje.SemViagem,
                 painel?.cidade,
                 bloqueioAtivo,
             )
 
         companion object {
-            fun de(arquivo: File, bloqueioAtivo: Boolean) = Leitura(PainelHoje.ler(arquivo), Instant.now(), bloqueioAtivo)
+            fun de(arquivo: File, bloqueioAtivo: Boolean) =
+                Leitura(PainelHoje.ler(arquivo), Instant.now(), fusoDoCelular(), bloqueioAtivo)
         }
     }
 

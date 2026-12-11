@@ -2,6 +2,7 @@ package br.com.softspend.app.models
 
 import android.content.Context
 import br.com.softspend.app.network.gravarArquivoAtomico
+import br.com.softspend.app.services.DiaDoCalendario
 import java.io.File
 import java.io.IOException
 import java.math.BigDecimal
@@ -88,8 +89,8 @@ data class PainelHoje(
      * `diaria - gasto`; buraco no meio = dia sem gasto, na posição de quantos
      * dias vêm antes de hoje + 1.
      */
-    fun situacao(agora: Instant, fuso: ZoneId = ZoneId.systemDefault()): SituacaoHoje {
-        val hoje = agora.atZone(fuso).toLocalDate()
+    fun situacao(agora: Instant, fuso: ZoneId): SituacaoHoje {
+        val hoje = DiaDoCalendario.diaDoInstante(agora, fuso)
         val ordenados = dias.sortedBy { it.data }
         val primeiro = ordenados.firstOrNull() ?: return SituacaoHoje.SemViagem
         val ultimo = ordenados.last()

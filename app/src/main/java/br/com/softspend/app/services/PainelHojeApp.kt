@@ -44,11 +44,11 @@ object PainelHojeApp {
         viagens: List<Viagem>,
         userId: String,
         hoje: LocalDate,
-        fuso: ZoneId = ZoneId.systemDefault(),
+        fuso: ZoneId,
     ): PainelHoje? {
         if (userId.isEmpty()) return null
         val viagem = cicloDoInicio(viagens, hoje, fuso) ?: return null
-        val resumo = ResumoViagem(viagem, hoje, fuso)
+        val resumo = ResumoViagem(viagem, hoje)
         return PainelHoje(
             userId = userId,
             cicloId = viagem.id,
@@ -69,7 +69,7 @@ object PainelHojeApp {
         userId: String,
         hoje: LocalDate,
         arquivo: File,
-        fuso: ZoneId = ZoneId.systemDefault(),
+        fuso: ZoneId,
         aindaVale: () -> Boolean = { true },
     ): Boolean {
         val painel = montar(viagens, userId, hoje, fuso) ?: return PainelHoje.apagar(arquivo)

@@ -95,7 +95,7 @@ class PainelHojeTest {
         )
         check(banco.cicloDao().inserir(c, dono))
         val dias = (10..12).associateWith { n ->
-            DiaSoftex(cicloId = c.id, data = d("$n/07"), saldo = BigDecimal("180"))
+            DiaSoftex(cicloId = c.id, data = data("$n/07"), saldo = BigDecimal("180"))
                 .also { check(banco.diaDao().inserir(it, dono)) }
         }
         return ViagemDeTeste(c, dias)
