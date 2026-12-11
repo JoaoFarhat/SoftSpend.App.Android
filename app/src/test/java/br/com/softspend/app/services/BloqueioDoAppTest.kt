@@ -520,6 +520,136 @@ class BloqueioDoAppTest {
         assertFalse(b.bloqueio.ativo.value)
     }
 
+    // --- máquina de estados: erro à parte, saída durante o pedido com falha, duas entradas ---
+
+    @Test fun erroDoPedidoFicaNoLogECancelarNao() = runTest {
+        val registros = mutableListOf<String>()
+        val bloqueio = BloqueioDoApp(
+            BloqueioEmMemoria(true),
+            agora = { 0L },
+            temSessao = { true },
+            registrar = { registros += it },
+        )
+        bloqueio.aoComecar()
+
+        bloqueio.ligarPedido { ResultadoBiometria.Cancelou }
+        assertEquals(ResultadoBiometria.Cancelou, bloqueio.desbloquear())
+        assertTrue("cancelar não é erro", registros.isEmpty())
+
+        bloqueio.ligarPedido { throw IllegalStateException("texto que não pode ir ao log") }
+        assertNull(bloqueio.desbloquear())
+        assertEquals(listOf("pedido de desbloqueio falhou (IllegalStateException)"), registros)
+        assertEquals(EstadoDoBloqueio.Trancado(pedirSozinho = false), bloqueio.estado)
+    }
+
+    /**
+     * Pedido do Perfil aberto, a pessoa sai (Home) e o pedido falha antes de a
+     * tela voltar: o `onStop` do meio conta; a volta 31 s depois tranca.
+     */
+    @Test fun saidaDuranteOPedidoComFalhaAntesDaVoltaTranca() = runTest(UnconfinedTestDispatcher()) {
+        val b = Bancada().aberto()
+        val falha = CompletableDeferred<Unit>()
+        b.bloqueio.ligarPedido {
+            falha.await()
+            throw IllegalStateException("fragmento com estado já salvo")
+        }
+
+        val pedido = launch { b.bloqueio.desligarComConfirmacao() }
+        b.bloqueio.aoParar()
+        falha.complete(Unit)
+        pedido.join()
+        assertEquals(EstadoDoBloqueio.Contando(b.agora), b.bloqueio.estado)
+        assertTrue(b.bloqueio.ativo.value)
+
+        b.passar(31)
+        b.bloqueio.aoComecar()
+
+        assertTrue(b.bloqueio.trancado.value)
+        assertTrue(b.bloqueio.devePedirSozinho())
+    }
+
+    /** A mesma saída, com a tela voltando antes da falha: o resultado não depende da ordem dos avisos. */
+    @Test fun saidaDuranteOPedidoComFalhaDepoisDaVoltaTranca() = runTest(UnconfinedTestDispatcher()) {
+        val b = Bancada().aberto()
+        val falha = CompletableDeferred<Unit>()
+        b.bloqueio.ligarPedido {
+            falha.await()
+            throw IllegalStateException("fragmento com estado já salvo")
+        }
+
+        val pedido = launch { b.bloqueio.desligarComConfirmacao() }
+        b.bloqueio.aoParar()
+        b.passar(31)
+        b.bloqueio.aoComecar()
+        assertFalse(b.bloqueio.trancado.value)
+        falha.complete(Unit)
+        pedido.join()
+
+        assertTrue(b.bloqueio.trancado.value)
+        assertTrue(b.bloqueio.devePedirSozinho())
+    }
+
+    /** Com a cortina fechada, a saída e a falha do pedido deixam trancado, sem pedir sozinho de novo. */
+    @Test fun saidaDuranteOPedidoTrancadoComFalhaContinuaTrancado() = runTest(UnconfinedTestDispatcher()) {
+        val b = Bancada()
+        b.bloqueio.aoComecar()
+        val falha = CompletableDeferred<Unit>()
+        b.bloqueio.ligarPedido {
+            falha.await()
+            throw IllegalStateException("fragmento com estado já salvo")
+        }
+
+        val pedido = launch { b.bloqueio.desbloquearSozinho() }
+        b.bloqueio.aoParar()
+        falha.complete(Unit)
+        pedido.join()
+        b.passar(5)
+        b.bloqueio.aoComecar()
+
+        assertTrue(b.bloqueio.trancado.value)
+        assertFalse(b.bloqueio.devePedirSozinho())
+        assertFalse(b.bloqueio.pedindo)
+    }
+
+    /**
+     * As duas entradas trancadas (`MainActivity` e o atalho): as duas cortinas
+     * querem pedir sozinhas; só a primeira pede. O toque na outra descarta o
+     * pedido que ainda espera o `RESUMED`, desbloqueia, e a resposta tardia do
+     * primeiro (cancelado) não fecha a cortina de novo.
+     */
+    @Test fun duasEntradasTrancadas() = runTest(UnconfinedTestDispatcher()) {
+        val b = Bancada()
+        b.bloqueio.aoComecar()
+        assertTrue(b.bloqueio.devePedirSozinho())
+
+        val respostaPrincipal = CompletableDeferred<ResultadoBiometria>()
+        var sondaPrincipal: SondaDeAberturaDoPedido? = null
+        val pedidorPrincipal: PedidorDeDesbloqueio = { sonda ->
+            sondaPrincipal = sonda
+            respostaPrincipal.await()
+        }
+        var pedidosAtalho = 0
+        val pedidorAtalho: PedidorDeDesbloqueio = {
+            pedidosAtalho++
+            ResultadoBiometria.Desbloqueou
+        }
+
+        val principal = launch { b.bloqueio.desbloquearSozinho(pedidorPrincipal) }
+        assertFalse("a outra cortina não pede sozinha por cima", b.bloqueio.devePedirSozinho())
+        assertNull(b.bloqueio.desbloquearSozinho(pedidorAtalho))
+        assertEquals(0, pedidosAtalho)
+
+        assertEquals(ResultadoBiometria.Desbloqueou, b.bloqueio.desbloquear(pedidorAtalho))
+        assertEquals(1, pedidosAtalho)
+        assertTrue("o pedido que esperava a tela foi descartado", sondaPrincipal!!.descartado.value)
+        assertEquals(EstadoDoBloqueio.Livre, b.bloqueio.estado)
+
+        respostaPrincipal.complete(ResultadoBiometria.Cancelou)
+        principal.join()
+        assertEquals(EstadoDoBloqueio.Livre, b.bloqueio.estado)
+        assertFalse(b.bloqueio.trancado.value)
+    }
+
     @Test fun preferenciaPadraoDesligada() {
         assertFalse(BloqueioDoApp(BloqueioEmMemoria(), agora = { 0L }, temSessao = { true }).ativo.value)
     }
