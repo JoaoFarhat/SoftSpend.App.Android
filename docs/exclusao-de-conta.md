@@ -54,12 +54,19 @@ preferências, resumo do widget). O desenho vale igual para Android e iOS.
 - iOS: mesmo conteúdo num arquivo em Application Support com
   `isExcludedFromBackup` (não no `UserDefaults`, que a limpeza zera).
 
-## Consequência aceita
+## Regra assumida (decisão do usuário, 11/12)
 
 Com o marcador não confirmado (resposta perdida), se a pessoa sair da conta
 manualmente, a limpeza roda mesmo que o DELETE não tenha chegado ao
-servidor. Ela pediu para excluir a conta; o que não tinha sido enviado ao
-servidor se perde junto.
+servidor. Ela pediu para excluir a conta e as lojas exigem que nada fique no
+aparelho: **os gastos ainda não enviados ao servidor se perdem.**
+
+## Melhoria futura (não agora)
+
+O servidor poderia responder ao `/auth/refresh` com um erro próprio para
+"conta não existe", diferente de "login vencido". Hoje o marcador local já
+resolve o caso nos dois apps; com o erro próprio, a limpeza ficaria precisa
+mesmo sem marcador. Decisão de 11/12: fica para depois.
 
 ## Testes (Android)
 
