@@ -4,6 +4,7 @@ import br.com.softspend.app.network.APIError
 import br.com.softspend.app.services.ArquivoFatura
 import br.com.softspend.app.services.AuthService
 import br.com.softspend.app.services.ErroCompraSemViagem
+import br.com.softspend.app.services.ErroLeituraDaViagem
 import br.com.softspend.app.services.ErroSemEspaco
 import br.com.softspend.app.services.PastaDeRelatorios
 import java.net.ConnectException
@@ -34,6 +35,7 @@ fun Throwable.paraErro(): MensagemDeErro = when (this) {
     is ErroCompraSemViagem,
     is ArquivoFatura.Erro,
     -> MensagemDeErro(mensagem = message ?: ERRO_INESPERADO)
+    is ErroLeituraDaViagem,
     is UnknownHostException,
     is ConnectException,
     is NoRouteToHostException,

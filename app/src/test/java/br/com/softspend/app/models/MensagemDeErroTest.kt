@@ -4,6 +4,7 @@ import br.com.softspend.app.network.APIError
 import br.com.softspend.app.services.ArquivoFatura
 import br.com.softspend.app.services.AuthService
 import br.com.softspend.app.services.ErroCompraSemViagem
+import br.com.softspend.app.services.ErroLeituraDaViagem
 import br.com.softspend.app.services.ErroSemEspaco
 import br.com.softspend.app.services.PastaDeRelatorios
 import java.io.IOException
@@ -63,6 +64,8 @@ class MensagemDeErroTest {
             ArquivoFatura.Erro.TipoInvalido.paraErro().mensagem,
         )
     }
+
+    @Test fun erroLeituraDaViagemViraSemConexao() = afirmaSemConexao(ErroLeituraDaViagem())
 
     @Test fun unknownHostViraSemConexao() = afirmaSemConexao(UnknownHostException("softspend.com.br"))
 
