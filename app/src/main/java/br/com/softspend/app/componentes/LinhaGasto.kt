@@ -1,15 +1,16 @@
 package br.com.softspend.app.componentes
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -37,9 +38,10 @@ fun rotuloAcessivelLinhaGasto(gasto: Gasto): String {
  * Uma linha da lista de gastos: ícone, título, selo de apoio e valor
  * (`LinhaGasto` do iOS). Um nó de acessibilidade só, com a frase inteira.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LinhaGasto(gasto: Gasto, modifier: Modifier = Modifier) {
-    val tamanhoIcone = (36 * LocalDensity.current.fontScale).toInt()
+    val tamanhoIcone = 36
     val faltaFoto = !gasto.comprovanteAnexado
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -51,10 +53,20 @@ fun LinhaGasto(gasto: Gasto, modifier: Modifier = Modifier) {
         IconeCategoria(gasto.categoria, tamanho = tamanhoIcone)
         Column(Modifier.padding(start = Espaco.m).weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(gasto.titulo, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = coresTema.texto, maxLines = 1)
+                Text(
+                    gasto.titulo,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = coresTema.texto,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
                 IconeEstadoEnvio(gasto.estadoEnvio, Modifier.padding(start = 6.dp))
             }
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 3.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier.padding(top = 3.dp),
+            ) {
                 Selo(
                     texto = if (faltaFoto) "Falta a foto" else gasto.categoria.nomeLocalizado,
                     estilo = if (faltaFoto) EstiloSelo.ALERTA else EstiloSelo.NEUTRO,
@@ -63,8 +75,6 @@ fun LinhaGasto(gasto: Gasto, modifier: Modifier = Modifier) {
                     horaCurta(gasto.criadoEm),
                     fontSize = 12.sp,
                     color = coresTema.textoFraco,
-                    maxLines = 1,
-                    modifier = Modifier.padding(start = 6.dp),
                 )
             }
         }

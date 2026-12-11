@@ -295,13 +295,13 @@ private fun Conteudo(
             Linha("Envio") { Envio(item.gasto.estadoEnvio) }
         }
 
+        Spacer(Modifier.height(Espaco.g))
         TextButton(
             onClick = aoApagar,
             enabled = !apagando,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .padding(top = Espaco.g),
+                .heightIn(min = 48.dp),
         ) {
             Text("Apagar gasto", fontSize = 17.sp, color = coresTema.estouro)
         }

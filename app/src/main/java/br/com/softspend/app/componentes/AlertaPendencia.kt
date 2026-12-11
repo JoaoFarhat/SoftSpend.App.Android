@@ -3,7 +3,6 @@ package br.com.softspend.app.componentes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -56,8 +55,13 @@ fun AlertaPendencia(
             .heightIn(min = 48.dp)
             .padding(horizontal = Espaco.g, vertical = 14.dp),
     ) {
-        Text(texto, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = coresTema.alertaTexto, maxLines = 1)
-        Spacer(Modifier.weight(1f))
-        Text(rotulo, fontSize = 15.sp, color = coresTema.alertaTexto, maxLines = 1)
+        Text(
+            texto,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = coresTema.alertaTexto,
+            modifier = Modifier.weight(1f),
+        )
+        Text(rotulo, fontSize = 15.sp, color = coresTema.alertaTexto)
     }
 }

@@ -2,14 +2,18 @@ package br.com.softspend.app.componentes
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,61 +57,84 @@ fun textoAcessivelBarra(dia: DiaResumo): String {
  */
 @Composable
 fun BarrasPorDia(dias: List<DiaResumo>, aoTocar: (DiaResumo) -> Unit, modifier: Modifier = Modifier) {
-    val alturaDiaria = (50 * LocalDensity.current.fontScale).dp
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom, modifier = modifier) {
-        for (dia in dias) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .semantics {
-                        contentDescription = textoAcessivelBarra(dia)
-                        onClick(label = "Ver o total do dia") { aoTocar(dia); true }
-                        role = Role.Button
-                    }
-                    .clickable { aoTocar(dia) }
-                    .heightIn(min = 48.dp),
-            ) {
-                Box(contentAlignment = Alignment.BottomCenter, modifier = Modifier.height(alturaDiaria * 1.25f).fillMaxWidth()) {
-                    val forma = RoundedCornerShape(4.dp)
-                    if (dia.futuro) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(alturaDiaria * 0.9f)
-                                .tracejado(cor = coresTema.barraDia, raio = 4.dp),
-                        )
-                    } else {
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(max(alturaDiaria.value * dia.proporcao.toFloat(), 3f).dp)
-                                .clip(forma)
-                                .background(
-                                    when {
-                                        dia.ehHoje -> coresTema.marca
-                                        dia.estourou -> coresTema.estouro
-                                        else -> coresTema.barraDia
-                                    },
-                                ),
-                        )
-                    }
+    if (dias.isEmpty()) return
+
+    val espacamento = 6.dp
+    val larguraToque = 48.dp
+    val larguraMinima = larguraToque * dias.size + espacamento * (dias.size - 1)
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        if (maxWidth >= larguraMinima) {
+            Row(horizontalArrangement = Arrangement.spacedBy(espacamento), verticalAlignment = Alignment.Bottom) {
+                for (dia in dias) {
+                    ColunaDia(dia, aoTocar, modifier = Modifier.weight(1f))
                 }
-                Text(
-                    text = "${dia.data.dayOfMonth}",
-                    fontSize = 11.sp,
-                    fontWeight = if (dia.ehHoje) FontWeight.Bold else FontWeight.Normal,
-                    color = when {
-                        dia.ehHoje -> coresTema.marcaTexto
-                        dia.estourou && !dia.futuro -> coresTema.estouro
-                        else -> coresTema.textoFraco
-                    },
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
+            }
+        } else {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(espacamento),
+                verticalAlignment = Alignment.Bottom,
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            ) {
+                for (dia in dias) {
+                    ColunaDia(dia, aoTocar, modifier = Modifier.width(larguraToque))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColunaDia(dia: DiaResumo, aoTocar: (DiaResumo) -> Unit, modifier: Modifier = Modifier) {
+    val alturaDiaria = (50 * LocalDensity.current.fontScale).dp
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = modifier
+            .semantics {
+                contentDescription = textoAcessivelBarra(dia)
+                onClick(label = "Ver o total do dia") { aoTocar(dia); true }
+                role = Role.Button
+            }
+            .clickable { aoTocar(dia) }
+            .heightIn(min = 48.dp),
+    ) {
+        Box(contentAlignment = Alignment.BottomCenter, modifier = Modifier.height(alturaDiaria * 1.25f).fillMaxWidth()) {
+            val forma = RoundedCornerShape(4.dp)
+            if (dia.futuro) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(alturaDiaria * 0.9f)
+                        .tracejado(cor = coresTema.barraDia, raio = 4.dp),
+                )
+            } else {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(max(alturaDiaria.value * dia.proporcao.toFloat(), 3f).dp)
+                        .clip(forma)
+                        .background(
+                            when {
+                                dia.ehHoje -> coresTema.marca
+                                dia.estourou -> coresTema.estouro
+                                else -> coresTema.barraDia
+                            },
+                        ),
                 )
             }
         }
+        Text(
+            text = "${dia.data.dayOfMonth}",
+            fontSize = 11.sp,
+            fontWeight = if (dia.ehHoje) FontWeight.Bold else FontWeight.Normal,
+            color = when {
+                dia.ehHoje -> coresTema.marcaTexto
+                dia.estourou && !dia.futuro -> coresTema.estouro
+                else -> coresTema.textoFraco
+            },
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+        )
     }
 }
 

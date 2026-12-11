@@ -1,26 +1,11 @@
 package br.com.softspend.app.scenes
 
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsNode
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeLeft
-import androidx.compose.ui.test.swipeUp
-import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import br.com.softspend.app.models.AuthResponse
 import br.com.softspend.app.network.CofreDeTokensFalso
@@ -32,7 +17,6 @@ import br.com.softspend.app.services.GuardaUsuarioEmMemoria
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
-import br.com.softspend.app.tema.SoftSpendTema
 import br.com.softspend.app.viewmodels.NovaViagemViewModel
 import br.com.softspend.app.viewmodels.RedefinirSenhaViewModel
 import br.com.softspend.app.viewmodels.TodosGastosViewModel
@@ -48,7 +32,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -100,6 +83,8 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AcessibilidadeTelasTest {
     @get:Rule val regra = createComposeRule()
+
+    private val varredura = VarreduraDeAcessibilidade(regra)
 
     private val fuso: ZoneId = ZoneId.of("America/Sao_Paulo")
     private val relogio = RelogioDoDia(
@@ -174,292 +159,116 @@ class AcessibilidadeTelasTest {
         escopo = escopoDeTeste(),
     )
 
-    private fun desenhar(fontScale: Float = 1f, conteudo: @Composable () -> Unit) {
-        regra.setContent {
-            SoftSpendTema {
-                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-                    conteudo()
-                }
-            }
-        }
-        regra.waitForIdle()
-    }
-
-    // region Varredura genérica
-
-    /** Rolável na vertical ou na horizontal (LazyColumn, verticalScroll, horizontalScroll). */
-    private val rolavel = SemanticsMatcher("rolável") {
-        it.config.getOrNull(SemanticsActions.ScrollToIndex) != null ||
-            it.config.getOrNull(SemanticsActions.ScrollBy) != null
-    }
-
-    /**
-     * Rola cada contêiner rolável até o fim (nas duas direções) para compor os
-     * itens de LazyColumn fora da janela e devolve os nós que casam com
-     * [matcher]. Um `setContent` por teste: montagens diferentes viram testes
-     * diferentes.
-     */
-    private fun varrer(matcher: SemanticsMatcher, unmerged: Boolean = false): List<SemanticsNode> {
-        val vistos = linkedMapOf<Int, SemanticsNode>()
-        repeat(8) {
-            regra.onAllNodes(matcher, useUnmergedTree = unmerged).fetchSemanticsNodes()
-                .forEach { vistos.putIfAbsent(it.id, it) }
-            val rolaveis = regra.onAllNodes(rolavel, useUnmergedTree = unmerged).fetchSemanticsNodes()
-            if (rolaveis.isEmpty()) return vistos.values.toList()
-            rolaveis.indices.forEach { i ->
-                runCatching {
-                    regra.onAllNodes(rolavel, useUnmergedTree = unmerged)[i]
-                        .performTouchInput { swipeUp(); swipeLeft() }
-                }
-                regra.waitForIdle()
-            }
-        }
-        return vistos.values.toList()
-    }
-
-    /** Texto e descrição do próprio nó (já mesclados, quando o nó agrega filhos). */
-    private fun SemanticsNode.rotuloProprio(): String {
-        val partes = mutableListOf<String>()
-        config.getOrNull(SemanticsProperties.ContentDescription)?.let { partes += it }
-        config.getOrNull(SemanticsProperties.Text)?.let { textos -> partes += textos.map { it.text } }
-        return partes.joinToString(" ").trim()
-    }
-
-    /**
-     * O que o TalkBack tem para falar pelo clicável: o rótulo dele, ou o texto
-     * de um descendente não clicável (botão com `Text` dentro sem mesclar).
-     */
-    private fun SemanticsNode.temRotuloParaTalkBack(prof: Int = 0): Boolean {
-        if (rotuloProprio().isNotBlank()) return true
-        if (prof >= 4) return false
-        return children.any { filho ->
-            filho.config.getOrNull(SemanticsActions.OnClick) == null && filho.temRotuloParaTalkBack(prof + 1)
-        }
-    }
-
-    /**
-     * `LinkAnnotation` dentro de um `Text` ("Termos de Uso" na frase de aceite):
-     * alvo inline — a leitura sai do próprio texto do pai e o tamanho segue a
-     * exceção do WCAG §2.5.8 para alvos em linha.
-     */
-    private fun SemanticsNode.ehLinkInline(): Boolean =
-        config.getOrNull(SemanticsProperties.Text) == null &&
-            config.getOrNull(SemanticsProperties.ContentDescription) == null &&
-            parent?.config?.getOrNull(SemanticsProperties.Text)?.isNotEmpty() == true &&
-            parent?.config?.getOrNull(SemanticsActions.OnClick) == null
-
-    /** Clicável com rótulo falável e área ≥ 48 × 48 dp (§8). */
-    private fun conferirClicaveis(tela: String) {
-        val problemas = mutableListOf<String>()
-        varrer(hasClickAction()).forEach { no ->
-            if (!no.temRotuloParaTalkBack() && !no.ehLinkInline()) {
-                problemas += "clicável sem rótulo para o TalkBack: $no"
-            }
-            if (!no.ehLinkInline()) {
-                val w = with(regra.density) { no.size.width.toDp() }
-                val h = with(regra.density) { no.size.height.toDp() }
-                if (w < 48.dp || h < 48.dp) {
-                    problemas += "alvo de toque com ${w.value.toInt()}x${h.value.toInt()}dp (< 48): ${no.rotuloProprio().ifBlank { "$no" }}"
-                }
-            }
-        }
-        assertTrue("[$tela]\n" + problemas.joinToString("\n"), problemas.isEmpty())
-    }
-
-    // endregion
-
-    // region Texto cortado na fonte grande
-
-    private val temLayoutDeTexto = SemanticsMatcher("tem layout de texto") {
-        it.config.getOrNull(SemanticsActions.GetTextLayoutResult) != null
-    }
-
-    /**
-     * O nó mora dentro de algo clicável ou de um `Role.Button`: o texto é o
-     * rótulo. `clearAndSetSemantics` no caminho esconde a subárvore do
-     * TalkBack — o título cortado de uma linha não é texto de botão.
-     */
-    private fun SemanticsNode.dentroDeInterativo(): Boolean {
-        if (config.isClearingSemantics) return false
-        var ancestral = parent
-        while (ancestral != null) {
-            if (ancestral.config.isClearingSemantics) return false
-            if (ancestral.config.getOrNull(SemanticsActions.SetText) != null ||
-                ancestral.config.getOrNull(SemanticsProperties.EditableText) != null
-            ) {
-                return false
-            }
-            if (ancestral.config.getOrNull(SemanticsActions.OnClick) != null) return true
-            if (ancestral.config.getOrNull(SemanticsProperties.Role) == Role.Button) return true
-            ancestral = ancestral.parent
-        }
-        return false
-    }
-
-    /** O nó mora dentro de um campo de edição (placeholder/texto interno): fora do escopo. */
-    private fun SemanticsNode.dentroDeCampoEditavel(): Boolean {
-        var ancestral = parent
-        while (ancestral != null) {
-            if (ancestral.config.getOrNull(SemanticsActions.SetText) != null ||
-                ancestral.config.getOrNull(SemanticsProperties.EditableText) != null
-            ) {
-                return true
-            }
-            ancestral = ancestral.parent
-        }
-        return false
-    }
-
-    /** Texto que mostra dinheiro ("R$ 80,00", "80,00 de 450"): não pode cortar. */
-    private fun SemanticsNode.ehValor(): Boolean {
-        val texto = config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text }.orEmpty()
-        return Regex("\\d{1,3}(\\.\\d{3})*,\\d{2}").containsMatchIn(texto)
-    }
-
-    /**
-     * "Visualmente cortado" montado à mão, porque `hasVisualOverflow` não é
-     * confiável sob Robolectric (ver KDoc da classe): quebrou por `maxLines`,
-     * a altura ficou menor que a do parágrafo, ou a largura não coube num texto
-     * que não pode quebrar linha (`!softWrap` — rótulos de uma linha só).
-     */
-    private fun TextLayoutResult.cortado(): Boolean =
-        multiParagraph.didExceedMaxLines ||
-            size.height + 0.5f < multiParagraph.height ||
-            (!layoutInput.softWrap && size.width + 0.5f < multiParagraph.maxIntrinsicWidth)
-
-    /**
-     * Nenhum texto de botão (dentro de clicável) ou de valor fica cortado na
-     * fonte de 200% — na árvore NÃO mesclada, para chegar a cada `Text` real.
-     */
-    private fun conferirFonteGrande(tela: String) {
-        val cortados = mutableListOf<String>()
-        varrer(temLayoutDeTexto, unmerged = true).forEach { no ->
-            val layouts = mutableListOf<TextLayoutResult>()
-            no.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
-            if (layouts.firstOrNull()?.cortado() != true) return@forEach
-            if (no.dentroDeCampoEditavel()) return@forEach
-            if (no.dentroDeInterativo() || no.ehValor()) {
-                cortados += "\"${no.rotuloProprio()}\" (${no.boundsInRoot})"
-            }
-        }
-        assertTrue(
-            "[$tela] texto cortado na fonte 200%:\n" + cortados.joinToString("\n"),
-            cortados.isEmpty(),
-        )
-    }
-
-    // endregion
-
     // region Telas (um setContent por teste)
 
     @Test fun loginViewRotulosEToque() {
-        desenhar { LoginView(authService = authDeTeste(), aoCriarConta = {}, aoEsqueciSenha = {}) }
-        conferirClicaveis("LoginView")
+        varredura.desenhar { LoginView(authService = authDeTeste(), aoCriarConta = {}, aoEsqueciSenha = {}) }
+        varredura.conferirClicaveis("LoginView")
     }
 
     @Test fun loginViewFonte200() {
-        desenhar(fontScale = 2f) { LoginView(authService = authDeTeste(), aoCriarConta = {}, aoEsqueciSenha = {}) }
-        conferirClicaveis("LoginView @200%")
-        conferirFonteGrande("LoginView")
+        varredura.desenhar(fontScale = 2f) { LoginView(authService = authDeTeste(), aoCriarConta = {}, aoEsqueciSenha = {}) }
+        varredura.conferirClicaveis("LoginView @200%")
+        varredura.conferirFonteGrande("LoginView")
         regra.onNode(hasText("Entrar") and hasClickAction()).performScrollTo().assertIsDisplayed()
     }
 
     @Test fun registerViewRotulosEToque() {
-        desenhar { RegisterView(authService = authDeTeste(), aoVoltar = {}, aoEntrarComEmail = {}, aoEsqueciSenha = {}) }
-        conferirClicaveis("RegisterView")
+        varredura.desenhar { RegisterView(authService = authDeTeste(), aoVoltar = {}, aoEntrarComEmail = {}, aoEsqueciSenha = {}) }
+        varredura.conferirClicaveis("RegisterView")
     }
 
     @Test fun registerViewFonte200() {
-        desenhar(fontScale = 2f) {
+        varredura.desenhar(fontScale = 2f) {
             RegisterView(authService = authDeTeste(), aoVoltar = {}, aoEntrarComEmail = {}, aoEsqueciSenha = {})
         }
-        conferirClicaveis("RegisterView @200%")
-        conferirFonteGrande("RegisterView")
+        varredura.conferirClicaveis("RegisterView @200%")
+        varredura.conferirFonteGrande("RegisterView")
         // O botão principal fica no rodapé fixo: tem de continuar visível sem rolar.
         regra.onNode(hasText("Criar conta") and hasClickAction()).assertIsDisplayed()
     }
 
     @Test fun redefinirSenhaViewEmailRotulosEToque() {
-        desenhar { RedefinirSenhaView(vm = vmRedefinicao(), aoVoltar = {}) }
-        conferirClicaveis("RedefinirSenhaView e-mail")
+        varredura.desenhar { RedefinirSenhaView(vm = vmRedefinicao(), aoVoltar = {}) }
+        varredura.conferirClicaveis("RedefinirSenhaView e-mail")
     }
 
     @Test fun redefinirSenhaViewEmailFonte200() {
-        desenhar(fontScale = 2f) { RedefinirSenhaView(vm = vmRedefinicao(), aoVoltar = {}) }
-        conferirClicaveis("RedefinirSenhaView e-mail @200%")
-        conferirFonteGrande("RedefinirSenhaView e-mail")
+        varredura.desenhar(fontScale = 2f) { RedefinirSenhaView(vm = vmRedefinicao(), aoVoltar = {}) }
+        varredura.conferirClicaveis("RedefinirSenhaView e-mail @200%")
+        varredura.conferirFonteGrande("RedefinirSenhaView e-mail")
         regra.onNode(hasText("Enviar código") and hasClickAction()).performScrollTo().assertIsDisplayed()
     }
 
     @Test fun redefinirSenhaViewCodigoRotulosEToque() {
         val vm = vmRedefinicao()
         runBlocking { vm.enviarCodigo() }
-        desenhar { RedefinirSenhaView(vm = vm, aoVoltar = {}) }
-        conferirClicaveis("RedefinirSenhaView código")
+        varredura.desenhar { RedefinirSenhaView(vm = vm, aoVoltar = {}) }
+        varredura.conferirClicaveis("RedefinirSenhaView código")
     }
 
     @Test fun redefinirSenhaViewCodigoFonte200() {
         // Etapa do código: "Redefinir senha", "Reenviar código" e "Usar outro e-mail".
         val vm = vmRedefinicao()
         runBlocking { vm.enviarCodigo() }
-        desenhar(fontScale = 2f) { RedefinirSenhaView(vm = vm, aoVoltar = {}) }
-        conferirClicaveis("RedefinirSenhaView código @200%")
-        conferirFonteGrande("RedefinirSenhaView código")
+        varredura.desenhar(fontScale = 2f) { RedefinirSenhaView(vm = vm, aoVoltar = {}) }
+        varredura.conferirClicaveis("RedefinirSenhaView código @200%")
+        varredura.conferirFonteGrande("RedefinirSenhaView código")
         regra.onNode(hasText("Redefinir senha") and hasClickAction()).performScrollTo().assertIsDisplayed()
         regra.onNode(hasText("Usar outro e-mail") and hasClickAction()).performScrollTo().assertIsDisplayed()
     }
 
     @Test fun viagensViewRotulosEToque() {
         val vm = ViagensViewModel(repoComViagens(), relogio)
-        desenhar { ViagensView(vm = vm) }
-        conferirClicaveis("ViagensView")
+        varredura.desenhar { ViagensView(vm = vm) }
+        varredura.conferirClicaveis("ViagensView")
     }
 
     @Test fun viagensViewFonte200() {
         val vm = ViagensViewModel(repoComViagens(), relogio)
-        desenhar(fontScale = 2f) { ViagensView(vm = vm) }
-        conferirClicaveis("ViagensView @200%")
-        conferirFonteGrande("ViagensView")
+        varredura.desenhar(fontScale = 2f) { ViagensView(vm = vm) }
+        varredura.conferirClicaveis("ViagensView @200%")
+        varredura.conferirFonteGrande("ViagensView")
         regra.onNode(hasContentDescription("Nova viagem")).assertIsDisplayed()
     }
 
     @Test fun viagensViewVaziaFonte200() {
         // "Nenhuma viagem ainda" + o botão principal, com a fonte grande.
         val vm = ViagensViewModel(FakeRepositorioViagens(), relogio)
-        desenhar(fontScale = 2f) { ViagensView(vm = vm) }
-        conferirClicaveis("ViagensView vazia @200%")
-        conferirFonteGrande("ViagensView vazia")
+        varredura.desenhar(fontScale = 2f) { ViagensView(vm = vm) }
+        varredura.conferirClicaveis("ViagensView vazia @200%")
+        varredura.conferirFonteGrande("ViagensView vazia")
         regra.onNode(hasText("Nova viagem") and hasClickAction()).assertIsDisplayed()
     }
 
     @Test fun newCicloViewRotulosEToque() {
         val vm = NovaViagemViewModel(FakeRepositorioViagens(), relogio, SavedStateHandle())
-        desenhar { NewCicloView(vm = vm, aoVoltar = {}) }
-        conferirClicaveis("NewCicloView")
+        varredura.desenhar { NewCicloView(vm = vm, aoVoltar = {}) }
+        varredura.conferirClicaveis("NewCicloView")
     }
 
     @Test fun newCicloViewFonte200() {
         val vm = NovaViagemViewModel(FakeRepositorioViagens(), relogio, SavedStateHandle())
-        desenhar(fontScale = 2f) { NewCicloView(vm = vm, aoVoltar = {}) }
-        conferirClicaveis("NewCicloView @200%")
-        conferirFonteGrande("NewCicloView")
+        varredura.desenhar(fontScale = 2f) { NewCicloView(vm = vm, aoVoltar = {}) }
+        varredura.conferirClicaveis("NewCicloView @200%")
+        varredura.conferirFonteGrande("NewCicloView")
         regra.onNode(hasText("Criar viagem") and hasClickAction()).assertIsDisplayed()
     }
 
     @Test fun todosGastosViewRotulosEToque() {
         val vm = TodosGastosViewModel(repoComGastos(), relogio, SavedStateHandle())
-        desenhar { TodosGastosView(vm = vm, raiz = true) }
+        varredura.desenhar { TodosGastosView(vm = vm, raiz = true) }
         // "Limpar busca" só existe com texto na busca.
         vm.mudarBusca("hotel")
         regra.waitForIdle()
-        conferirClicaveis("TodosGastosView")
+        varredura.conferirClicaveis("TodosGastosView")
     }
 
     @Test fun todosGastosViewFonte200() {
         val vm = TodosGastosViewModel(repoComGastos(), relogio, SavedStateHandle())
-        desenhar(fontScale = 2f) { TodosGastosView(vm = vm, raiz = true) }
-        conferirClicaveis("TodosGastosView @200%")
-        conferirFonteGrande("TodosGastosView")
+        varredura.desenhar(fontScale = 2f) { TodosGastosView(vm = vm, raiz = true) }
+        varredura.conferirClicaveis("TodosGastosView @200%")
+        varredura.conferirFonteGrande("TodosGastosView")
         regra.onNode(
             hasContentDescription("Almoço, Alimentação, R$ 80,00, falta a foto") and hasClickAction(),
         ).performScrollTo().assertIsDisplayed()
@@ -468,9 +277,9 @@ class AcessibilidadeTelasTest {
     @Test fun todosGastosViewEmpilhadaFonte200() {
         // Empilhada (raiz = false): a BarraDeNavegacao com "Voltar" entra na varredura.
         val vm = TodosGastosViewModel(repoComGastos(), relogio, SavedStateHandle())
-        desenhar(fontScale = 2f) { TodosGastosView(vm = vm, raiz = false, aoVoltar = {}) }
-        conferirClicaveis("TodosGastosView empilhada @200%")
-        conferirFonteGrande("TodosGastosView empilhada")
+        varredura.desenhar(fontScale = 2f) { TodosGastosView(vm = vm, raiz = false, aoVoltar = {}) }
+        varredura.conferirClicaveis("TodosGastosView empilhada @200%")
+        varredura.conferirFonteGrande("TodosGastosView empilhada")
     }
 
     // endregion

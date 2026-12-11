@@ -12,7 +12,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.dp
 import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.services.CompraAguardandoViagem
 import br.com.softspend.app.services.ComprasAguardandoViagem
@@ -216,17 +215,9 @@ class InicioViewTest {
         desenhar(vm(repo, 5), fontScale = 2f)
         regra.onNodeWithText("Fotografar comprovante").assertIsDisplayed()
         regra.onNodeWithText("Lançar sem foto").assertIsDisplayed()
-        // Varre os alvos de toque: rola cada um para a área visível e confere os 48dp.
-        val total = regra.onAllNodes(hasClickAction()).fetchSemanticsNodes().size
-        for (i in 0 until total) {
-            val no = regra.onAllNodes(hasClickAction())[i]
-            try {
-                no.performScrollTo()
-            } catch (_: AssertionError) {
-            }
-            val h = with(regra.density) { no.fetchSemanticsNode().boundsInRoot.height.toDp() }
-            assert(h >= 48.dp) { "Alvo de toque com ${h} de altura (< 48dp): ${no.fetchSemanticsNode()}" }
-        }
+        // A varredura compartilhada rola também as barras na horizontal e mede
+        // o tamanho do alvo, não o recorte visível na janela.
+        VarreduraDeAcessibilidade(regra).conferirClicaveis("InicioView @200%")
     }
 
     /** §12.7: o aviso da fila "sem viagem" com uma compra (estado sem viagem). */

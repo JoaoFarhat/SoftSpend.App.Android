@@ -9,8 +9,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -170,6 +171,7 @@ fun autoridadeDosArquivos(contexto: Context): String = "${contexto.packageName}.
 
 // MARK: Resumo
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CartaoResumo(estado: EstadoFecharViagem) {
     Column(
@@ -182,16 +184,16 @@ private fun CartaoResumo(estado: EstadoFecharViagem) {
             .padding(Espaco.g + 2.dp),
     ) {
         Text(estado.cidadeEPeriodo, fontSize = 15.sp, color = coresTema.textoFraco)
-        Row(
-            verticalAlignment = Alignment.Bottom,
+        FlowRow(
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(Espaco.p),
             modifier = Modifier
                 .fillMaxWidth()
                 .clearAndSetSemantics {
                     contentDescription = "Gasto ${formatarBRL(estado.gastoTotal)} de ${formatarBRLCurto(estado.total)}"
                 },
         ) {
-            Valor("Gasto", formatarBRL(estado.gastoTotal), Alignment.Start, Modifier.weight(1f))
-            Spacer(Modifier.width(Espaco.p))
+            Valor("Gasto", formatarBRL(estado.gastoTotal), Alignment.Start, Modifier)
             Valor("de", formatarBRLCurto(estado.total), Alignment.End, Modifier)
         }
         Text(estado.frase, fontSize = 15.sp, color = coresTema.textoFraco)
