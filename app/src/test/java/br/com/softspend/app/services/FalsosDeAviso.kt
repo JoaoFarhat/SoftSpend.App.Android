@@ -57,6 +57,7 @@ internal class BancadaDeAvisos(
     val guarda: GuardaAvisosEmMemoria = GuardaAvisosEmMemoria(),
     val notificador: NotificadorFalso = NotificadorFalso(),
     val permissao: PermissaoFalsa = PermissaoFalsa(permitidaAgora = true),
+    bloqueioAtivo: () -> Boolean = { false },
 ) {
-    val avisos = AvisosDeDiaria(guarda, notificador, permissao, escopo)
+    val avisos = AvisosDeDiaria(guarda, notificador, permissao, escopo, bloqueioAtivo)
 }
