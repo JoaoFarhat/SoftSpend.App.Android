@@ -447,6 +447,48 @@ class BloqueioDoAppTest {
         assertEquals(listOf(false), b.guarda.gravados)
     }
 
+    /**
+     * A partida a frio depois de a pessoa tirar o bloqueio de tela do celular:
+     * o pedido automático responde "sem trava", a escolha é esquecida e a
+     * partida seguinte já nasce destrancada — sem pedir nem trancar de novo.
+     */
+    @Test fun celularSemTravaNaoVoltaATrancarNaProximaPartida() = runTest {
+        val guarda = BloqueioEmMemoria(ativo = true)
+        var agora = 1_000_000L
+        val primeiraPartida = BloqueioDoApp(guarda, agora = { agora }, temSessao = { true })
+        primeiraPartida.ligarPedido { ResultadoBiometria.SemTrava }
+
+        primeiraPartida.aoComecar()
+        assertTrue("a preferência ainda ligada tranca a partida a frio", primeiraPartida.trancado.value)
+        assertEquals(ResultadoBiometria.SemTrava, primeiraPartida.desbloquearSozinho())
+        assertFalse(primeiraPartida.trancado.value)
+        assertFalse(primeiraPartida.ativo.value)
+        assertFalse(primeiraPartida.pedindo)
+        assertFalse(primeiraPartida.devePedirSozinho())
+        assertEquals(listOf(false), guarda.gravados)
+
+        // Na mesma execução do app, sair por mais de 30 s e voltar não retranca.
+        primeiraPartida.aoParar()
+        agora += 31_000L
+        primeiraPartida.aoComecar()
+        assertFalse(primeiraPartida.trancado.value)
+        assertFalse(primeiraPartida.devePedirSozinho())
+
+        val segundaPartida = BloqueioDoApp(guarda, agora = { agora }, temSessao = { true })
+        var pedidosNaSegundaPartida = 0
+        segundaPartida.ligarPedido {
+            pedidosNaSegundaPartida++
+            ResultadoBiometria.Desbloqueou
+        }
+
+        segundaPartida.aoComecar()
+
+        assertFalse(segundaPartida.ativo.value)
+        assertFalse(segundaPartida.trancado.value)
+        assertFalse(segundaPartida.devePedirSozinho())
+        assertEquals("nenhum pedido na partida já estabilizada", 0, pedidosNaSegundaPartida)
+    }
+
     @Test fun ligarPedeAConfirmacaoAntesDeGravar() = runTest {
         val b = Bancada(ativo = false)
         b.bloqueio.aoComecar()
