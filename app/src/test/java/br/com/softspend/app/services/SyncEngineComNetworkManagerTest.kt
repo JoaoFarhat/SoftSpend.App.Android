@@ -14,6 +14,7 @@ import br.com.softspend.app.network.managerDeTeste
 import br.com.softspend.app.network.resposta
 import java.math.BigDecimal
 import java.time.Instant
+import java.time.LocalDate
 import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
@@ -160,7 +161,7 @@ class SyncEngineComNetworkManagerTest {
 
     // region Escritas "da tela", direto no banco
 
-    private val dataBase = Instant.parse("2026-09-01T03:00:00Z")
+    private val dataBase = LocalDate.of(2026, 9, 1)
 
     private suspend fun viagem(qtdDias: Int): UUID {
         val ciclo = CicloSoftex(
@@ -181,7 +182,7 @@ class SyncEngineComNetworkManagerTest {
     }
 
     private suspend fun dia(cicloId: UUID, mais: Int): UUID {
-        val dia = DiaSoftex(cicloId = cicloId, data = dataBase.plusSeconds(86_400L * mais), saldo = BigDecimal("100"))
+        val dia = DiaSoftex(cicloId = cicloId, data = dataBase.plusDays(mais.toLong()), saldo = BigDecimal("100"))
         check(banco.diaDao().inserir(dia, userId))
         return dia.id
     }

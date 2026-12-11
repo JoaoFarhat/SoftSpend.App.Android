@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -62,6 +63,7 @@ import br.com.softspend.app.models.diaPorExtenso
 import br.com.softspend.app.models.intervaloViagem
 import br.com.softspend.app.models.periodoPorExtenso
 import br.com.softspend.app.models.textoComprasSemViagem
+import br.com.softspend.app.services.fusoDoCelular
 import br.com.softspend.app.tema.Espaco
 import br.com.softspend.app.tema.coresTema
 import br.com.softspend.app.tema.formatarBRL
@@ -148,7 +150,7 @@ fun InicioView(
                             }
                         }
                         else -> {
-                            val intervalo = intervaloViagem(estado.viagem!!)
+                            val intervalo = intervaloViagem(estado.viagem!!, fusoDoCelular())
                             val periodo = intervalo?.let { periodoPorExtenso(it.first, it.second) } ?: estado.viagem!!.periodo
                             CartaoPassagem(
                                 resumo = resumo,
@@ -201,6 +203,7 @@ fun InicioView(
                                             fontSize = 15.sp,
                                             color = coresTema.marcaTexto,
                                             modifier = Modifier
+                                                .widthIn(min = 48.dp)
                                                 .heightIn(min = 48.dp)
                                                 .clickable { irPara("todos_gastos?filtro=todos") }
                                                 .padding(vertical = 12.dp),
@@ -251,6 +254,7 @@ fun InicioView(
             aoFechar = { vm.fecharFila() },
             aoLancar = { vm.lancar(it) },
             aoDescartar = { vm.descartar(it) },
+            fuso = fusoDoCelular(),
         )
     }
 }

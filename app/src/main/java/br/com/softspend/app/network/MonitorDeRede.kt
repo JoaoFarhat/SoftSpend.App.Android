@@ -13,9 +13,10 @@ import kotlinx.coroutines.flow.asStateFlow
  * antes de chamar a rede (sem ela o `SyncManager.sync` sai cedo, sem pedido) e
  * observada para o gatilho "a rede voltou" (docs/sync-android.md §5).
  *
- * [conectado] publica o estado da rede padrão (`NET_CAPABILITY_INTERNET` — o
- * `.satisfied` do `NWPathMonitor`); quem observa (o `SyncManager`) dispara o
- * sync forçado só na borda desconectado → conectado.
+ * [conectado] publica o estado da rede padrão (`NET_CAPABILITY_INTERNET` sem
+ * `NET_CAPABILITY_CAPTIVE_PORTAL` — o `.satisfied` do `NWPathMonitor`); quem
+ * observa (o `SyncManager`) dispara o sync forçado só na borda desconectado →
+ * conectado.
  */
 class MonitorDeRede(contexto: Context) {
     private val conectividade = contexto.getSystemService(ConnectivityManager::class.java)
@@ -49,10 +50,19 @@ class MonitorDeRede(contexto: Context) {
     fun parar() = conectividade.unregisterNetworkCallback(callback)
 
     private fun lerConectado(): Boolean =
-        conectividade.getNetworkCapabilities(conectividade.activeNetwork)
-            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        internetUsavel(conectividade.getNetworkCapabilities(conectividade.activeNetwork))
 
     private fun atualizar(caps: NetworkCapabilities?) {
-        _conectado.value = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ?: lerConectado()
+        _conectado.value = caps?.let(::internetUsavel) ?: lerConectado()
     }
 }
+
+/**
+ * Internet de fato utilizável: o Android anuncia `NET_CAPABILITY_INTERNET` já
+ * no Wi-Fi de hotel ou aeroporto que ainda pede login, marcando essa rede com
+ * `NET_CAPABILITY_CAPTIVE_PORTAL`. Nada de exigir `NET_CAPABILITY_VALIDATED`:
+ * em algumas redes a validação falha com a internet funcionando.
+ */
+internal fun internetUsavel(caps: NetworkCapabilities?): Boolean =
+    caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
+        !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)

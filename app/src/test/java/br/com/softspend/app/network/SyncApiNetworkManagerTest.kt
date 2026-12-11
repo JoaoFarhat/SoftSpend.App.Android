@@ -6,8 +6,7 @@ import br.com.softspend.app.models.DiaLoteRequest
 import br.com.softspend.app.models.GastoCreateRequest
 import br.com.softspend.app.models.GastoUpdateRequest
 import java.math.BigDecimal
-import java.time.Instant
-import java.time.ZoneOffset
+import java.time.LocalDate
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -86,16 +85,15 @@ class SyncApiNetworkManagerTest {
                 """[{"id":20,"client_id":"d1","data":"2026-09-01T03:00:00Z","data_local":"2026-09-01","saldo":100.00}]""",
             )
         }
-        val data = Instant.parse("2026-09-01T03:00:00Z")
-
-        val resposta = api.postDiasLote(10, listOf(DiaLoteRequest.de("d1", data, ZoneOffset.ofHours(-3))))
+        val resposta = api.postDiasLote(10, listOf(DiaLoteRequest.de("d1", LocalDate.of(2026, 9, 1))))
 
         val pedido = servidor.pedidos.single()
         assertEquals("POST", pedido.method)
         assertEquals("/ciclos/10/dias/lote", pedido.path)
         val dia = (jsonDaAPI.parseToJsonElement(pedido.body.readUtf8()) as JsonArray).single().jsonObject
         assertEquals("d1", dia.getValue("client_id").jsonPrimitive.content)
-        assertEquals("2026-09-01T03:00:00Z", dia.getValue("data").jsonPrimitive.content)
+        // O dia é a data de calendário: `data` vai como a meia-noite UTC dela, em qualquer fuso.
+        assertEquals("2026-09-01T00:00:00Z", dia.getValue("data").jsonPrimitive.content)
         assertEquals("2026-09-01", dia.getValue("data_local").jsonPrimitive.content)
         assertEquals(20L, resposta.single().id)
         assertEquals("2026-09-01", resposta.single().dataLocal)

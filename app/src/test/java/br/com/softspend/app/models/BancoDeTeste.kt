@@ -3,7 +3,7 @@ package br.com.softspend.app.models
 import android.content.Context
 import androidx.room.Room
 import java.math.BigDecimal
-import java.time.Instant
+import java.time.LocalDate
 
 // Ferramentas dos testes do banco: banco em memória, uma viagem com um dia e
 // um gasto, e contagem crua por tabela (sem passar pelos DAOs, que filtram
@@ -30,7 +30,7 @@ internal suspend fun SoftSpendDatabase.semearViagem(
     check(cicloDao().inserir(ciclo, userId))
     val dia = DiaSoftex(
         cicloId = ciclo.id,
-        data = Instant.parse("2026-11-13T03:00:00Z"),
+        data = LocalDate.of(2026, 11, 13),
         saldo = BigDecimal("100").subtract(valor),
     )
     check(diaDao().inserir(dia, userId))

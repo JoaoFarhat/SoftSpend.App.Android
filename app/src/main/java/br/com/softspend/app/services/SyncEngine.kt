@@ -485,12 +485,13 @@ class SyncEngine(
                             gravarDia(envio.id, "syncDias-ausente") { it.com(falha(it.estadoSync, ERRO_DIA_AUSENTE)) }
                             continue
                         }
-                        val dataRemota = remoto.dataDoDia().truncatedTo(ChronoUnit.MILLIS)
+                        val dataRemota = remoto.dataDoDia()
                         gravarDia(envio.id, "syncDias") { atual ->
                             // A foto compara o que o usuário tem agora com o que foi enviado,
-                            // ANTES de aplicar a resposta: a data do servidor é o início do
-                            // dia e quase sempre difere da guardada; trocá-la antes marcaria
-                            // "mudou" num dia que ninguém tocou e o lote subiria duas vezes.
+                            // ANTES de aplicar a resposta: se a data do servidor diferir da
+                            // guardada (servidor antigo, sem `data_local`), trocá-la antes
+                            // marcaria "mudou" num dia que ninguém tocou e o lote subiria
+                            // duas vezes. As duas são datas de calendário (LocalDate).
                             val mesmaFoto = FotoDia(atual) == envio.foto
                             val mexeuNoSaldo = atual.saldo.compareTo(envio.saldoEnviado) != 0
                             var novo = atual.copy(backendId = remoto.id)

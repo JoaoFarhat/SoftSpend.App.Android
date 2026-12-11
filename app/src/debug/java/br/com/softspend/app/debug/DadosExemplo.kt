@@ -7,7 +7,6 @@ import br.com.softspend.app.models.DiaSoftex
 import br.com.softspend.app.models.GastosDia
 import br.com.softspend.app.models.SoftSpendDatabase
 import br.com.softspend.app.models.SyncStatus
-import br.com.softspend.app.services.DiaDoCalendario
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
@@ -52,12 +51,12 @@ object DadosExemplo {
         banco.withTransaction {
             check(banco.cicloDao().inserir(cuiaba(), USER_ID))
             val dias = listOf(
-                DiaSoftex(id = DIA_20, cicloId = CICLO_CUIABA, backendId = 1201, data = instanteDoDia(20), saldo = DIARIA_CUIABA, syncStatusRaw = sincronizado, criadoEm = hora(20, 8, 0), atualizadoEm = hora(20, 8, 0)),
-                DiaSoftex(id = DIA_21, cicloId = CICLO_CUIABA, backendId = 1202, data = instanteDoDia(21), saldo = DIARIA_CUIABA, syncStatusRaw = sincronizado, criadoEm = hora(21, 8, 0), atualizadoEm = hora(21, 8, 0)),
-                DiaSoftex(id = DIA_22, cicloId = CICLO_CUIABA, backendId = 1203, data = instanteDoDia(22), saldo = DIARIA_CUIABA, syncStatusRaw = sincronizado, criadoEm = hora(22, 8, 0), atualizadoEm = hora(22, 8, 0)),
-                DiaSoftex(id = DIA_23, cicloId = CICLO_CUIABA, backendId = 1204, data = instanteDoDia(23), saldo = DIARIA_CUIABA, syncStatusRaw = sincronizado, criadoEm = hora(23, 8, 0), atualizadoEm = hora(23, 8, 0)),
-                DiaSoftex(id = DIA_24, cicloId = CICLO_CUIABA, backendId = 1205, data = instanteDoDia(24), saldo = DIARIA_CUIABA, syncStatusRaw = sincronizado, criadoEm = hora(20, 8, 0), atualizadoEm = hora(20, 8, 0)),
-                DiaSoftex(id = DIA_25, cicloId = CICLO_CUIABA, backendId = 1206, data = instanteDoDia(25), saldo = DIARIA_CUIABA, syncStatusRaw = sincronizado, criadoEm = hora(20, 8, 0), atualizadoEm = hora(20, 8, 0)),
+                DiaSoftex(id = DIA_20, cicloId = CICLO_CUIABA, backendId = 1201, data = dia(20), saldo = DIARIA_CUIABA, syncStatusRaw = sincronizado, criadoEm = hora(20, 8, 0), atualizadoEm = hora(20, 8, 0)),
+                DiaSoftex(id = DIA_21, cicloId = CICLO_CUIABA, backendId = 1202, data = dia(21), saldo = DIARIA_CUIABA, syncStatusRaw = sincronizado, criadoEm = hora(21, 8, 0), atualizadoEm = hora(21, 8, 0)),
+                DiaSoftex(id = DIA_22, cicloId = CICLO_CUIABA, backendId = 1203, data = dia(22), saldo = DIARIA_CUIABA, syncStatusRaw = sincronizado, criadoEm = hora(22, 8, 0), atualizadoEm = hora(22, 8, 0)),
+                DiaSoftex(id = DIA_23, cicloId = CICLO_CUIABA, backendId = 1204, data = dia(23), saldo = DIARIA_CUIABA, syncStatusRaw = sincronizado, criadoEm = hora(23, 8, 0), atualizadoEm = hora(23, 8, 0)),
+                DiaSoftex(id = DIA_24, cicloId = CICLO_CUIABA, backendId = 1205, data = dia(24), saldo = DIARIA_CUIABA, syncStatusRaw = sincronizado, criadoEm = hora(20, 8, 0), atualizadoEm = hora(20, 8, 0)),
+                DiaSoftex(id = DIA_25, cicloId = CICLO_CUIABA, backendId = 1206, data = dia(25), saldo = DIARIA_CUIABA, syncStatusRaw = sincronizado, criadoEm = hora(20, 8, 0), atualizadoEm = hora(20, 8, 0)),
             )
             for (d in dias) check(banco.diaDao().inserir(d, USER_ID))
 
@@ -113,8 +112,6 @@ object DadosExemplo {
             }
         }
     }
-
-    private fun instanteDoDia(n: Int): Instant = DiaDoCalendario.instanteDoDia(dia(n))
 
     private fun cuiaba(): CicloSoftex = CicloSoftex(
         id = CICLO_CUIABA,

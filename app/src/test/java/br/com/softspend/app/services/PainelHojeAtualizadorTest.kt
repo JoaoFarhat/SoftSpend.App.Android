@@ -103,7 +103,7 @@ class PainelHojeAtualizadorTest {
         check(banco.cicloDao().inserir(c, dono))
         var onze: DiaSoftex? = null
         for (n in 10..12) {
-            val dia = DiaSoftex(cicloId = c.id, data = LocalDate.of(2026, 7, n).atStartOfDay(fuso).toInstant(), saldo = BigDecimal("180"))
+            val dia = DiaSoftex(cicloId = c.id, data = LocalDate.of(2026, 7, n), saldo = BigDecimal("180"))
             check(banco.diaDao().inserir(dia, dono))
             if (n == 11) onze = dia
         }
@@ -202,7 +202,7 @@ class PainelHojeAtualizadorTest {
         check(banco.cicloDao().inserir(antiga, "u1"))
         check(
             banco.diaDao().inserir(
-                DiaSoftex(cicloId = antiga.id, data = LocalDate.of(ano - 1, 7, 1).atStartOfDay(fuso).toInstant(), saldo = BigDecimal("100")),
+                DiaSoftex(cicloId = antiga.id, data = LocalDate.of(ano - 1, 7, 1), saldo = BigDecimal("100")),
                 "u1",
             ),
         )

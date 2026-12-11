@@ -234,7 +234,8 @@ class NotasNoRepositorioTest {
         c.listas.diasPorCiclo = mapOf(
             10L to listOf(listOf(
                 DiaSoftexResponse(
-                    id = 100, clientId = "d-100", data = dia.data, saldo = BigDecimal("100"),
+                    id = 100, clientId = "d-100", data = DiaDoCalendario.instanteNoFio(dia.data),
+                    dataLocal = DiaDoCalendario.texto(dia.data), saldo = BigDecimal("100"),
                     gastos = listOf(
                         GastosDiaResponse(id = 1000, clientId = "g-1000", diaId = 100, valor = BigDecimal("25"), titulo = "Almoço", categoria = "ALIMENTACAO"),
                     ),

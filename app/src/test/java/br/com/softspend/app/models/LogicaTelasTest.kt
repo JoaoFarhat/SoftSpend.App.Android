@@ -80,28 +80,28 @@ class LogicaTelasTest {
     @Test fun inicioPrefereAViagemQueContemHoje() {
         val durante = viagemDeTeste(titulo = "A", ida = d(1), volta = d(10))
         val futura = viagemDeTeste(titulo = "B", ida = d(20), volta = d(25))
-        assertEquals(durante.id, cicloDoInicio(listOf(futura, durante), d(5))?.id)
+        assertEquals(durante.id, cicloDoInicio(listOf(futura, durante), d(5), fuso)?.id)
     }
     @Test fun inicioSemViagemDeHojePegaAProxima() {
         val passada = viagemDeTeste(titulo = "A", ida = d(1), volta = d(5))
         val futura = viagemDeTeste(titulo = "B", ida = d(20), volta = d(25))
-        assertEquals(futura.id, cicloDoInicio(listOf(passada, futura), d(10))?.id)
+        assertEquals(futura.id, cicloDoInicio(listOf(passada, futura), d(10), fuso)?.id)
     }
     @Test fun inicioSemNenhumaAposHojePegaAUltimaEncerrada() {
         val uma = viagemDeTeste(titulo = "A", ida = d(1), volta = d(5))
         val outra = viagemDeTeste(titulo = "B", ida = d(10), volta = d(12))
-        assertEquals(outra.id, cicloDoInicio(listOf(uma, outra), d(20))?.id)
+        assertEquals(outra.id, cicloDoInicio(listOf(uma, outra), d(20), fuso)?.id)
     }
     @Test fun sobreposicaoGanhaAQueComecouAntes() {
         val antes = viagemDeTeste(titulo = "A", ida = d(1), volta = d(10))
         val depois = viagemDeTeste(titulo = "B", ida = d(3), volta = d(12))
-        assertEquals(antes.id, cicloDoInicio(listOf(depois, antes), d(5))?.id)
+        assertEquals(antes.id, cicloDoInicio(listOf(depois, antes), d(5), fuso)?.id)
     }
 
     // ResumoViagem / DiaResumo
     @Test fun resumoDuranteCalculaDiaEGasto() {
         val viagem = viagemDeTeste(ida = d(1), volta = d(6))
-        val resumo = ResumoViagem(viagem, d(4), fuso)
+        val resumo = ResumoViagem(viagem, d(4))
         assertTrue(resumo.estado is EstadoViagem.Durante)
         assertEquals(EstadoViagem.Durante(dia = 4, de = 6), resumo.estado)
         assertEquals(6, resumo.dias.size)
@@ -109,9 +109,9 @@ class LogicaTelasTest {
     }
     @Test fun resumoAntesEEncerrada() {
         val viagem = viagemDeTeste(ida = d(10), volta = d(12))
-        assertEquals(EstadoViagem.Antes(5), ResumoViagem(viagem, d(5), fuso).estado)
-        assertEquals(EstadoViagem.Encerrada, ResumoViagem(viagem, d(20), fuso).estado)
-        assertEquals(EstadoViagem.SemViagem, ResumoViagem(null, d(5), fuso).estado)
+        assertEquals(EstadoViagem.Antes(5), ResumoViagem(viagem, d(5)).estado)
+        assertEquals(EstadoViagem.Encerrada, ResumoViagem(viagem, d(20)).estado)
+        assertEquals(EstadoViagem.SemViagem, ResumoViagem(null, d(5)).estado)
     }
     @Test fun proporcaoTemTetoDe125() {
         val dia = DiaResumo(data = d(1), gasto = BigDecimal("300"), diaria = BigDecimal("100"), ehHoje = false, futuro = false)
@@ -126,7 +126,7 @@ class LogicaTelasTest {
         val proxima1 = viagemDeTeste(titulo = "B", ida = d(20), volta = d(22))
         val proxima2 = viagemDeTeste(titulo = "C", ida = d(15), volta = d(16))
         val anterior = viagemDeTeste(titulo = "D", ida = d(1), volta = d(2))
-        val grupos = gruposViagens(listOf(agora, proxima1, proxima2, anterior), agora, d(5))
+        val grupos = gruposViagens(listOf(agora, proxima1, proxima2, anterior), agora, d(5), fuso)
         assertEquals(listOf(proxima2.id, proxima1.id), grupos.proximas.map { it.id })
         assertEquals(listOf(anterior.id), grupos.anteriores.map { it.id })
     }
@@ -134,7 +134,7 @@ class LogicaTelasTest {
         val agora = viagemDeTeste(titulo = "A", ida = d(1), volta = d(10))
         val comDatas = viagemDeTeste(titulo = "B", ida = d(1), volta = d(2))
         val semDatas = comDatas.copy(id = UUID.randomUUID(), dias = emptyList(), periodo = "")
-        val grupos = gruposViagens(listOf(agora, semDatas, comDatas), agora, d(5))
+        val grupos = gruposViagens(listOf(agora, semDatas, comDatas), agora, d(5), fuso)
         assertEquals(listOf(comDatas.id, semDatas.id), grupos.anteriores.map { it.id })
     }
 
@@ -174,6 +174,6 @@ class LogicaTelasTest {
                 dia.copy(gastos = listOf(gastoDeTeste(diaId = dia.id, comComprovante = false))),
             ),
         )
-        assertEquals(1, ResumoViagem(comGasto, d(1), fuso).semComprovante.size)
+        assertEquals(1, ResumoViagem(comGasto, d(1)).semComprovante.size)
     }
 }

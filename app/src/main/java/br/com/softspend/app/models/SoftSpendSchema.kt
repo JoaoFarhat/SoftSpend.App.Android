@@ -9,6 +9,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import br.com.softspend.app.services.DiaDoCalendario
 import java.math.BigDecimal
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 
@@ -38,15 +40,15 @@ abstract class SoftSpendDatabase : RoomDatabase() {
     abstract fun gastoDao(): GastoDao
 
     companion object {
-        const val VERSAO = 2
+        const val VERSAO = 3
 
         /** As migrações escritas à mão, da mais velha para a mais nova. */
-        val MIGRACOES: Array<Migration> = arrayOf(MigracaoDiaEmUtc)
+        val MIGRACOES: Array<Migration> = arrayOf(MigracaoDiaEmUtc, MigracaoDiaEmTexto)
     }
 }
 
 /**
- * Versão 1 → 2 (docs/fuso-horario.md §4.1, item 7): `dia.data` deixa de ser a
+ * Versão 1 → 2 (docs/fuso-horario.md §5): `dia.data` deixa de ser a
  * meia-noite do fuso do celular na hora da gravação e passa a ser a
  * **meia-noite UTC** da data de calendário. O esquema não muda; só o valor da
  * coluna. A data de cada linha sai de [DiaDoCalendario.diaDeCalendario], que
@@ -60,9 +62,8 @@ object MigracaoDiaEmUtc : Migration(1, 2) {
         db.query("SELECT id, data FROM dia").use { cursor ->
             while (cursor.moveToNext()) {
                 val antigo = cursor.getLong(1)
-                val novo = DiaDoCalendario.instanteDoDia(
-                    DiaDoCalendario.diaDeCalendario(Instant.ofEpochMilli(antigo)),
-                ).toEpochMilli()
+                val novo = DiaDoCalendario.diaDeCalendario(Instant.ofEpochMilli(antigo))
+                    .atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
                 if (novo != antigo) novos += cursor.getString(0) to novo
             }
         }
@@ -73,11 +74,79 @@ object MigracaoDiaEmUtc : Migration(1, 2) {
 }
 
 /**
+ * Versão 2 → 3 (docs/fuso-horario.md §5): `dia.data` deixa de ser um instante
+ * (INTEGER, milissegundos da meia-noite UTC) e passa a ser a data de
+ * calendário pura, TEXT `"yyyy-MM-dd"` — o mesmo texto do `data_local` do fio
+ * e do iOS. A data de cada linha sai de [DiaDoCalendario.diaDeCalendario]
+ * (00:00Z é o próprio dia; uma meia-noite local que tenha sobrado também cai
+ * no dia certo), então o dia que a pessoa vê não muda. Não mexe em mais
+ * nenhuma coluna: dia já enviado não volta a pendente.
+ *
+ * O SQLite não troca o tipo de uma coluna: a tabela é refeita (cria
+ * `dia_novo`, copia, apaga `dia`, renomeia e recria os índices — o mesmo
+ * roteiro das migrações automáticas do Room). Apagar `dia` com as chaves
+ * estrangeiras ligadas levaria os gastos pela cascata; o Room só as liga
+ * depois das migrações (no `onOpen`), e a migração confere isso antes de
+ * começar e confere as referências no fim.
+ */
+object MigracaoDiaEmTexto : Migration(2, 3) {
+
+    private const val COLUNAS =
+        "id, cicloId, clientId, backendId, data, saldo, syncStatusRaw, syncError, " +
+            "tentativas, proximaTentativaEm, criadoEm, atualizadoEm, deletadoEm"
+
+    /** O `createSql` da tabela `dia` da versão 3 (`app/schemas/.../3.json`), com `data` TEXT. */
+    private const val CRIAR_DIA_NOVO =
+        "CREATE TABLE IF NOT EXISTS `dia_novo` (`id` TEXT NOT NULL, `cicloId` TEXT NOT NULL, " +
+            "`clientId` TEXT NOT NULL, `backendId` INTEGER, `data` TEXT NOT NULL, `saldo` TEXT NOT NULL, " +
+            "`syncStatusRaw` TEXT NOT NULL DEFAULT 'pending', `syncError` TEXT, " +
+            "`tentativas` INTEGER NOT NULL DEFAULT 0, `proximaTentativaEm` INTEGER, " +
+            "`criadoEm` INTEGER NOT NULL, `atualizadoEm` INTEGER NOT NULL, `deletadoEm` INTEGER, " +
+            "PRIMARY KEY(`id`), FOREIGN KEY(`cicloId`) REFERENCES `ciclo`(`id`) " +
+            "ON UPDATE NO ACTION ON DELETE CASCADE )"
+
+    override fun migrate(db: SupportSQLiteDatabase) {
+        check(!chavesEstrangeirasLigadas(db)) {
+            "Migração 2 → 3 com chaves estrangeiras ligadas: apagar a tabela dia levaria os gastos"
+        }
+        val datas = mutableListOf<Pair<String, String>>()
+        db.query("SELECT id, data FROM dia").use { cursor ->
+            while (cursor.moveToNext()) {
+                val dia = DiaDoCalendario.diaDeCalendario(Instant.ofEpochMilli(cursor.getLong(1)))
+                datas += cursor.getString(0) to DiaDoCalendario.texto(dia)
+            }
+        }
+        db.execSQL("DROP TABLE IF EXISTS `dia_novo`")
+        db.execSQL(CRIAR_DIA_NOVO)
+        db.execSQL("INSERT INTO `dia_novo` ($COLUNAS) SELECT $COLUNAS FROM `dia`")
+        for ((id, texto) in datas) {
+            db.execSQL("UPDATE `dia_novo` SET data = ? WHERE id = ?", arrayOf<Any>(texto, id))
+        }
+        db.execSQL("DROP TABLE `dia`")
+        db.execSQL("ALTER TABLE `dia_novo` RENAME TO `dia`")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_dia_cicloId` ON `dia` (`cicloId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_dia_clientId` ON `dia` (`clientId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_dia_backendId` ON `dia` (`backendId`)")
+        // Nenhum gasto ficou sem dia e nenhum dia sem viagem.
+        for (tabela in listOf("dia", "gasto")) {
+            db.query("PRAGMA foreign_key_check($tabela)").use { cursor ->
+                check(!cursor.moveToFirst()) { "Migração 2 → 3 deixou referência quebrada em $tabela" }
+            }
+        }
+    }
+
+    private fun chavesEstrangeirasLigadas(db: SupportSQLiteDatabase): Boolean =
+        db.query("PRAGMA foreign_keys").use { it.moveToFirst() && it.getInt(0) == 1 }
+}
+
+/**
  * Conversores das colunas (docs/sync-android.md §2.1):
  * - `UUID` ↔ TEXT minúsculo;
  * - `BigDecimal` ↔ TEXT com `toPlainString()` — nunca `Double`/REAL, e sem
  *   notação científica; a escala volta igual (`1.10` volta `1.10`);
  * - `Instant` ↔ INTEGER em milissegundos UTC;
+ * - `LocalDate` (o dia da viagem, `dia.data`) ↔ TEXT `"yyyy-MM-dd"`, sem fuso
+ *   (docs/fuso-horario.md §3);
  * - [ComprovanteCifrado] ↔ BLOB.
  *
  * Os enums não passam por aqui: as colunas guardam o texto cru
@@ -96,6 +165,12 @@ class Conversores {
     @TypeConverter fun deInstante(valor: Instant?): Long? = valor?.toEpochMilli()
 
     @TypeConverter fun paraInstante(valor: Long?): Instant? = valor?.let(Instant::ofEpochMilli)
+
+    @TypeConverter fun deDiaDoCalendario(valor: LocalDate?): String? = valor?.let(DiaDoCalendario::texto)
+
+    /** Texto fora do formato não vira outra data: falha alto (só o app e a migração gravam a coluna). */
+    @TypeConverter fun paraDiaDoCalendario(valor: String?): LocalDate? =
+        valor?.let { requireNotNull(DiaDoCalendario.data(it)) { "dia.data fora do formato yyyy-MM-dd" } }
 
     @TypeConverter fun deComprovante(valor: ComprovanteCifrado?): ByteArray? = valor?.bytes
 

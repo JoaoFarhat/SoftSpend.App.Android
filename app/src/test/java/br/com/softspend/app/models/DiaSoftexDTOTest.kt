@@ -2,20 +2,21 @@ package br.com.softspend.app.models
 
 import java.math.BigDecimal
 import java.time.Instant
+import java.time.LocalDate
 import java.util.TimeZone
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * O dia que vai e volta do servidor (docs/fuso-horario.md §4.2): o app guarda
- * a meia-noite UTC da data de calendário e manda `data_local` = a data e
- * `data` = `…T00:00:00Z`, com o celular em qualquer fuso.
+ * O dia que vai e volta do servidor (docs/fuso-horario.md §3): o app guarda a
+ * data de calendário e manda `data_local` = a data e `data` = `…T00:00:00Z`,
+ * com o celular em qualquer fuso.
  */
 class DiaSoftexDTOTest {
     private val fusoOriginal: TimeZone = TimeZone.getDefault()
     private val fusos = listOf("America/Sao_Paulo", "Europe/Paris", "Pacific/Auckland", "Pacific/Honolulu")
-    private val vinteEUm = Instant.parse("2026-07-21T00:00:00Z")
+    private val vinteEUm = LocalDate.of(2026, 7, 21)
 
     @After fun restaurarFuso() = TimeZone.setDefault(fusoOriginal)
 
@@ -30,7 +31,7 @@ class DiaSoftexDTOTest {
         DiaSoftexResponse(id = 1, data = Instant.parse(data), dataLocal = dataLocal, saldo = BigDecimal.TEN)
 
     /** Viagem criada no iPhone em Paris: `data` é a meia-noite de Paris, `data_local` o dia 21. */
-    @Test fun comDataLocalGuardaAMeiaNoiteUtcDaData() = emCadaFuso { fuso ->
+    @Test fun comDataLocalGuardaAData() = emCadaFuso { fuso ->
         assertEquals(fuso, vinteEUm, resposta("2026-07-20T22:00:00Z", "2026-07-21").dataDoDia())
     }
 
@@ -50,6 +51,6 @@ class DiaSoftexDTOTest {
     @Test fun loteMandaADataEAMeiaNoiteUtc() = emCadaFuso { fuso ->
         val pedido = DiaLoteRequest.de("d1", vinteEUm)
         assertEquals(fuso, "2026-07-21", pedido.dataLocal)
-        assertEquals(fuso, vinteEUm, pedido.data)
+        assertEquals(fuso, Instant.parse("2026-07-21T00:00:00Z"), pedido.data)
     }
 }
