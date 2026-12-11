@@ -20,10 +20,12 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,6 +44,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -163,53 +166,74 @@ fun RegistrarGastoView(vm: RegistrarGastoViewModel, aoFechar: () -> Unit, aoAbri
     }
 
     Box(
-        contentAlignment = Alignment.BottomCenter,
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClickLabel = "Fechar",
-            ) { if (!estado.gravando) aoFechar() }
-            .statusBarsPadding(),
+            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f)),
     ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(Espaco.m),
+        Box(
             modifier = Modifier
-                .larguraLegivel()
-                .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                .background(coresTema.fundo)
-                // O cartão engole o toque: só o véu fecha.
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = Espaco.g + 2.dp, vertical = Espaco.g),
+                .matchParentSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClickLabel = "Fechar",
+                ) { if (!estado.gravando) aoFechar() }
+                .semantics { hideFromAccessibility() },
+        )
+        Box(
+            contentAlignment = Alignment.BottomCenter,
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding(),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "Registrar gasto",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = coresTema.texto,
-                    modifier = Modifier.weight(1f).semantics { heading() },
+            Box(
+                modifier = Modifier
+                    .larguraLegivel()
+                    .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                    .background(coresTema.fundo)
+                    .navigationBarsPadding()
+                    .imePadding(),
+            ) {
+                // O cartão engole o toque: só o véu fecha.
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                        .semantics { hideFromAccessibility() },
                 )
-                if (resposta == null) {
-                    TextButton(onClick = aoFechar, enabled = !estado.gravando, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("Fechar", fontSize = 17.sp, color = coresTema.marcaTexto)
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(Espaco.m),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = Espaco.g + 2.dp, vertical = Espaco.g),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Registrar gasto",
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = coresTema.texto,
+                            modifier = Modifier.weight(1f).semantics { heading() },
+                        )
+                        if (resposta == null) {
+                            TextButton(onClick = aoFechar, enabled = !estado.gravando, modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text("Fechar", fontSize = 17.sp, color = coresTema.marcaTexto)
+                            }
+                        }
+                    }
+
+                    if (resposta == null) {
+                        Formulario(
+                            estado = estado,
+                            aoMudarValor = vm::mudarValor,
+                            aoMudarEstabelecimento = vm::mudarEstabelecimento,
+                            aoRegistrar = vm::registrar,
+                        )
+                    } else {
+                        Resposta(resposta = resposta, aoFechar = aoFechar, aoAbrirApp = aoAbrirApp)
                     }
                 }
-            }
-
-            if (resposta == null) {
-                Formulario(
-                    estado = estado,
-                    aoMudarValor = vm::mudarValor,
-                    aoMudarEstabelecimento = vm::mudarEstabelecimento,
-                    aoRegistrar = vm::registrar,
-                )
-            } else {
-                Resposta(resposta = resposta, aoFechar = aoFechar, aoAbrirApp = aoAbrirApp)
             }
         }
     }
@@ -247,6 +271,7 @@ private fun Formulario(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .focusRequester(foco)
                     .semantics { contentDescription = "Valor em reais" },
             )
@@ -278,6 +303,7 @@ private fun Formulario(
             keyboardActions = KeyboardActions(onDone = { aoRegistrar() }),
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 48.dp)
                 .semantics { contentDescription = "Estabelecimento" },
         )
     }
