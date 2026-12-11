@@ -66,8 +66,11 @@ object ViagemDoDia {
      * ([Repositorio.observarViagens] filtra `userId` e `deletadoEm`), e não
      * do estado da tela: a lista da tela pode ainda não ter carregado e a
      * folha diria "Crie a viagem desta data" por engano.
+     *
+     * [data] já é a data de calendário da compra; o [fuso] (sem padrão) só
+     * serve ao ano do `periodo` de viagem sem dias (`intervaloViagem`).
      */
-    fun viagemEDia(data: LocalDate, viagens: List<Viagem>, fuso: ZoneId = ZoneId.systemDefault()): Destino? {
+    fun viagemEDia(data: LocalDate, viagens: List<Viagem>, fuso: ZoneId): Destino? {
         val contendo = viagens.mapNotNull { viagem ->
             val intervalo = intervaloViagem(viagem, fuso) ?: return@mapNotNull null
             if (data < intervalo.first || data > intervalo.second) return@mapNotNull null

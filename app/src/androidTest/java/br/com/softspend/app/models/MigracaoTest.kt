@@ -12,10 +12,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * A migração 1 → 2 no aparelho (docs/fuso-horario.md §4.2), com o
+ * As migrações 1 → 2 e 2 → 3 no aparelho (docs/fuso-horario.md §5), com o
  * `MigrationTestHelper` lendo os esquemas de `app/schemas`. O mesmo caso roda
  * no PC pelo `MigracaoTest` do Robolectric (`src/test`); este confere no
- * SQLite de verdade do Android e valida o esquema da versão 2.
+ * SQLite de verdade do Android e valida o esquema de cada versão.
  */
 @RunWith(AndroidJUnit4::class)
 class MigracaoTest {
@@ -53,6 +53,42 @@ class MigracaoTest {
             val antes = linhas(db, "SELECT id, data FROM dia ORDER BY id")
             MigracaoDiaEmUtc.migrate(db)
             assertEquals(antes, linhas(db, "SELECT id, data FROM dia ORDER BY id"))
+        }
+    }
+
+    /**
+     * A migração 2 → 3 no SQLite do aparelho (docs/fuso-horario.md §5): os
+     * três dias viram o texto `"2026-07-21"`, o gasto continua no dia dele (a
+     * tabela é refeita sem a cascata levar os gastos), o status de envio não
+     * muda e o esquema bate com o da versão 3.
+     */
+    @Test fun versao2ParaVersao3ComODiaEmTexto() {
+        val nomeV2 = "migracao-dia-texto-teste.db"
+        ajudante.createDatabase(nomeV2, 2).use { db -> semear(db) }
+
+        ajudante.runMigrationsAndValidate(nomeV2, 3, true, MigracaoDiaEmTexto).use { db ->
+            assertEquals(
+                listOf(
+                    "d-paris|2026-07-21|synced",
+                    "d-sp|2026-07-21|synced",
+                    "d-utc|2026-07-21|pending",
+                ),
+                linhas(db, "SELECT id, data, syncStatusRaw FROM dia ORDER BY id"),
+            )
+            assertEquals(listOf("text"), linhas(db, "SELECT DISTINCT typeof(data) FROM dia"))
+            assertEquals(listOf("c1|Paris|synced"), linhas(db, "SELECT id, titulo, syncStatusRaw FROM ciclo"))
+            assertEquals(listOf("g1|d-paris|42.37|synced"), linhas(db, "SELECT id, diaId, valor, syncStatusRaw FROM gasto"))
+        }
+    }
+
+    /** O banco da versão 1 chega à 3 pelas duas migrações, com o mesmo dia. */
+    @Test fun versao1ParaVersao3() {
+        val nomeV1 = "migracao-1-a-3-teste.db"
+        ajudante.createDatabase(nomeV1, 1).use { db -> semear(db) }
+
+        ajudante.runMigrationsAndValidate(nomeV1, 3, true, *SoftSpendDatabase.MIGRACOES).use { db ->
+            assertEquals(List(3) { "2026-07-21" }, linhas(db, "SELECT data FROM dia ORDER BY id"))
+            assertEquals(listOf("g1|d-paris"), linhas(db, "SELECT id, diaId FROM gasto"))
         }
     }
 

@@ -3,10 +3,9 @@ package br.com.softspend.app.models
 import br.com.softspend.app.network.DataDaAPI
 import br.com.softspend.app.network.DecimalDaAPI
 import br.com.softspend.app.services.DiaDoCalendario
-import br.com.softspend.app.services.FusoDoDia
 import java.math.BigDecimal
 import java.time.Instant
-import java.time.ZoneId
+import java.time.LocalDate
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -17,7 +16,7 @@ import kotlinx.serialization.Serializable
  * `client_id`). [dataLocal] é o `"yyyy-MM-dd"` do dia (`docs/data-do-dia.md`
  * do iOS): é a data de calendário que o servidor grava. [data] é a meia-noite
  * UTC desse dia (`…T00:00:00Z`), que o servidor antigo também lê como o mesmo
- * dia (docs/fuso-horario.md §3, item 4).
+ * dia (docs/fuso-horario.md §3).
  */
 @Serializable
 data class DiaLoteRequest(
@@ -26,9 +25,9 @@ data class DiaLoteRequest(
     @SerialName("data_local") val dataLocal: String?,
 ) {
     companion object {
-        /** Monta o pedido de um `dia.data` do Room (meia-noite UTC), com o `data_local` no [FusoDoDia]. */
-        fun de(clientId: String?, data: Instant, fuso: ZoneId = FusoDoDia) =
-            DiaLoteRequest(clientId, data, DiaDoCalendario.texto(data, fuso))
+        /** Monta o pedido de um dia (a data de calendário do Room); não depende do fuso do celular. */
+        fun de(clientId: String?, dia: LocalDate) =
+            DiaLoteRequest(clientId, DiaDoCalendario.instanteNoFio(dia), DiaDoCalendario.texto(dia))
     }
 }
 
@@ -43,12 +42,11 @@ data class DiaSoftexResponse(
     val gastos: List<GastosDiaResponse>? = null,
 ) {
     /**
-     * A data do dia como o app guarda (docs/fuso-horario.md §3): a meia-noite
-     * UTC da data de calendário, sem depender do fuso do celular. Com
-     * [dataLocal], aquela data; sem ele (servidor antigo) ou ilegível, a data
-     * que a heurística [DiaDoCalendario.diaDeCalendario] tira de [data].
+     * A data de calendário do dia (docs/fuso-horario.md §3), sem depender do
+     * fuso do celular. Com [dataLocal], aquela data; sem ele (servidor antigo)
+     * ou ilegível, a data que a heurística [DiaDoCalendario.diaDeCalendario]
+     * tira de [data].
      */
-    fun dataDoDia(): Instant =
-        dataLocal?.let { DiaDoCalendario.inicioDoDia(it, FusoDoDia) }
-            ?: DiaDoCalendario.instanteDoDia(DiaDoCalendario.diaDeCalendario(data))
+    fun dataDoDia(): LocalDate =
+        dataLocal?.let(DiaDoCalendario::data) ?: DiaDoCalendario.diaDeCalendario(data)
 }

@@ -71,13 +71,14 @@ class InicioViewModel(
     private val usuarioId: () -> String? = { null },
     /** `BancoLocal.Abertura.semEspacoNoDisco` — recusa do "Lançar" antes de gravar. */
     private val semEspaco: () -> Boolean = { false },
-    /** O fuso do celular, lido na hora de cada conta (nunca guardado: docs/fuso-horario.md §3). */
-    private val fuso: () -> ZoneId = { ZoneId.systemDefault() },
     /** Onde roda a leitura/gravação do JSON da fila (o teste troca). */
     private val despachanteIO: CoroutineDispatcher = Dispatchers.IO,
     /** `sync(forcar = true)` (do `SyncManager` em produção; contável nos testes). */
     private val sincronizar: suspend () -> Unit,
 ) : ViewModel() {
+
+    /** O fuso do celular, o mesmo do [RelogioDoDia], lido na hora de cada conta (nunca guardado: docs/fuso-horario.md §3). */
+    private val fuso: () -> ZoneId = relogio::fusoAgora
 
     private val _estado = MutableStateFlow(EstadoInicio(hoje = relogio.hoje.value))
     val estado: StateFlow<EstadoInicio> = _estado.asStateFlow()

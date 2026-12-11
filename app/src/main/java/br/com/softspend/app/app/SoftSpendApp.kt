@@ -24,6 +24,7 @@ import br.com.softspend.app.services.NotificacoesDoAparelho
 import br.com.softspend.app.services.PastaDeRelatorios
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.SyncManager
+import br.com.softspend.app.services.fusoDoCelular
 import br.com.softspend.app.widget.AvisadorDoGlance
 import br.com.softspend.app.widget.redesenharWidgets
 import java.io.File
@@ -152,7 +153,7 @@ class SoftSpendApp : Application() {
     }
 
     /** O "hoje" do app (docs/telas-android.md §2.2): único, lido por todos os ViewModels. */
-    val relogio: RelogioDoDia by lazy { RelogioDoDia() }
+    val relogio: RelogioDoDia by lazy { RelogioDoDia(fuso = ::fusoDoCelular) }
 
     /** A fábrica manual das dependências das telas (docs/telas-android.md §4). */
     val container: ContainerDoApp by lazy {

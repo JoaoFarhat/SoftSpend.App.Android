@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import java.math.BigDecimal
 import java.time.Instant
+import java.time.LocalDate
 import java.util.UUID
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -35,12 +36,12 @@ class SoftSpendSchemaTest {
 
     // MARK: - Versão, tabelas, colunas
 
-    /** `instalacaoNovaAbreDiretoNoV2` do iOS: instalação nova abre direto na versão atual (2), no arquivo de verdade. */
+    /** `instalacaoNovaAbreDiretoNoV2` do iOS: instalação nova abre direto na versão atual (3), no arquivo de verdade. */
     @Test fun instalacaoNovaAbreDiretoNaVersaoAtual() = runTest {
         val noArquivo = BancoLocal.construir(contexto)
         try {
-            assertEquals(2, noArquivo.openHelper.writableDatabase.version)
-            assertEquals(2, SoftSpendDatabase.VERSAO)
+            assertEquals(3, noArquivo.openHelper.writableDatabase.version)
+            assertEquals(3, SoftSpendDatabase.VERSAO)
             assertTrue(contexto.getDatabasePath(BancoLocal.NOME_ARQUIVO).exists())
 
             val ciclo = CicloSoftex(
@@ -84,7 +85,8 @@ class SoftSpendSchemaTest {
 
         val dia = tiposDasColunas("dia")
         assertEquals("TEXT", dia["cicloId"])
-        assertEquals("INTEGER", dia["data"])
+        // O dia da viagem é a data de calendário em texto "yyyy-MM-dd" (docs/fuso-horario.md §3).
+        assertEquals("TEXT", dia["data"])
         assertEquals("TEXT", dia["saldo"])
 
         val gasto = tiposDasColunas("gasto")
@@ -119,7 +121,7 @@ class SoftSpendSchemaTest {
         val diaId = UUID.randomUUID().toString()
         banco.openHelper.writableDatabase.execSQL(
             "INSERT INTO dia (id, cicloId, clientId, data, saldo, criadoEm, atualizadoEm) " +
-                "VALUES ('$diaId', '$id', 'd', 0, '1', 0, 0)",
+                "VALUES ('$diaId', '$id', 'd', '2026-07-21', '1', 0, 0)",
         )
         banco.openHelper.writableDatabase.execSQL(
             "INSERT INTO gasto (id, diaId, clientId, valor, titulo, categoria, criadoEm, atualizadoEm) " +
@@ -239,6 +241,23 @@ class SoftSpendSchemaTest {
         val lido = banco.cicloDao().buscar(viagem.ciclo.id, "u1")!!
         assertEquals(instante, lido.proximaTentativaEm)
         assertEquals(instante, lido.deletadoEm)
+    }
+
+    /** O dia da viagem em TEXT `"yyyy-MM-dd"`, sem fuso: volta a mesma data, e a ordem do texto é a das datas. */
+    @Test fun diaDaViagemEmTextoSemFuso() = runTest {
+        val viagem = banco.semearViagem("u1")
+        assertEquals("2026-11-13", banco.lerTexto("SELECT data FROM dia"))
+        assertEquals("text", banco.lerTexto("SELECT typeof(data) FROM dia"))
+        assertEquals(LocalDate.of(2026, 11, 13), banco.diaDao().buscar(viagem.dia.id, "u1")!!.data)
+
+        // Um dia de outro mês e outro ano: o `ORDER BY dia.data` (texto) segue o calendário.
+        for (data in listOf(LocalDate.of(2027, 1, 2), LocalDate.of(2026, 9, 30))) {
+            assertTrue(banco.diaDao().inserir(DiaSoftex(cicloId = viagem.ciclo.id, data = data, saldo = BigDecimal.ONE), "u1"))
+        }
+        assertEquals(
+            listOf(LocalDate.of(2026, 9, 30), LocalDate.of(2026, 11, 13), LocalDate.of(2027, 1, 2)),
+            banco.diaDao().listarDaViagem(viagem.ciclo.id, "u1").map { it.data },
+        )
     }
 
     /** UUID em TEXT minúsculo. */

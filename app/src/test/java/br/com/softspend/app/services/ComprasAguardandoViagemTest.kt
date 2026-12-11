@@ -88,7 +88,7 @@ class ComprasAguardandoViagemTest {
         semEspaco = { false },
     )
 
-    /** Viagem viva de 13 a 15/11 no banco (dias à meia-noite de São Paulo). */
+    /** Viagem viva de 13 a 15/11 no banco (datas de calendário). */
     private suspend fun viagemNoBanco(userId: String = this.userId): CicloSoftex {
         val ciclo = CicloSoftex(
             userId = userId, valorTotal = BigDecimal("700"), gastoTotal = BigDecimal.ZERO,
@@ -98,7 +98,7 @@ class ComprasAguardandoViagemTest {
         for (d in 13..15) {
             check(
                 banco().diaDao().inserir(
-                    DiaSoftex(cicloId = ciclo.id, data = Instant.parse("2026-11-${d}T03:00:00Z"), saldo = BigDecimal("100")),
+                    DiaSoftex(cicloId = ciclo.id, data = LocalDate.of(2026, 11, d), saldo = BigDecimal("100")),
                     userId,
                 ),
             )

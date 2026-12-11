@@ -62,6 +62,7 @@ import br.com.softspend.app.models.diaPorExtenso
 import br.com.softspend.app.models.intervaloViagem
 import br.com.softspend.app.models.periodoPorExtenso
 import br.com.softspend.app.models.textoComprasSemViagem
+import br.com.softspend.app.services.fusoDoCelular
 import br.com.softspend.app.tema.Espaco
 import br.com.softspend.app.tema.coresTema
 import br.com.softspend.app.tema.formatarBRL
@@ -148,7 +149,7 @@ fun InicioView(
                             }
                         }
                         else -> {
-                            val intervalo = intervaloViagem(estado.viagem!!)
+                            val intervalo = intervaloViagem(estado.viagem!!, fusoDoCelular())
                             val periodo = intervalo?.let { periodoPorExtenso(it.first, it.second) } ?: estado.viagem!!.periodo
                             CartaoPassagem(
                                 resumo = resumo,
@@ -251,6 +252,7 @@ fun InicioView(
             aoFechar = { vm.fecharFila() },
             aoLancar = { vm.lancar(it) },
             aoDescartar = { vm.descartar(it) },
+            fuso = fusoDoCelular(),
         )
     }
 }

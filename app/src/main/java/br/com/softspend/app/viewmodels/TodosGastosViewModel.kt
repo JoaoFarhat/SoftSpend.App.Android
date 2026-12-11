@@ -13,6 +13,7 @@ import br.com.softspend.app.models.subtituloViagem
 import br.com.softspend.app.services.LimiteTexto
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.Repositorio
+import br.com.softspend.app.services.fusoDoCelular
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,7 +33,7 @@ data class EstadoTodosGastos(
     val carregando: Boolean = true,
 ) {
     /** "Cuiabá · 20 a 25 de julho"; `null` sem viagem. */
-    val subtitulo: String? get() = viagem?.let { subtituloViagem(it) }
+    val subtitulo: String? get() = viagem?.let { subtituloViagem(it, fusoDoCelular()) }
 
     val categoriaEscolhida: Categoria? get() = (filtro as? FiltroGastos.PorCategoria)?.categoria
 

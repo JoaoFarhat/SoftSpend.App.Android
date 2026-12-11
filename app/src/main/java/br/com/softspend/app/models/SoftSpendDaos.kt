@@ -8,6 +8,7 @@ import androidx.room.Relation
 import androidx.room.Transaction
 import androidx.room.Update
 import java.time.Instant
+import java.time.LocalDate
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 
@@ -52,11 +53,12 @@ data class CicloComDias(
  * A viagem com o primeiro e o último dia vivo (`MIN`/`MAX` do `observarIntervalos`;
  * nulos quando não há dia vivo — aí o intervalo sai do `periodo`, como o
  * `intervaloViagem`). Sem gastos: uma escrita em `gasto` não reemite esta leitura.
+ * `dia.data` é texto `"yyyy-MM-dd"`: o `MIN`/`MAX` do texto é o da data.
  */
 data class CicloComIntervalo(
     @Embedded val ciclo: CicloSoftex,
-    val primeiroDia: Instant?,
-    val ultimoDia: Instant?,
+    val primeiroDia: LocalDate?,
+    val ultimoDia: LocalDate?,
 )
 
 @Dao

@@ -13,6 +13,7 @@ import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.Repositorio
 import java.math.BigDecimal
 import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,6 +55,9 @@ class NovaViagemViewModel(
 
     private val cicloId: UUID? = salvo.get<String>(ARG_CICLO_ID)?.let { runCatching { UUID.fromString(it) }.getOrNull() }
     private val hoje: LocalDate = relogio.hoje.value
+
+    /** O fuso do relógio, lido na hora (só o ano do `periodo` de viagem sem dias). */
+    private val fusoAgora: () -> ZoneId = relogio::fusoAgora
 
     private val _estado = MutableStateFlow(
         EstadoNovaViagem(editando = cicloId != null, formulario = restaurar() ?: formularioNovo()),
@@ -241,7 +245,7 @@ class NovaViagemViewModel(
 
     /** Editar começa pelo total e pelas datas dos dias (sem dias, pelo `periodo`; nunca por "hoje + 7"). */
     private fun formularioDaViagem(v: Viagem): FormularioViagem {
-        val intervalo = intervaloViagem(v)
+        val intervalo = intervaloViagem(v, fusoAgora())
         val ida = intervalo?.first ?: hoje
         val volta = intervalo?.second ?: ida
         return FormularioViagem.novo(

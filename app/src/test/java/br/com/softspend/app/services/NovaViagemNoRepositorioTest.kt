@@ -3,7 +3,6 @@ package br.com.softspend.app.services
 import br.com.softspend.app.models.FormularioViagem
 import br.com.softspend.app.models.cicloDoInicio
 import java.math.BigDecimal
-import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.flow.first
@@ -42,8 +41,8 @@ class NovaViagemNoRepositorioTest {
 
     @After fun fechar() = s.close()
 
-    /** O `dia.data` do Room para a data [d] (meia-noite UTC, docs/fuso-horario.md §3). */
-    private fun inst(d: LocalDate): Instant = DiaDoCalendario.instanteDoDia(d)
+    /** O `dia.data` do Room para a data [d]: a própria data de calendário (docs/fuso-horario.md §3). */
+    private fun inst(d: LocalDate): LocalDate = d
     private fun setembro(dia: Int): LocalDate = LocalDate.of(2026, 9, dia)
 
     // region FormularioViagemTests (os que salvam)

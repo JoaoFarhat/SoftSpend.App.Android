@@ -8,6 +8,7 @@ import br.com.softspend.app.models.SyncStatus
 import java.math.BigDecimal
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.util.Objects
 import java.util.UUID
 
@@ -127,7 +128,7 @@ class FotoCiclo(
 }
 
 /** O que o servidor recebeu de um dia. */
-data class FotoDia(val data: Instant, val cicloId: UUID, val deletadoEm: Instant?) {
+data class FotoDia(val data: LocalDate, val cicloId: UUID, val deletadoEm: Instant?) {
     constructor(dia: DiaSoftex) : this(dia.data, dia.cicloId, dia.deletadoEm)
 }
 

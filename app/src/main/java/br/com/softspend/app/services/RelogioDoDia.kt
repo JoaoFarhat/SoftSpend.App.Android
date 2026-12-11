@@ -13,6 +13,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
+ * O fuso do celular **agora** (docs/fuso-horario.md §3, item 2). É o único
+ * lugar do app que lê `ZoneId.systemDefault()`: quem precisa do fuso chama
+ * esta função na hora da conta e passa o resultado adiante. Nenhuma função
+ * tem fuso como valor padrão de parâmetro.
+ */
+fun fusoDoCelular(): ZoneId = ZoneId.systemDefault()
+
+/**
  * O "hoje" do app (docs/telas-android.md §2.2 — o `MainView.agora` do iOS):
  * um `StateFlow<LocalDate>` que todos os ViewModels leem, nunca
  * `LocalDate.now()` solto (a virada do dia tem que atualizar a tela e os
@@ -20,18 +28,22 @@ import kotlinx.coroutines.flow.asStateFlow
  * `ON_RESUME` da atividade — e nos broadcasts `ACTION_DATE_CHANGED`,
  * `ACTION_TIME_CHANGED` e `ACTION_TIMEZONE_CHANGED` ([registrar]).
  *
- * O fuso **não é guardado** (docs/fuso-horario.md §3, item 2): [fuso] é lido a
- * cada conta, então depois de trocar de fuso o "hoje" é o dia do fuso novo. O
- * [relogio] entra só como fonte do instante.
+ * O fuso **não é guardado** (docs/fuso-horario.md §3, item 2): a função
+ * [fuso] (em produção, [fusoDoCelular]) é lida a cada conta, então depois de
+ * trocar de fuso o "hoje" é o dia do fuso novo. O [relogio] entra só como
+ * fonte do instante.
  */
 class RelogioDoDia(
     private val relogio: Clock = Clock.systemUTC(),
-    private val fuso: () -> ZoneId = { ZoneId.systemDefault() },
+    private val fuso: () -> ZoneId,
 ) {
     private val _hoje = MutableStateFlow(lerHoje())
     val hoje: StateFlow<LocalDate> = _hoje.asStateFlow()
 
-    private fun lerHoje(): LocalDate = relogio.instant().atZone(fuso()).toLocalDate()
+    /** O fuso usado agora, lido na hora (a data de uma compra da fila, no Início). */
+    fun fusoAgora(): ZoneId = fuso()
+
+    private fun lerHoje(): LocalDate = DiaDoCalendario.diaDoInstante(relogio.instant(), fuso())
 
     /** Relê o relógio e o fuso (retomada do app, virada do dia, troca de fuso). */
     fun atualizar() {

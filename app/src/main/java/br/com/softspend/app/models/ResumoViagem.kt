@@ -13,7 +13,9 @@ import java.util.UUID
 
 // `Tema/ResumoViagem.swift` do iOS (docs/telas-android.md §4.1). Datas de
 // calendário em [LocalDate], dinheiro em [BigDecimal] (`compareTo`, nunca
-// `equals`). O fuso entra por parâmetro para os testes.
+// `equals`). O dia da viagem não tem fuso; o fuso só entra, explícito e sem
+// valor padrão, para ler o ano do `criadoEm` (um instante) quando a viagem não
+// tem dias e o intervalo sai do `periodo` (docs/fuso-horario.md §3).
 
 private val PT_BR = Locale.forLanguageTag("pt-BR")
 private val ZERO = BigDecimal.ZERO
@@ -51,7 +53,7 @@ sealed interface EstadoViagem {
  * viagens já no formato de domínio; os dias são contínuos do primeiro ao
  * último dia com dados.
  */
-class ResumoViagem(viagem: Viagem?, hoje: LocalDate, fuso: ZoneId = ZoneId.systemDefault()) {
+class ResumoViagem(viagem: Viagem?, hoje: LocalDate) {
     val estado: EstadoViagem
     val dias: List<DiaResumo>
     val diaria: BigDecimal
@@ -115,19 +117,20 @@ private val formatoPeriodo = DateTimeFormatter.ofPattern("dd/MM")
 
 /**
  * Primeiro e último dia da viagem: pelos dias dela; sem dias carregados, pelo
- * [Viagem.periodo] ("dd/MM - dd/MM"), no ano em que a viagem foi criada.
+ * [Viagem.periodo] ("dd/MM - dd/MM"), no ano em que a viagem foi criada
+ * (o `criadoEm` lido no [fuso]; quem chama passa o `fusoDoCelular()`).
  */
 fun intervaloViagem(
     viagem: Viagem,
-    fuso: ZoneId = ZoneId.systemDefault(),
+    fuso: ZoneId,
 ): Pair<LocalDate, LocalDate>? =
     intervaloDosDias(viagem) ?: intervaloDoPeriodo(viagem.periodo, viagem.criadoEm, fuso)
 
 /**
- * O `periodo` ("dd/MM - dd/MM") em datas, no ano do [criadoEm] (o fallback do
- * [intervaloViagem] para viagem sem dias vivos).
+ * O `periodo` ("dd/MM - dd/MM") em datas, no ano do [criadoEm] lido no [fuso]
+ * (o fallback do [intervaloViagem] para viagem sem dias vivos).
  */
-fun intervaloDoPeriodo(periodo: String, criadoEm: Instant, fuso: ZoneId = ZoneId.systemDefault()): Pair<LocalDate, LocalDate>? {
+fun intervaloDoPeriodo(periodo: String, criadoEm: Instant, fuso: ZoneId): Pair<LocalDate, LocalDate>? {
     val partes = periodo.split("-").map { it.trim() }
     if (partes.size != 2) return null
     val ano = criadoEm.atZone(fuso).year
@@ -170,7 +173,7 @@ fun cicloIdDoInicio(intervalos: List<IntervaloDeViagem>, hoje: LocalDate): UUID?
  * A viagem que o início mostra: a que contém hoje (em sobreposição, a que
  * começou primeiro); senão a próxima; senão a última encerrada.
  */
-fun cicloDoInicio(viagens: List<Viagem>, hoje: LocalDate, fuso: ZoneId = ZoneId.systemDefault()): Viagem? {
+fun cicloDoInicio(viagens: List<Viagem>, hoje: LocalDate, fuso: ZoneId): Viagem? {
     val id = cicloIdDoInicio(
         viagens.map { IntervaloDeViagem(it.id, it.criadoEm, intervaloViagem(it, fuso)) },
         hoje,
@@ -242,7 +245,7 @@ fun dataCurta(data: LocalDate): String = data.format(formatoPeriodo.withLocale(P
  */
 data class GruposViagens(val proximas: List<Viagem>, val anteriores: List<Viagem>)
 
-fun gruposViagens(viagens: List<Viagem>, agora: Viagem?, hoje: LocalDate, fuso: ZoneId = ZoneId.systemDefault()): GruposViagens {
+fun gruposViagens(viagens: List<Viagem>, agora: Viagem?, hoje: LocalDate, fuso: ZoneId): GruposViagens {
     val outras = viagens.filter { it.id != agora?.id }
         .map { it to intervaloViagem(it, fuso) }
     val proximas = outras.filter { (it.second?.first ?: LocalDate.MIN) > hoje }
