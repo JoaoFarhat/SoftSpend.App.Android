@@ -714,6 +714,7 @@ class BloqueioDoAppTest {
             lerRefreshTokenParaRevogar = { null },
             descartarTokensEmMemoria = {},
             revogarSessaoNoServidor = {},
+            exclusoes = ExclusoesPendentesEmMemoria(),
             registrar = {},
             desligarBloqueio = desligarBloqueio,
         ).also { runBlocking { it.login("u1@x.com", "senha") } }

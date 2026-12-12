@@ -15,16 +15,19 @@ import br.com.softspend.app.network.NetworkManager
 import br.com.softspend.app.network.ServidorDeTeste
 import br.com.softspend.app.network.buscarFeatures
 import br.com.softspend.app.network.esperarErro
+import br.com.softspend.app.network.jsonAuth
 import br.com.softspend.app.network.jwt
 import br.com.softspend.app.network.resposta
 import java.io.File
 import java.math.BigDecimal
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -81,14 +84,15 @@ class ExclusaoDeContaTest {
     /** A rede do último [servico] montado (o teste faz o "próximo pedido" por ela). */
     private lateinit var rede: NetworkManager
 
-    private fun servico(): AuthService {
+    private fun servico(cliente: OkHttpClient = clienteRapido()): AuthService {
         lateinit var auth: AuthService
         val rede = NetworkManager(
             tokens = tokens,
             aoDeslogar = { auth.logout(revogandoNoServidor = false) },
             aoDeslogarPorLoginIlegivel = { auth.logoutPorLoginIlegivel() },
+            aoRenovar = { iniciadoEm -> auth.renovacaoConfirmouConta(iniciadoEm) },
             baseUrl = servidor.url,
-            cliente = clienteRapido(),
+            cliente = cliente,
             clienteUpload = clienteRapido(),
             dormir = {},
             registrar = {},
@@ -234,6 +238,88 @@ class ExclusaoDeContaTest {
         assertFalse(notas.pasta("u1").exists())
         assertTrue(ComprasAguardandoViagem(arquivoDaFila).ler("u1").isEmpty())
         assertFalse(arquivoDoMarcador.exists())
+    }
+
+    /**
+     * O DELETE NÃO chega (a conta continua existindo) e a resposta se perde; o
+     * access token "a" venceu: o pedido com ele dá 401 e o refresh renova
+     * (2xx), antes passando por [antesDoRefresh].
+     */
+    private fun contaContinuaExistindo(antesDoRefresh: () -> Unit = {}) {
+        val vencido = "Bearer ${jwt("u1", "a")}"
+        servidor.rota = { pedido ->
+            val caminho = pedido.path.orEmpty()
+            when {
+                caminho.startsWith("/auth/conta") -> resposta(204).setSocketPolicy(SocketPolicy.NO_RESPONSE)
+                caminho.startsWith("/auth/refresh") -> {
+                    antesDoRefresh()
+                    resposta(200, jsonAuth(access = jwt("u1", "b"), refresh = "refresh-u1-b"))
+                }
+                pedido.getHeader("Authorization") == vencido -> resposta(401, """{"error":"Token expirado","request_id":"r"}""")
+                else -> resposta(200, "{}")
+            }
+        }
+    }
+
+    /** Os dados da u1 (inclusive os gastos ainda não enviados) continuam no aparelho. */
+    private suspend fun conferirQueOsDadosDaContaFicaram() {
+        assertEquals(1, banco.cicloDao().listar("u1").size)
+        assertEquals(2, banco.contar("gasto"))
+        assertTrue(notas.pasta("u1").exists())
+        assertEquals(1, ComprasAguardandoViagem(arquivoDaFila).ler("u1").size)
+    }
+
+    @Test fun respostaPerdidaERefresh2xxDepoisTiraOMarcadorEOSairNaoApaga() = runBlocking {
+        prepararAparelho()
+        contaContinuaExistindo()
+        val auth = servico()
+
+        auth.deleteAccount()
+        assertEquals(listOf(ExclusaoPendente("u1", confirmada = false)), exclusoes.ler())
+
+        // Semanas depois: o access venceu, o refresh 2xx prova que a conta existe.
+        assertEquals("{}", rede.buscarFeatures())
+        assertTrue(exclusoes.ler().isEmpty())
+        assertFalse(arquivoDoMarcador.exists())
+
+        // O "Sair" seguinte não apaga nada.
+        auth.logout()
+        esperarSegundoPlano()
+        assertFalse(auth.autenticado)
+        conferirQueOsDadosDaContaFicaram()
+    }
+
+    @Test fun refresh2xxQueComecouAntesDoFimDoDeleteNaoTiraOMarcador() = runBlocking {
+        prepararAparelho()
+        val refreshChegou = CountDownLatch(1)
+        val liberarRefresh = CountDownLatch(1)
+        contaContinuaExistindo(antesDoRefresh = {
+            refreshChegou.countDown()
+            liberarRefresh.await(10, TimeUnit.SECONDS)
+        })
+        // O cliente comum espera o refresh preso; o DELETE (upload) desiste em 1 s.
+        val auth = servico(cliente = OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS).build())
+
+        // O refresh sai antes do DELETE e só volta (2xx) depois do fim dele.
+        val pedido = async(Dispatchers.IO) { rede.buscarFeatures() }
+        assertTrue(refreshChegou.await(10, TimeUnit.SECONDS))
+        auth.deleteAccount()
+        liberarRefresh.countDown()
+        assertEquals("{}", pedido.await())
+
+        // Cruzou com o DELETE: não prova nada, o marcador fica.
+        assertEquals(listOf(ExclusaoPendente("u1", confirmada = false)), exclusoes.ler())
+    }
+
+    @Test fun marcadorConfirmadoNaoSaiComRefresh2xx() = runBlocking {
+        prepararAparelho()
+        contaContinuaExistindo()
+        exclusoes.marcar("u1", confirmada = true)
+        servico()
+
+        assertEquals("{}", rede.buscarFeatures())
+
+        assertEquals(listOf(ExclusaoPendente("u1", confirmada = true)), exclusoes.ler())
     }
 
     private fun compra(userId: String) = CompraAguardandoViagem(
