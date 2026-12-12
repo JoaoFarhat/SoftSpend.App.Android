@@ -20,6 +20,7 @@ class TextoDoWidgetTest {
         assertEquals("Gasto hoje R$ 96,00", t.gastoHoje)
         assertFalse(t.passouDaDiaria)
         assertEquals("Posso gastar R$ 84,00 hoje, em Cuiabá. Dia 2 de 3. Gasto hoje R$ 96,00.", t.descricao)
+        assertFalse(t.ehAvisoDePrivacidade)
     }
 
     @Test fun duranteComLivreZeroNaoPassou() {
@@ -114,5 +115,14 @@ class TextoDoWidgetTest {
         assertNull(t.gastoHoje)
         assertFalse(t.passouDaDiaria)
         assertEquals("SoftSpend. Abra o app para ver.", t.descricao)
+        assertTrue(t.ehAvisoDePrivacidade)
+    }
+
+    @Test fun avisoDePrivacidadeQuebraAntesDasDuasUltimasPalavras() {
+        assertEquals("Abra o app\npara ver", quebrarAvisoDePrivacidade("Abra o app para ver"))
+    }
+
+    @Test fun avisoDePrivacidadeCurtoNaoQuebra() {
+        assertEquals("Abra o app", quebrarAvisoDePrivacidade("Abra o app"))
     }
 }

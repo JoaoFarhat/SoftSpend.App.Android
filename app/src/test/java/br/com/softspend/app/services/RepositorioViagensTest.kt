@@ -686,7 +686,63 @@ class RepositorioViagensTest {
 
     // endregion
 
-    // region Leitura leve do início (velocidade: gasto novo não remonta o histórico)
+    // region Leitura leve das viagens (velocidade: gasto novo não remonta o histórico)
+
+    /**
+     * A lista da aba Viagens recebe a releitura inteira do Room (ele invalida
+     * por tabela), mas só a viagem cujo conteúdo mudou pode virar `Viagem` de
+     * novo: as outras 49 continuam com o objeto já montado. O mapeamento roda
+     * fora da thread do coletor — a principal no app.
+     */
+    @Test fun com50ViagensUmGastoNovoRemapaSoAViagemDeleNaLista() = runTest {
+        c = Cenario()
+        val comGasto = c.s.inserirCiclo(titulo = "Com gasto")
+        val diaComGasto = c.s.inserirDia(comGasto.id, data = c.s.hoje())
+        val outras = (1..49).map { i ->
+            c.s.inserirCiclo(titulo = "Outra $i").also { ciclo -> c.s.inserirDia(ciclo.id, data = c.s.hoje(i.toLong())) }
+        }
+
+        val recebidas = Collections.synchronizedList(mutableListOf<List<Viagem>>())
+        val coleta = backgroundScope.launch {
+            c.repo.observarViagens().collect { recebidas += it }
+        }
+        esperarAte { recebidas.isNotEmpty() }
+        assertEquals(50, recebidas.first().size)
+        assertEquals(50, c.viagensMapeadas.size)
+        assertEquals(50, c.viagensMapeadas.toSet().size)
+        assertTrue(c.threadsDoMapeamento.all { it !== Thread.currentThread() })
+
+        c.s.inserirGasto(diaComGasto.id)
+        esperarAte { recebidas.size > 1 }
+
+        assertEquals(1, recebidas.last().single { it.id == comGasto.id }.dias.single().gastos.size)
+        val contagens = c.viagensMapeadas.groupingBy { it }.eachCount()
+        assertEquals(2, contagens[comGasto.id])
+        assertTrue(outras.all { contagens[it.id] == 1 })
+        coleta.cancel()
+    }
+
+    /** Apagar uma viagem tira só ela da lista e da cache, sem remontar as que ficaram. */
+    @Test fun apagarViagemTiraSoElaDaListaSemRemontarAsOutras() = runTest {
+        c = Cenario()
+        val apagada = c.s.inserirCiclo(titulo = "Apagada")
+        val restante = c.s.inserirCiclo(titulo = "Restante")
+
+        val recebidas = Collections.synchronizedList(mutableListOf<List<Viagem>>())
+        val coleta = backgroundScope.launch {
+            c.repo.observarViagens().collect { recebidas += it }
+        }
+        esperarAte { recebidas.isNotEmpty() }
+        assertEquals(2, c.viagensMapeadas.size)
+        c.viagensMapeadas.clear()
+
+        c.s.alterarCiclo(apagada.id) { it.copy(deletadoEm = c.s.relogio.instant()) }
+        esperarAte { recebidas.size > 1 }
+
+        assertEquals(listOf(restante.id), recebidas.last().map { it.id })
+        assertTrue(c.viagensMapeadas.isEmpty())
+        coleta.cancel()
+    }
 
     /**
      * Com 50 viagens, a assinatura do `observarViagemDoInicio` monta só a
