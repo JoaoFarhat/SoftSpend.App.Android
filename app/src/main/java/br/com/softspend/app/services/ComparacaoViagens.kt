@@ -48,7 +48,8 @@ object ComparacaoViagens {
     /**
      * Viagens encerradas para comparar: com estado [EstadoViagem.Encerrada] no
      * [ResumoViagem] e com ao menos um gasto vivo. Ordenadas da que terminou
-     * por último para a mais antiga, no máximo 10.
+     * por último para a mais antiga; no empate, pelo `cicloId` em minúsculas
+     * crescente. No máximo 10.
      */
     fun comparar(
         viagens: List<Viagem>,
@@ -81,7 +82,10 @@ object ComparacaoViagens {
                 fim = fim,
             )
         }
-        return lista.sortedByDescending { it.fim }.take(10)
+        return lista.sortedWith(
+            compareByDescending<ViagemComparada> { it.fim }
+                .thenBy { it.cicloId.toString().lowercase() },
+        ).take(10)
     }
 
     /**
