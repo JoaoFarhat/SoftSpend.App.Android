@@ -104,6 +104,11 @@ class SoftSpendHojeWidget : GlanceAppWidget() {
     private fun ConteudoDoWidget(context: Context, leitura: Leitura) {
         val textos = leitura.textos
         val altura = LocalSize.current.height
+        val principal = if (textos.ehAvisoDePrivacidade) {
+            quebrarAvisoDePrivacidade(textos.principal)
+        } else {
+            textos.principal
+        }
         Column(
             modifier = GlanceModifier
                 .fillMaxSize()
@@ -121,8 +126,8 @@ class SoftSpendHojeWidget : GlanceAppWidget() {
                 style = TextStyle(color = Paleta.textoFraco, fontSize = 12.sp, fontWeight = FontWeight.Medium),
             )
             Text(
-                text = textos.principal,
-                maxLines = 1,
+                text = principal,
+                maxLines = if (textos.ehAvisoDePrivacidade) 2 else 1,
                 style = TextStyle(
                     color = if (textos.passouDaDiaria) Paleta.estouro else Paleta.texto,
                     fontSize = 22.sp,
