@@ -8,12 +8,14 @@ import br.com.softspend.app.models.DiaSoftex
 import br.com.softspend.app.models.GastosDia
 import br.com.softspend.app.models.ResumoViagem
 import br.com.softspend.app.models.SoftSpendDatabase
+import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.bancoEmMemoria
 import br.com.softspend.app.network.FakeListasAPI
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.UUID
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -32,8 +34,9 @@ import org.robolectric.annotation.Config
  *
  * Diferença com o iOS: lá `comparar` filtra `deletadoEm` dentro da função;
  * aqui a lista já chega só com o que está vivo (`observarViagens`), então os
- * testes rodam com Room em memória e o [RepositorioViagens] — viagem, dia e
- * gasto apagados saem no repositório, não na função.
+ * testes de filtragem rodam com Room em memória e o [RepositorioViagens] —
+ * viagem, dia e gasto apagados saem no repositório, não na função. Os testes
+ * de desempate chamam `comparar` direto, com a lista em duas ordens.
  */
 @RunWith(RobolectricTestRunner::class)
 // O build roda em Java 17; o SDK 36 do targetSdk pediria Java 21 no Robolectric.
@@ -41,6 +44,9 @@ import org.robolectric.annotation.Config
 class ComparacaoViagensTest {
 
     private val userId = "u1"
+    private val idEmpateA = UUID.fromString("00000000-0000-0000-0000-00000000000a")
+    private val idEmpateB = UUID.fromString("00000000-0000-0000-0000-00000000000b")
+    private val idEmpateC = UUID.fromString("00000000-0000-0000-0000-00000000000c")
     private val fuso: ZoneId = ZoneId.of("America/Sao_Paulo")
     private val contexto: Context get() = ApplicationProvider.getApplicationContext()
     private var banco: SoftSpendDatabase? = null
@@ -125,6 +131,23 @@ class ComparacaoViagensTest {
         return c
     }
 
+    private fun idFixo(n: Int) = UUID.fromString(
+        "00000000-0000-0000-0000-" + n.toString(16).padStart(12, '0'),
+    )
+
+    private fun viagemComparavel(id: UUID, fimDia: Int, mes: Int = 7, titulo: String = "V"): Viagem {
+        val fim = LocalDate.of(2026, mes, fimDia)
+        val base = viagemDeTeste(
+            titulo = titulo, ida = fim.minusDays(1), volta = fim,
+            total = dec("200"), diaria = dec("100"),
+        ).copy(id = id)
+        return base.copy(
+            dias = base.dias.mapIndexed { indice, dia ->
+                if (indice == 0) dia.copy(gastos = listOf(gastoDeTeste(diaId = dia.id))) else dia
+            },
+        )
+    }
+
     private suspend fun comparar(hoje: String = "20/07"): List<ComparacaoViagens.ViagemComparada> =
         ComparacaoViagens.comparar(repositorio().observarViagens().first(), d(hoje))
 
@@ -160,6 +183,36 @@ class ComparacaoViagensTest {
         val lista = comparar()
         assertEquals(listOf("Recente", "Meio", "Antiga"), lista.map { it.titulo })
         assertEquals(LocalDate.of(2026, 7, 12), lista.first().fim)
+    }
+
+    @Test fun empateNoFimOrdenaPelosIdsEmMinusculas() {
+        val a = viagemComparavel(idEmpateA, fimDia = 10, titulo = "A")
+        val b = viagemComparavel(idEmpateB, fimDia = 10, titulo = "B")
+        val c = viagemComparavel(idEmpateC, fimDia = 10, titulo = "C")
+
+        val primeira = ComparacaoViagens.comparar(listOf(c, a, b), d("20/07"))
+        val segunda = ComparacaoViagens.comparar(listOf(b, c, a), d("20/07"))
+
+        assertEquals(primeira, segunda)
+        assertEquals(listOf(idEmpateA, idEmpateB, idEmpateC), primeira.map { it.cicloId })
+    }
+
+    @Test fun empateNaDecimaPosicaoCortaSempreAsMesmas() {
+        val recentes = (11..19).map { n ->
+            viagemComparavel(idFixo(0x100 + n), fimDia = n, titulo = "R$n")
+        }
+        val empatadas = listOf(
+            viagemComparavel(idEmpateC, fimDia = 10, titulo = "C"),
+            viagemComparavel(idEmpateA, fimDia = 10, titulo = "A"),
+            viagemComparavel(idEmpateB, fimDia = 10, titulo = "B"),
+        )
+
+        val primeira = ComparacaoViagens.comparar(recentes + empatadas, d("25/07"))
+        val segunda = ComparacaoViagens.comparar(recentes.reversed() + empatadas.reversed(), d("25/07"))
+
+        assertEquals(primeira, segunda)
+        assertEquals(10, primeira.size)
+        assertEquals((19 downTo 11).map { idFixo(0x100 + it) } + idEmpateA, primeira.map { it.cicloId })
     }
 
     @Test fun gastoApagadoNaoEntraNoTotalNemNaCategoria() = runTest {

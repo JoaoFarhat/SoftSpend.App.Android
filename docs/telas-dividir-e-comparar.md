@@ -67,13 +67,13 @@ não vão para log (regra do `AGENTS.md`). Sem "exportar" nesta versão.
 
 ### 2.5 Ajuste no cálculo (comum aos dois apps)
 
-Já anotado nas sugestões do iOS: `comparar` ordena só por `fim`; duas viagens que terminam no mesmo dia saem em ordem instável e
-mudam quais entram nas 5 da mediana e nas 10 da lista. Desempatar por `titulo` e depois `cicloId`, **no iOS e no Android**, com um
-teste cada. Entra na tarefa 11a.
+Já anotado nas sugestões do iOS: `comparar` ordenava só por `fim`; duas viagens que terminam no mesmo dia saíam em ordem instável e
+mudavam quais entram nas 5 da mediana e nas 10 da lista. Desempatar pelo `cicloId` em minúsculas, **no iOS e no Android**, com um
+teste cada. O desempate já entrou; a tarefa 11a fica só com o `ComparacaoViewModel`.
 
 ### 2.6 Tarefas [Devin]
 
-- **11a:** desempate do §2.5 (+teste) e `ComparacaoViewModel` (estado puro, sem Compose) com seus testes.
+- **11a:** `ComparacaoViewModel` (estado puro, sem Compose) com seus testes.
 - **11b** (depende de 11a): `scenes/CompararViagensView.kt`, rota `comparar_viagens`, botão "Comparar" em `ViagensView`,
   descrições de acessibilidade, testes Compose.
 - **11c** (depende de 11a, paralela à 11b): sugestão com "Usar" em `NewCicloView`, com os testes da §2.4.
