@@ -78,6 +78,7 @@ class PerfilViewModelTest {
             lerRefreshTokenParaRevogar = { cofre.refreshToken },
             descartarTokensEmMemoria = {},
             revogarSessaoNoServidor = { revogadas.add(it) },
+            exclusoes = br.com.softspend.app.services.ExclusoesPendentesEmMemoria(),
             registrar = {},
             // O escopo do serviço: o mesmo relógio do teste, mas não o da tela.
             escopo = CoroutineScope(StandardTestDispatcher(scheduler)),

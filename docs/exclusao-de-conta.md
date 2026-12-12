@@ -43,14 +43,37 @@ preferências, resumo do widget). O desenho vale igual para Android e iOS.
 5. **O marcador só sai quando tudo saiu.** `ApagarDadosLocais` lança se
    qualquer parte falhou (banco, preferências que não gravaram, segredo que
    ficou no cofre, notas, fila, quarentenas, resumo do widget); aí o
-   marcador fica para a próxima vez.
+   marcador fica para a próxima vez. A única outra saída é a regra 6.
+6. **"Conta existe" pelo refresh (revisão de 12/12).** Se o DELETE não
+   chegou ao servidor e a resposta se perdeu, o marcador não confirmado
+   ficava para sempre: semanas depois, o refresh vencido ou o "Sair"
+   disparavam a limpeza e apagavam tudo, inclusive gastos ainda não
+   enviados. Agora um `/auth/refresh` com 2xx prova que a conta existe:
+   - o `NetworkManager` chama `aoRenovar(iniciadoEm)` quando a renovação dá
+     2xx e o par novo é da sessão do cofre; `iniciadoEm` é o relógio
+     monotônico (o mesmo do `AuthService`) lido antes da 1ª tentativa;
+   - o `AuthService.renovacaoConfirmouConta` tira o marcador **não
+     confirmado** da conta logada, e só se nenhum `deleteAccount` está em
+     andamento e a renovação começou depois do fim do último DELETE deste
+     processo — a que cruzou com o DELETE pode ter sido atendida antes de a
+     conta sair, então não vale;
+   - marcador **confirmado** nunca sai por aqui;
+   - o "DELETE em andamento", o fim dele e as gravações do marcador feitas
+     pelo `deleteAccount` ficam numa trava só com essa conferência: a
+     renovação nunca tira um marcador gravado para um DELETE que ainda está
+     fora.
 
 ## Onde mora o marcador
 
 - Android: `noBackupFilesDir/exclusao-de-conta-pendente`
   (`ExclusoesPendentesNoArquivo`), uma linha `<userId>\t<1|0>` por conta,
   gravação atômica. Fora das SharedPreferences, que a própria limpeza apaga,
-  e fora do backup. Sem pendência, o arquivo não existe.
+  e fora do backup. Sem pendência, o arquivo não existe. Linha ilegível não
+  some em silêncio: a leitura devolve as válidas e registra "linha ilegível
+  no marcador" (sem o conteúdo); `marcar` e `remover` regravam a linha como
+  estava.
+- O `AuthService` não tem marcador padrão: o `doAparelho` passa o do arquivo
+  e só os testes usam `ExclusoesPendentesEmMemoria` (nas fontes de teste).
 - iOS: mesmo conteúdo num arquivo em Application Support com
   `isExcludedFromBackup` (não no `UserDefaults`, que a limpeza zera).
 
@@ -60,6 +83,10 @@ Com o marcador não confirmado (resposta perdida), se a pessoa sair da conta
 manualmente, a limpeza roda mesmo que o DELETE não tenha chegado ao
 servidor. Ela pediu para excluir a conta e as lojas exigem que nada fique no
 aparelho: **os gastos ainda não enviados ao servidor se perdem.**
+
+Isso vale enquanto o marcador existe. Desde a regra 6, uma renovação 2xx
+posterior ao DELETE tira o marcador não confirmado (a conta existe): a
+partir daí, sair da conta é um logout comum e não apaga nada.
 
 ## Melhoria futura (não agora)
 
@@ -73,9 +100,15 @@ mesmo sem marcador. Decisão de 11/12: fica para depois.
 - `AuthServiceTest`: marcador antes do DELETE; sem marcador o DELETE não sai;
   4xx tira o marcador; falha na limpeza deixa o pendente e a próxima
   abertura conclui; resposta perdida + logout do 401 apaga tudo; confirmada
-  com o processo morto conclui na abertura; outra conta logada.
+  com o processo morto conclui na abertura; outra conta logada; renovação
+  durante o DELETE ou que começou antes do fim dele não tira o marcador, a
+  que começou depois tira; confirmado e de outra conta nunca saem.
 - `ExclusaoDeContaTest` (Robolectric, servidor de mentira e limpeza de
   verdade): resposta perdida do DELETE seguida de 401 apaga banco, notas,
-  fila, cofre e preferências; banco ocupado deixa o pendente e a reabertura
-  conclui; retomada com outra conta logada.
-- `ExclusoesPendentesNoArquivoTest` e `ApagarDadosLocaisTest`.
+  fila, cofre e preferências; resposta perdida + refresh 2xx depois tira o
+  marcador e o "Sair" seguinte não apaga os gastos pendentes; refresh 2xx
+  que começou antes do fim do DELETE deixa o marcador; confirmado + refresh
+  2xx fica; banco ocupado deixa o pendente e a reabertura conclui; retomada
+  com outra conta logada.
+- `ExclusoesPendentesNoArquivoTest` (linha quebrada vai pro log sem o
+  conteúdo e sobrevive a `marcar` e `remover`) e `ApagarDadosLocaisTest`.

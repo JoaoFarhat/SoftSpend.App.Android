@@ -234,11 +234,17 @@ class ParDeTokensPendente(val refreshToken: String, val accessToken: String) {
  * - [aoDeslogarPorLoginIlegivel]: o cofre não conseguiu ler o login — logout
  *   local com a frase de [APIError.LoginIlegivel], uma vez só.
  * - [registrar]: o log. Só método, caminho, status e tempo: token nunca.
+ * - [aoRenovar]: um `/auth/refresh` respondeu 2xx e o par novo é da sessão
+ *   que está no cofre — prova de que a conta existe (docs/exclusao-de-conta.md).
+ *   Recebe o [relogio] de quando a renovação começou (antes da 1ª tentativa).
+ * - [relogio]: relógio monotônico (nanossegundos), o mesmo do `AuthService`.
  */
 class NetworkManager(
     private val tokens: CofreDeTokens,
     private val aoDeslogar: () -> Unit,
     private val aoDeslogarPorLoginIlegivel: () -> Unit,
+    private val aoRenovar: (iniciadoEm: Long) -> Unit = {},
+    private val relogio: () -> Long = System::nanoTime,
     baseUrl: String = APIConfig.baseUrl,
     internal val cliente: OkHttpClient = clientePadrao(leitura = 8.seconds, total = 8.seconds),
     internal val clienteUpload: OkHttpClient = clientePadrao(leitura = 90.seconds, total = 300.seconds),
@@ -769,6 +775,9 @@ class NetworkManager(
         }
 
         private suspend fun renovarDeFato(refreshToken: String): AuthResponse {
+            // Antes da 1ª tentativa: uma renovação que cruzou com o DELETE da
+            // conta não serve de prova de que ela existe.
+            val iniciadoEm = relogio()
             // Todas as tentativas reenviam este mesmo token.
             val resposta = try {
                 repetindoSeTransitorio(esperasRefresh, dormir = dormir) { refreshAccessToken(refreshToken) }
@@ -782,6 +791,13 @@ class NetworkManager(
             // tokens de A iriam por cima dos de B.
             conferirMesmaSessao(refreshToken)
             gravarParRenovado(ParDeTokensPendente(refreshToken = resposta.refreshToken, accessToken = resposta.accessToken))
+            // A conta desta sessão existe: o servidor acabou de renovar o login
+            // dela. Falha de quem escuta não derruba a renovação.
+            try {
+                aoRenovar(iniciadoEm)
+            } catch (erro: Exception) {
+                registrar("aoRenovar falhou: ${erro::class.simpleName}")
+            }
             return resposta
         }
 

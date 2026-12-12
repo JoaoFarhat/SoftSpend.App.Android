@@ -68,6 +68,8 @@ class AuthServiceTest {
         var falharLimpeza = false
         var naRevogacao: () -> Unit = {}
         var apagarResumo: () -> Unit = {}
+        /** O relógio monotônico do serviço (o fim do DELETE é lido dele). */
+        @Volatile var agora = 0L
 
         /** O escopo do serviço: `Unconfined` roda a limpeza disparada pelo logout na hora. */
         val pai = SupervisorJob()
@@ -94,6 +96,7 @@ class AuthServiceTest {
             apagarDadosDaConta = {
                 if (falharLimpeza) throw IllegalStateException("disco") else dadosDaContaApagados.add(it)
             },
+            relogio = { agora },
         )
     }
 
@@ -525,6 +528,52 @@ class AuthServiceTest {
         assertFalse(auth.autenticado)
         assertEquals(listOf("u1"), b.dadosApagados)
         assertTrue(b.exclusoes.ler().isEmpty())
+    }
+
+    @Test fun renovacaoSoTiraOMarcadorSeComecouDepoisDoFimDoDelete() = runBlocking {
+        val b = bancada()
+        val auth = b.servico()
+        auth.login("u1@x.com", "senha")
+        var marcadorDuranteODelete: List<ExclusaoPendente>? = null
+        b.deletarConta = {
+            b.agora = 10
+            // Renovação com o DELETE ainda fora: não vale, nem começando depois dele.
+            auth.renovacaoConfirmouConta(iniciadoEm = 10)
+            marcadorDuranteODelete = b.exclusoes.ler()
+            b.agora = 20
+            throw SocketTimeoutException("timeout")
+        }
+
+        auth.deleteAccount()
+        assertEquals(listOf(ExclusaoPendente("u1", confirmada = false)), marcadorDuranteODelete)
+        assertEquals(listOf(ExclusaoPendente("u1", confirmada = false)), b.exclusoes.ler())
+
+        // Começou antes do fim do DELETE (ou no mesmo instante): cruzou com ele.
+        auth.renovacaoConfirmouConta(iniciadoEm = 15)
+        auth.renovacaoConfirmouConta(iniciadoEm = 20)
+        assertEquals(listOf(ExclusaoPendente("u1", confirmada = false)), b.exclusoes.ler())
+
+        // Começou depois: a conta existe, o marcador sai e o "Sair" não apaga nada.
+        auth.renovacaoConfirmouConta(iniciadoEm = 21)
+        assertTrue(b.exclusoes.ler().isEmpty())
+        auth.logout()
+        b.esperarSegundoPlano()
+        assertTrue(b.dadosApagados.isEmpty())
+    }
+
+    @Test fun renovacaoNaoTiraMarcadorConfirmadoNemDeOutraConta() = runBlocking {
+        val b = bancada()
+        val auth = b.servico()
+        auth.login("u1@x.com", "senha")
+        b.exclusoes.marcar("u1", confirmada = true)
+        b.exclusoes.marcar("u2", confirmada = false)
+
+        auth.renovacaoConfirmouConta(iniciadoEm = 1)
+
+        assertEquals(
+            listOf(ExclusaoPendente("u1", confirmada = true), ExclusaoPendente("u2", confirmada = false)),
+            b.exclusoes.ler(),
+        )
     }
 
     @Test fun exclusaoConfirmadaComOProcessoMortoAntesDeSairConcluiNaAbertura() = runBlocking {

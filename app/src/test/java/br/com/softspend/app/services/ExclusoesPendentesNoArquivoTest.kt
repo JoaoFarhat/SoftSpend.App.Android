@@ -54,12 +54,39 @@ class ExclusoesPendentesNoArquivoTest {
         assertFalse(arquivo.exists())
     }
 
-    @Test fun linhaEstragadaEIgnorada() {
-        arquivo.writeText("u1\t1\nlixo\n\t0\nu2\t0\n")
+    @Test fun linhaEstragadaFicaDeForaDaLeituraEVaiProLogSemOConteudo() {
+        arquivo.writeText("u1\t1\nlixo-u9\n\t0\nu2\t0\n")
+        val logs = mutableListOf<String>()
         assertEquals(
             listOf(ExclusaoPendente("u1", true), ExclusaoPendente("u2", false)),
-            ExclusoesPendentesNoArquivo(arquivo).ler(),
+            ExclusoesPendentesNoArquivo(arquivo, registrar = { logs += it }).ler(),
         )
+        assertEquals(listOf("linha ilegível no marcador", "linha ilegível no marcador"), logs)
+        assertTrue(logs.none { "u9" in it })
+    }
+
+    @Test fun removerOutroIdMantemALinhaQuebrada() {
+        arquivo.writeText("u1\t0\nlixo-u9\nu2\t1\n")
+        val marcador = ExclusoesPendentesNoArquivo(arquivo, registrar = {})
+
+        marcador.remover("u1")
+
+        assertEquals(listOf(ExclusaoPendente("u2", true)), marcador.ler())
+        assertTrue("lixo-u9" in arquivo.readLines())
+
+        // Sem nenhuma válida, a quebrada segura o arquivo: não some em silêncio.
+        marcador.remover("u2")
+        assertEquals(listOf("lixo-u9"), arquivo.readLines())
+    }
+
+    @Test fun marcarMantemALinhaQuebrada() {
+        arquivo.writeText("lixo-u9\n")
+        val marcador = ExclusoesPendentesNoArquivo(arquivo, registrar = {})
+
+        marcador.marcar("u1", confirmada = false)
+
+        assertEquals(listOf(ExclusaoPendente("u1", false)), marcador.ler())
+        assertEquals(listOf("lixo-u9", "u1\t0"), arquivo.readLines())
     }
 
     @Test fun naoGravouLanca() {
