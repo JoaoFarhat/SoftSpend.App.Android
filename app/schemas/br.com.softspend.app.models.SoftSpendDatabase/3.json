@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 3,
-    "identityHash": "IDENTITY_HASH_PLACEHOLDER",
+    "identityHash": "b8e42dc4a2a7b7ff8ad12f37881beed2",
     "entities": [
       {
         "tableName": "ciclo",
@@ -504,7 +504,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'IDENTITY_HASH_PLACEHOLDER')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'b8e42dc4a2a7b7ff8ad12f37881beed2')"
     ]
   }
 }

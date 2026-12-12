@@ -389,7 +389,8 @@ forma equivalente. **Cada caso abaixo é obrigatório**; o Devin pode acrescenta
 - mudança futura: teste de `Migration` de exemplo com o schema exportado (o mesmo padrão do `bancoV1AbreNoV2SemPerderPendentes`);
 - erro de abertura por espaço (`SQLiteFullException`, `ENOSPC` direto e via `cause`) → em memória, arquivos intocados (`arquivoSemEspaco`, `sqliteCheio`, `enospc`, `espacoEmErroSubjacente`);
 - outro erro → arquivos movidos para a quarentena (`bancoIncompativelMoveParaQuarentena`, `erroQualquerMoveParaQuarentena`);
-- em memória: não grava e não tira da fila (`semEspacoNaoGravaNemTiraDaFila`, `comEspacoGravaETiraDaFila`);
+- em memória: as portas de gravação recusam antes de perder dado (`ErroSemEspaco` no `RepositorioViagens`,
+  `ErroCompraSemViagem.SemEspaco` no `ViagemDoDia`);
 - quarentena: mesmo carimbo gera dois nomes (`mesmoCarimboGeraDoisNomesDiferentes`), poda fica nas 5 mais novas (`podaMantemSoOsCincoMaisNovos`, `podaSemExcessoNaoApagaNada`), carimbo em UTC (`carimboEhUtcIndependenteDoFusoDoAparelho`), carimbos crescentes ordenam pelo nome (`carimbosDeDatasCrescentesOrdenamPeloNome`).
 
 ### 8.2 Apagar dados locais (`ApagarDadosLocaisTests`)

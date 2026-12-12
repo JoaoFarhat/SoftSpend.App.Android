@@ -8,7 +8,6 @@ import android.system.OsConstants
 import android.util.Log
 import androidx.annotation.VisibleForTesting
 import androidx.room.Room
-import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
@@ -24,11 +23,10 @@ import java.util.UUID
  * O banco único do app, o `BancoLocal.swift` do iOS (docs/sync-android.md §2.7).
  *
  * - Abre **uma vez só** ([abertura]) e um erro de abertura nunca apaga dado.
- * - **Falta de espaço** ([acaoAposFalhaDeAbertura]): nenhum arquivo é tocado,
- *   o banco abre **só em memória** ([Abertura.semEspacoNoDisco]) e o app avisa
- *   [AVISO_SEM_ESPACO]. Em memória nada é gravado ([Abertura.gravar] recusa):
- *   ao liberar espaço e reabrir, o banco de verdade volta intacto, inclusive o
- *   que ainda não subiu.
+ * - **Falta de espaço** ([acaoAposFalhaDeAbertura]): nenhum arquivo é tocado e
+ *   o banco abre **só em memória** ([Abertura.semEspacoNoDisco]). Ao liberar
+ *   espaço e reabrir, o banco de verdade volta intacto, inclusive o que ainda
+ *   não subiu.
  * - **Qualquer outro erro** (migração impossível, corrupção): `softspend.db`,
  *   `-wal` e `-shm` vão para `filesDir/softspend-backup-<yyyyMMdd-HHmmss UTC>/`
  *   (nunca apaga) e um banco novo é criado. O que já estava sincronizado volta
@@ -39,9 +37,6 @@ object BancoLocal {
     const val NOME_ARQUIVO = "softspend.db"
     const val PREFIXO_BACKUP = "softspend-backup-"
     const val MAXIMO_BACKUPS = 5
-
-    /** O `avisoSemEspaco` do iOS, com "celular" no lugar de "iPhone". */
-    const val AVISO_SEM_ESPACO = "Sem espaço no celular; libere espaço e abra de novo"
 
     private const val TAG = "BancoLocal"
 
@@ -60,21 +55,7 @@ object BancoLocal {
         val semEspacoNoDisco: Boolean,
         /** A pasta para onde o banco antigo foi movido, se esta abertura fez quarentena. */
         val pastaDeBackup: File?,
-    ) {
-        /**
-         * Toda escrita do app passa por aqui: recusa com [SemEspacoNoDisco]
-         * **antes** de gravar quando o banco é só em memória (gravar ali
-         * perderia o dado ao fechar o app e o "salvo" enganaria a pessoa) e
-         * roda o [bloco] numa transação.
-         */
-        suspend fun <T> gravar(bloco: suspend (SoftSpendDatabase) -> T): T {
-            if (semEspacoNoDisco) throw SemEspacoNoDisco()
-            return banco.withTransaction { bloco(banco) }
-        }
-    }
-
-    /** Escrita recusada porque o banco está só em memória (sem espaço no celular). */
-    class SemEspacoNoDisco : IllegalStateException(AVISO_SEM_ESPACO)
+    )
 
     /** O que fazer quando o banco não abre (o `AcaoFalhaAbertura` do iOS). */
     enum class AcaoFalhaAbertura {

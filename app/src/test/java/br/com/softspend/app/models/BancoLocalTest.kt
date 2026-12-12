@@ -13,7 +13,6 @@ import br.com.softspend.app.models.BancoLocal.AcaoFalhaAbertura.EM_MEMORIA_SEM_E
 import br.com.softspend.app.models.BancoLocal.AcaoFalhaAbertura.QUARENTENA
 import java.io.File
 import java.io.IOException
-import java.math.BigDecimal
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -35,10 +34,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Abertura do banco (docs/sync-android.md §2.7 e §8.1): `FaltaDeEspacoBancoTests`,
- * `LancarSemEspacoTests` e `QuarentenaArquivoTests` do iOS. Os arquivos são os
- * de verdade do Robolectric (`databases/softspend.db` e `filesDir`), novos a
- * cada teste.
+ * Abertura do banco (docs/sync-android.md §2.7 e §8.1): `FaltaDeEspacoBancoTests`
+ * e `QuarentenaArquivoTests` do iOS. Os arquivos são os de verdade do Robolectric
+ * (`databases/softspend.db` e `filesDir`), novos a cada teste.
  */
 @RunWith(RobolectricTestRunner::class)
 // O build roda em Java 17; o SDK 36 do targetSdk pediria Java 21 no Robolectric.
@@ -111,11 +109,6 @@ class BancoLocalTest {
         val b = RuntimeException("b", a)
         a.initCause(b)
         assertEquals(QUARENTENA, BancoLocal.acaoAposFalhaDeAbertura(a))
-    }
-
-    @Test fun textoDoAviso() {
-        assertEquals("Sem espaço no celular; libere espaço e abra de novo", BancoLocal.AVISO_SEM_ESPACO)
-        assertEquals(BancoLocal.AVISO_SEM_ESPACO, BancoLocal.SemEspacoNoDisco().message)
     }
 
     // MARK: - Abertura de verdade
@@ -246,49 +239,6 @@ class BancoLocalTest {
             velhos.drop(2).map { it.name } + abertura.pastaDeBackup!!.name,
             backups(),
         )
-    }
-
-    // MARK: - Em memória não grava (`LancarSemEspacoTests`)
-
-    /**
-     * Sem espaço: a escrita é recusada **antes** de gravar — nada entra no
-     * banco e o gasto que esperava na fila de envio continua `pending`
-     * (gravar em memória perderia os dois ao fechar o app).
-     */
-    @Test fun semEspacoNaoGravaNemTiraDaFila() = runTest {
-        val abertura = abrir(abrirNoArquivo = { throw SQLiteFullException("database or disk is full") })
-        val viagem = abertura.banco.semearViagem("u1")
-        val novo = GastosDia(diaId = viagem.dia.id, valor = BigDecimal("30"), titulo = "Padaria", categoria = Categoria.OUTROS)
-
-        try {
-            abertura.gravar { banco ->
-                banco.gastoDao().inserir(novo, "u1")
-                banco.gastoDao().atualizar(viagem.gasto.copy(syncStatusRaw = SyncStatus.SYNCED.valor), "u1")
-            }
-            fail("devia recusar")
-        } catch (e: BancoLocal.SemEspacoNoDisco) {
-            assertEquals(BancoLocal.AVISO_SEM_ESPACO, e.message)
-        }
-
-        assertNull(abertura.banco.gastoDao().buscar(novo.id, "u1"))
-        assertEquals(SyncStatus.PENDING, abertura.banco.gastoDao().buscar(viagem.gasto.id, "u1")!!.syncStatus)
-        assertEquals(1, abertura.banco.contar("gasto"))
-    }
-
-    /** Com espaço (o caso de sempre): grava e tira da fila, numa transação. */
-    @Test fun comEspacoGravaETiraDaFila() = runTest {
-        val abertura = abrir()
-        val viagem = abertura.banco.semearViagem("u1")
-        val novo = GastosDia(diaId = viagem.dia.id, valor = BigDecimal("30"), titulo = "Padaria", categoria = Categoria.OUTROS)
-
-        abertura.gravar { banco ->
-            banco.gastoDao().inserir(novo, "u1")
-            banco.gastoDao().atualizar(viagem.gasto.copy(syncStatusRaw = SyncStatus.SYNCED.valor), "u1")
-        }
-
-        assertNotNull(abertura.banco.gastoDao().buscar(novo.id, "u1"))
-        assertEquals(SyncStatus.SYNCED, abertura.banco.gastoDao().buscar(viagem.gasto.id, "u1")!!.syncStatus)
-        assertEquals(2, abertura.banco.contar("gasto"))
     }
 
     // MARK: - Nome e poda das pastas (`QuarentenaArquivoTests`)

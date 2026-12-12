@@ -36,8 +36,8 @@ Implementa o §2 de `docs/sync-android.md`. Referência: `Models/SoftSpendSchema
 - Escrita dos DAOs confere o dono dentro da transação e devolve `false` sem gravar se a linha ou o pai é de outra conta.
 - `BancoLocal` usa uma fábrica do SQLite que **não apaga** o arquivo corrompido (o padrão do Android apaga e cria um vazio);
   o arquivo vai inteiro para a quarentena. Junto com `-wal` e `-shm`, um `-journal` que sobrar também vai.
-- `BancoLocal.Abertura.gravar { }` recusa a escrita com `SemEspacoNoDisco` quando o banco está só em memória. É o
-  equivalente Android do `semEspacoNaoGravaNemTiraDaFila` do iOS (lá a "fila" é a do Apple Pay, que não existe aqui).
+- A recusa de escrita com o banco só em memória fica nas portas de gravação: o `ErroSemEspaco` do
+  `RepositorioViagens` e o `ErroCompraSemViagem.SemEspaco` do `ViagemDoDia`.
 
 ## Teste de migração (§9.3)
 
