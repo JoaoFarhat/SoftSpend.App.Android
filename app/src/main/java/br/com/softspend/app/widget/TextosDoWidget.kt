@@ -24,6 +24,7 @@ data class TextosDoWidget(
     val passouDaDiaria: Boolean,
     /** A frase completa lida pelo leitor de tela (o widget inteiro). */
     val descricao: String,
+    val ehAvisoDePrivacidade: Boolean = false,
 )
 
 /**
@@ -45,6 +46,7 @@ fun textosDoWidgetComBloqueio(
         gastoHoje = null,
         passouDaDiaria = false,
         descricao = "$NOME_APP. $ABRA_PARA_VER.",
+        ehAvisoDePrivacidade = true,
     )
 }
 
@@ -118,6 +120,12 @@ fun textosDoWidget(
 internal fun diasPorExtenso(n: Int): String = if (n == 1) "1 dia" else "$n dias"
 
 private fun frase(cidade: String?, resto: String): String = if (cidade == null) resto else "$cidade. $resto"
+
+internal fun quebrarAvisoDePrivacidade(texto: String): String {
+    val partes = texto.split(' ')
+    if (partes.size < 4) return texto
+    return partes.dropLast(2).joinToString(" ") + "\n" + partes.takeLast(2).joinToString(" ")
+}
 
 private const val NOME_APP = "SoftSpend"
 internal const val ABRA_PARA_VER = "Abra o app para ver"
