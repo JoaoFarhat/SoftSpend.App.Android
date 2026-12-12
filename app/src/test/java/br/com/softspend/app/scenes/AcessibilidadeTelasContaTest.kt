@@ -86,6 +86,7 @@ class AcessibilidadeTelasContaTest {
             lerRefreshTokenParaRevogar = { null },
             descartarTokensEmMemoria = {},
             revogarSessaoNoServidor = {},
+            exclusoes = br.com.softspend.app.services.ExclusoesPendentesEmMemoria(),
             registrar = {},
         )
         runBlocking { auth.login("u1@x.com", "senha") }

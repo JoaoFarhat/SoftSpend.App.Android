@@ -144,9 +144,10 @@ class AuthService(
     /**
      * O marcador "apagar dados de <userId> pendente" (docs/exclusao-de-conta.md):
      * gravado antes do `DELETE /auth/conta`, só sai quando a limpeza local
-     * terminou sem falha. No aparelho é um arquivo em `noBackupFilesDir`.
+     * terminou sem falha. No aparelho é um arquivo em `noBackupFilesDir`
+     * ([ExclusoesPendentesNoArquivo]); só os testes passam a versão em memória.
      */
-    private val exclusoes: ExclusoesPendentes = ExclusoesPendentesEmMemoria(),
+    private val exclusoes: ExclusoesPendentes,
     /**
      * A limpeza retomada com OUTRA conta já logada no aparelho: só as partes
      * da conta excluída (`ApagarDadosLocais.apagar(somenteDaConta = true)`) —
@@ -155,10 +156,28 @@ class AuthService(
     private val apagarDadosDaConta: suspend (String) -> Unit = {
         throw IllegalStateException("Limpeza só da conta não configurada.")
     },
+    /** Relógio monotônico (nanossegundos), o mesmo do `NetworkManager`: compara
+     *  o começo de uma renovação com o fim do último `DELETE /auth/conta`. */
+    private val relogio: () -> Long = System::nanoTime,
 ) {
     /** Uma limpeza de conta por vez, e nunca no meio da gravação de um login
      *  novo (a limpeza completa apaga o cofre e as preferências). */
     private val travaDaLimpeza = Mutex()
+
+    /**
+     * Protege o marcador contra a renovação ([renovacaoConfirmouConta]): o
+     * "DELETE em andamento" e as gravações do marcador feitas pelo
+     * [deleteAccount] acontecem dentro dela, então a renovação nunca tira um
+     * marcador que acabou de ser gravado para um DELETE que ainda está fora.
+     */
+    private val travaDoMarcador = Any()
+
+    /** Quantos `DELETE /auth/conta` estão fora agora (protegido por [travaDoMarcador]). */
+    private var deletesEmAndamento = 0
+
+    /** Quando ([relogio]) terminou o último `DELETE /auth/conta` deste processo
+     *  (protegido por [travaDoMarcador]); `null` se nenhum saiu. */
+    private var fimDoUltimoDelete: Long? = null
 
     private val _estado = MutableStateFlow(EstadoAutenticacao())
     val estado: StateFlow<EstadoAutenticacao> = _estado.asStateFlow()
@@ -298,7 +317,9 @@ class AuthService(
      *    o marcador sai e a sessão continua com a frase na tela;
      * 4. a resposta se perdeu (rede, timeout, 5xx do proxy): o marcador fica,
      *    não confirmado — se a conta saiu mesmo, o próximo pedido dá 401, o
-     *    refresh é recusado e o [logout] desse caminho apaga tudo.
+     *    refresh é recusado e o [logout] desse caminho apaga tudo; se a conta
+     *    continua existindo, o próximo refresh 2xx que começou depois do fim
+     *    do DELETE tira o marcador ([renovacaoConfirmouConta]).
      */
     suspend fun deleteAccount() {
         _estado.update { it.copy(carregando = true) }
@@ -309,10 +330,15 @@ class AuthService(
             // não foi repovoado (o app acordado por uma ação externa).
             val userId = idDaContaLogada()
                 ?: throw IllegalStateException("Sem conta para excluir.")
-            exclusoes.marcar(userId, confirmada = false)
+            synchronized(travaDoMarcador) {
+                exclusoes.marcar(userId, confirmada = false)
+                deletesEmAndamento++
+            }
 
+            var servidorApagou = false
             try {
                 deletarContaNoServidor()
+                servidorApagou = true
             } catch (erro: Throwable) {
                 if (servidorRecusouAExclusao(erro)) {
                     try {
@@ -322,14 +348,23 @@ class AuthService(
                     }
                 }
                 throw erro
-            }
-
-            try {
-                exclusoes.marcar(userId, confirmada = true)
-            } catch (erro: Exception) {
-                // Fica o não confirmado: com a sessão encerrada logo abaixo, a
-                // limpeza roda do mesmo jeito.
-                registrar("Falha ao confirmar o marcador da exclusão: ${erro::class.simpleName}")
+            } finally {
+                // Fim do DELETE: uma renovação só prova que a conta existe se
+                // começou depois daqui. A confirmação vai na mesma trava — a
+                // renovação nunca vê o "acabou" antes do "confirmado".
+                synchronized(travaDoMarcador) {
+                    deletesEmAndamento--
+                    fimDoUltimoDelete = relogio()
+                    if (servidorApagou) {
+                        try {
+                            exclusoes.marcar(userId, confirmada = true)
+                        } catch (erro: Exception) {
+                            // Fica o não confirmado: com a sessão encerrada logo
+                            // abaixo, a limpeza roda do mesmo jeito.
+                            registrar("Falha ao confirmar o marcador da exclusão: ${erro::class.simpleName}")
+                        }
+                    }
+                }
             }
 
             // A sessão sai antes da limpeza: o sync e as telas param de
@@ -366,12 +401,43 @@ class AuthService(
     fun retomarExclusoesPendentes(): Job = escopo.launch { concluirExclusoesPendentes() }
 
     /**
+     * O `aoRenovar` do `NetworkManager`: um `/auth/refresh` da sessão logada
+     * respondeu 2xx — a conta existe no servidor. Se ela tem um marcador NÃO
+     * confirmado (a resposta do DELETE se perdeu e o DELETE, na verdade, não
+     * chegou), o marcador sai: sem isso, a próxima saída de sessão apagaria
+     * tudo do aparelho, inclusive gastos ainda não enviados.
+     *
+     * Só vale se nenhum [deleteAccount] está em andamento e a renovação
+     * começou ([iniciadoEm], do mesmo [relogio]) depois do fim do último
+     * DELETE: uma renovação que cruzou com o DELETE pode ter sido atendida
+     * antes de a conta sair. Marcador confirmado nunca sai por aqui.
+     */
+    fun renovacaoConfirmouConta(iniciadoEm: Long) {
+        val userId = idDaContaLogada() ?: return
+        synchronized(travaDoMarcador) {
+            if (deletesEmAndamento > 0) return
+            // Diferença, não `>`: é como se comparam leituras do `nanoTime`.
+            val fim = fimDoUltimoDelete
+            if (fim != null && iniciadoEm - fim <= 0) return
+            try {
+                val pendente = exclusoes.ler().firstOrNull { it.userId == userId } ?: return
+                if (pendente.confirmada) return
+                exclusoes.remover(userId)
+                registrar("Renovação confirmou a conta: exclusão não confirmada cancelada")
+            } catch (erro: Exception) {
+                registrar("Falha ao tirar o marcador após a renovação: ${erro::class.simpleName}")
+            }
+        }
+    }
+
+    /**
      * Conclui as exclusões de conta pendentes ([ExclusoesPendentes]). Para
      * cada uma:
      *
      * - a conta ainda é a logada e a exclusão não foi confirmada: espera — a
      *   conta pode existir (o DELETE não chegou); se não existe, o próximo
-     *   pedido derruba a sessão e a saída volta aqui;
+     *   pedido derruba a sessão e a saída volta aqui; se existe, o próximo
+     *   refresh 2xx tira o marcador ([renovacaoConfirmouConta]);
      * - a conta ainda é a logada e a exclusão foi confirmada (o processo
      *   morreu entre o DELETE e a saída): encerra a sessão e apaga tudo;
      * - ninguém logado: apaga tudo ([apagarDadosLocais]);
@@ -533,11 +599,17 @@ class AuthService(
             val escopo = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
             val cofre = CofreKeystore(contexto)
             val tokens = CofreDeTokensNoCofre(cofre)
+            // Um relógio só para os dois: o começo da renovação e o fim do DELETE.
+            val relogio: () -> Long = System::nanoTime
             lateinit var auth: AuthService
             val rede = NetworkManager(
                 tokens = tokens,
                 aoDeslogar = { escopo.launch { auth.logout(revogandoNoServidor = false) } },
                 aoDeslogarPorLoginIlegivel = { escopo.launch { auth.logoutPorLoginIlegivel() } },
+                // Na thread da renovação, na hora: a comparação com o fim do
+                // DELETE usa o momento em que ela começou, não o de agora.
+                aoRenovar = { iniciadoEm -> auth.renovacaoConfirmouConta(iniciadoEm) },
+                relogio = relogio,
             )
             auth = AuthService(
                 usuario = UsuarioSalvo(contexto),
@@ -583,6 +655,7 @@ class AuthService(
                     escopo.launch { runCatching { avisadorDoWidget.avisar() } }
                 },
                 desligarBloqueio = desligarBloqueio,
+                relogio = relogio,
             )
             return auth
         }

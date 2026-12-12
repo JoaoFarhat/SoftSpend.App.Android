@@ -93,6 +93,7 @@ class PerfilViewTest {
             lerRefreshTokenParaRevogar = { cofre.refreshToken },
             descartarTokensEmMemoria = {},
             revogarSessaoNoServidor = { revogadas.add(it) },
+            exclusoes = br.com.softspend.app.services.ExclusoesPendentesEmMemoria(),
             registrar = {},
         )
     }

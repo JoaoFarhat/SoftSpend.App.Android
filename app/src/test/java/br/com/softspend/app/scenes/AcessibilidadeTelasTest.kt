@@ -120,6 +120,7 @@ class AcessibilidadeTelasTest {
         lerRefreshTokenParaRevogar = { null },
         descartarTokensEmMemoria = {},
         revogarSessaoNoServidor = {},
+        exclusoes = br.com.softspend.app.services.ExclusoesPendentesEmMemoria(),
         registrar = {},
     )
 
