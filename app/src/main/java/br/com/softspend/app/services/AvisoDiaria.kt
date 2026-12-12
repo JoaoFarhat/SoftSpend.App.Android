@@ -70,6 +70,18 @@ sealed class AvisoDiaria {
         )
     }
 
+    /** Título e texto com o bloqueio do app ligado: sem valor em reais nem cidade. */
+    fun conteudoSemValores(): ConteudoAviso = when (this) {
+        is OitentaPorCento -> ConteudoAviso(
+            titulo = "Você usou 80% da diária de hoje",
+            corpo = "Abra o SoftSpend para ver quanto ainda dá para gastar.",
+        )
+        is Passou -> ConteudoAviso(
+            titulo = "Você passou da diária de hoje",
+            corpo = "Abra o SoftSpend para ver os detalhes.",
+        )
+    }
+
     companion object {
         /** Preferência "Avisos de diária" (ausente = ligada). */
         const val CHAVE_ATIVOS = "avisosDiariaAtivos"
@@ -129,7 +141,6 @@ sealed class AvisoDiaria {
 data class ConteudoAviso(val titulo: String, val corpo: String) {
     companion object {
         const val TITULO_SEM_VALORES = "Aviso de diária"
-        val SEM_VALORES = ConteudoAviso(TITULO_SEM_VALORES, "")
     }
 }
 
@@ -232,11 +243,15 @@ class AvisosDeDiaria(
         val passou = avisos.filterIsInstance<AvisoDiaria.Passou>()
         val enviar: List<AvisoDiaria> = if (passou.isNotEmpty()) passou else avisos
         val cidade = nomeCidade(viagem.titulo)
-        val notificacoes = enviar.map { it.chave to it.conteudo(cidade, resumo.diaria) }
-        return escopo.launch { entregar(notificacoes, podePedirPermissao) }
+        return escopo.launch { entregar(enviar, cidade, resumo.diaria, podePedirPermissao) }
     }
 
-    private suspend fun entregar(notificacoes: List<Pair<String, ConteudoAviso>>, podePedirPermissao: Boolean) {
+    private suspend fun entregar(
+        avisos: List<AvisoDiaria>,
+        cidade: String,
+        diaria: BigDecimal,
+        podePedirPermissao: Boolean,
+    ) {
         if (!permissao.permitida()) {
             // Pede uma vez só, só no Android 13+ e nunca no registro rápido.
             if (!podePedirPermissao || permissao.versaoSdk < API_PEDIDO || guarda.permissaoPedida) return
@@ -253,8 +268,13 @@ class AvisosDeDiaria(
             if (!permitiu) return
         }
         val esconderValores = bloqueioAtivo()
-        for ((chave, conteudo) in notificacoes) {
-            notificador.notificar(chave, if (esconderValores) ConteudoAviso.SEM_VALORES else conteudo)
+        for (aviso in avisos) {
+            val conteudo = if (esconderValores) {
+                aviso.conteudoSemValores()
+            } else {
+                aviso.conteudo(cidade, diaria)
+            }
+            notificador.notificar(aviso.chave, conteudo)
         }
     }
 
