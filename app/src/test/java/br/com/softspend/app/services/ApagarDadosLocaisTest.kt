@@ -240,6 +240,124 @@ class ApagarDadosLocaisTest {
         assertTrue(corrompidoSemCarimbo.exists())
     }
 
+    /** Várias quarentenas (inclusive a de nome com UUID e a com subpasta): saem todas. */
+    @Test fun apagaTodasAsCopiasDeQuarentena() = runTest {
+        val backups = listOf("20261201-000000", "20261201-000000-1a2b3c4d", "20261203-101010").map { carimbo ->
+            File(contexto.filesDir, "${BancoLocal.PREFIXO_BACKUP}$carimbo").apply {
+                mkdirs()
+                listOf("", "-wal", "-shm").forEach { File(this, BancoLocal.NOME_ARQUIVO + it).writeText("gastos") }
+                File(this, "sub").mkdirs()
+                File(this, "sub/extra").writeText("gastos")
+            }
+        }
+        val corrompidos = (1..QuarentenaArquivo.MAXIMO_GUARDADAS).map { i ->
+            File(
+                contexto.noBackupFilesDir,
+                "${ComprasAguardandoViagem.NOME_ARQUIVO}.corrompido-2026120$i-000000-abc1234$i",
+            ).apply { writeText("fila") }
+        }
+
+        ApagarDadosLocais.apagar("u1", contexto, CofreEmMemoria()) { aberturaNoArquivo() }
+
+        backups.forEach { assertFalse(it.name, it.exists()) }
+        corrompidos.forEach { assertFalse(it.name, it.exists()) }
+    }
+
+    /**
+     * Pasta de backup que não sai é falha crítica: sobe no fim, depois de o
+     * resto (preferências, cofre, corrompidos da fila) ter saído — e a
+     * exclusão fica pendente para tentar de novo.
+     */
+    @Test fun falhaNaQuarentenaDoBancoChegaAoFim() = runTest {
+        val cofre = CofreEmMemoria()
+        cofre.gravar("refresh_token", "r".encodeToByteArray())
+        contexto.getSharedPreferences("usuario", Context.MODE_PRIVATE)
+            .edit().putString(GuardaUsuarioSalvo.CHAVE, """{"id":"u1"}""").commit()
+        val backup = File(contexto.filesDir, "${BancoLocal.PREFIXO_BACKUP}20261201-000000").apply { mkdirs() }
+        File(backup, BancoLocal.NOME_ARQUIVO).writeText("gastos")
+        val corrompido = File(
+            contexto.noBackupFilesDir,
+            "${ComprasAguardandoViagem.NOME_ARQUIVO}.corrompido-20261201-000000-abc12345",
+        ).apply { writeText("fila") }
+
+        try {
+            ApagarDadosLocais.apagar(
+                "u1", contexto, cofre,
+                banco = { aberturaNoArquivo() },
+                apagarCopiaDeQuarentena = { copia ->
+                    if (copia.name.startsWith(BancoLocal.PREFIXO_BACKUP)) false else copia.deleteRecursively()
+                },
+            )
+            fail("a falha da quarentena do banco tinha que subir")
+        } catch (e: IllegalStateException) {
+            assertEquals("Pastas de backup que não saíram: ${backup.name}", e.message)
+        }
+
+        assertTrue(backup.exists())
+        assertFalse(corrompido.exists())
+        assertEquals(emptyList<String>(), cofre.nomes())
+        assertNull(
+            contexto.getSharedPreferences("usuario", Context.MODE_PRIVATE)
+                .getString(GuardaUsuarioSalvo.CHAVE, null),
+        )
+    }
+
+    /** Cópia corrompida da fila que não sai também é falha crítica e sobe no fim. */
+    @Test fun falhaNosCorrompidosDaFilaChegaAoFim() = runTest {
+        val backup = File(contexto.filesDir, "${BancoLocal.PREFIXO_BACKUP}20261201-000000").apply { mkdirs() }
+        val corrompido = File(
+            contexto.noBackupFilesDir,
+            "${ComprasAguardandoViagem.NOME_ARQUIVO}.corrompido-20261201-000000-abc12345",
+        ).apply { writeText("fila") }
+
+        try {
+            ApagarDadosLocais.apagar(
+                "u1", contexto, CofreEmMemoria(),
+                banco = { aberturaNoArquivo() },
+                apagarCopiaDeQuarentena = { copia ->
+                    if (copia.name.contains(".corrompido-")) false else copia.deleteRecursively()
+                },
+            )
+            fail("a falha dos corrompidos da fila tinha que subir")
+        } catch (e: IllegalStateException) {
+            assertEquals("Cópias corrompidas da fila que não saíram: ${corrompido.name}", e.message)
+        }
+
+        assertTrue(corrompido.exists())
+        assertFalse(backup.exists())
+    }
+
+    /** Limpeza retomada com outra conta logada: as quarentenas (que misturam usuários) saem também. */
+    @Test fun somenteDaContaTambemApagaAsQuarentenas() = runTest {
+        val backup = File(contexto.filesDir, "${BancoLocal.PREFIXO_BACKUP}20261201-000000").apply { mkdirs() }
+        File(backup, BancoLocal.NOME_ARQUIVO).writeText("gastos")
+        val corrompido = File(
+            contexto.noBackupFilesDir,
+            "${ComprasAguardandoViagem.NOME_ARQUIVO}.corrompido-20261201-000000-abc12345",
+        ).apply { writeText("fila") }
+
+        ApagarDadosLocais.apagar("u1", contexto, CofreEmMemoria(), somenteDaConta = true) { aberturaNoArquivo() }
+
+        assertFalse(backup.exists())
+        assertFalse(corrompido.exists())
+    }
+
+    /** Com outra conta logada, a falha na quarentena sobe do mesmo jeito. */
+    @Test fun somenteDaContaFalhaNaQuarentenaChegaAoFim() = runTest {
+        File(contexto.filesDir, "${BancoLocal.PREFIXO_BACKUP}20261201-000000").mkdirs()
+
+        try {
+            ApagarDadosLocais.apagar(
+                "u1", contexto, CofreEmMemoria(),
+                somenteDaConta = true,
+                apagarCopiaDeQuarentena = { false },
+            ) { aberturaNoArquivo() }
+            fail("a falha da quarentena tinha que subir")
+        } catch (e: IllegalStateException) {
+            assertTrue(e.message!!.startsWith("Pastas de backup que não saíram"))
+        }
+    }
+
     /** Falha ao apagar as notas sobe no fim — depois de tudo o mais ter rodado. */
     @Test fun falhaDasNotasChegaAoFim() = runTest {
         val cofre = CofreEmMemoria()

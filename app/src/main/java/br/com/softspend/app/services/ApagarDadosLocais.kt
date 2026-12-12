@@ -75,6 +75,8 @@ object ApagarDadosLocais {
      * [apagarNotasDoUsuario] e [removerComprasDoUsuario] entram por parâmetro
      * para o teste simular a falha sem depender de permissão do sistema de
      * arquivos; em produção são os pontos únicos das notas e da fila.
+     * [apagarCopiaDeQuarentena] idem, para cada cópia de quarentena (pasta
+     * `softspend-backup-*` ou arquivo `.corrompido-*`): devolve se saiu.
      */
     suspend fun apagar(
         userId: String,
@@ -82,6 +84,7 @@ object ApagarDadosLocais {
         cofre: Cofre,
         apagarNotasDoUsuario: (File, String) -> Boolean = { raiz, id -> NotasCifradas.apagarDoUsuario(raiz, id) },
         removerComprasDoUsuario: (File, String) -> Boolean = { raiz, id -> ComprasAguardandoViagem.removerDoUsuario(raiz, id) },
+        apagarCopiaDeQuarentena: (File) -> Boolean = { it.deleteRecursively() },
         apagarResumoDoWidget: (File) -> Boolean = { arquivo -> PainelHoje.apagar(arquivo) },
         avisadorDoWidget: AvisadorDoWidget = AvisadorDoWidget.Nenhum,
         somenteDaConta: Boolean = false,
@@ -103,7 +106,8 @@ object ApagarDadosLocais {
         }
         if (somenteDaConta) {
             val falhaNosArquivos = apagarArquivos(
-                contexto, userId, apagarNotasDoUsuario, removerComprasDoUsuario, incluirCamera = false,
+                contexto, userId, apagarNotasDoUsuario, removerComprasDoUsuario, apagarCopiaDeQuarentena,
+                incluirCamera = false,
             )
             (falhaNoBanco ?: falhaNosArquivos)?.let { throw it }
             return
@@ -111,7 +115,9 @@ object ApagarDadosLocais {
         val falhaNasPreferencias = runCatching { apagarPreferencias(contexto) }.exceptionOrNull()
         val falhaNoCofre = runCatching { apagarCofre(cofre) }.exceptionOrNull()
         val falhaNosRelatorios = runCatching { PastaDeRelatorios.apagarTodos(contexto.cacheDir) }.exceptionOrNull()
-        val falhaNosArquivos = apagarArquivos(contexto, userId, apagarNotasDoUsuario, removerComprasDoUsuario)
+        val falhaNosArquivos = apagarArquivos(
+            contexto, userId, apagarNotasDoUsuario, removerComprasDoUsuario, apagarCopiaDeQuarentena,
+        )
         val falhaNoResumo = apagarResumo(contexto, apagarResumoDoWidget, avisadorDoWidget)
         (falhaNoBanco ?: falhaNasPreferencias ?: falhaNoCofre ?: falhaNosRelatorios ?: falhaNosArquivos ?: falhaNoResumo)
             ?.let { throw it }
@@ -165,6 +171,7 @@ object ApagarDadosLocais {
         userId: String,
         apagarNotasDoUsuario: (File, String) -> Boolean,
         removerComprasDoUsuario: (File, String) -> Boolean,
+        apagarCopiaDeQuarentena: (File) -> Boolean,
         incluirCamera: Boolean = true,
     ): Throwable? {
         var falha: Throwable? = null
@@ -183,8 +190,8 @@ object ApagarDadosLocais {
         runCatching {
             check(removerComprasDoUsuario(contexto.noBackupFilesDir, userId)) { "A fila sem viagem não saiu." }
         }.onFailure(::registrar)
-        runCatching { apagarQuarentenaDoBanco(contexto.filesDir) }.onFailure(::registrar)
-        runCatching { apagarCorrompidosDaFila(contexto.noBackupFilesDir) }.onFailure(::registrar)
+        runCatching { apagarQuarentenaDoBanco(contexto.filesDir, apagarCopiaDeQuarentena) }.onFailure(::registrar)
+        runCatching { apagarCorrompidosDaFila(contexto.noBackupFilesDir, apagarCopiaDeQuarentena) }.onFailure(::registrar)
         return falha
     }
 
@@ -193,16 +200,11 @@ object ApagarDadosLocais {
      * do banco inteiro, com gasto de todos os usuários — excluir a conta
      * apaga todas. Uma pasta que não sai conta como falha e sobe no fim.
      */
-    private fun apagarQuarentenaDoBanco(filesDir: File) {
-        val restantes = filesDir.listFiles()
-            ?.filter { it.isDirectory && it.name.startsWith(BancoLocal.PREFIXO_BACKUP) }
-            ?.filter { !it.deleteRecursively() && it.exists() }
-            .orEmpty()
-        if (restantes.isNotEmpty()) {
-            throw IllegalStateException(
-                "Pastas de backup que não saíram: ${restantes.joinToString { it.name }}",
-            )
-        }
+    private fun apagarQuarentenaDoBanco(filesDir: File, apagarCopia: (File) -> Boolean) {
+        val restantes = listarOuFalhar(filesDir)
+            .filter { it.isDirectory && it.name.startsWith(BancoLocal.PREFIXO_BACKUP) }
+            .filter { !apagarCopia(it) && it.exists() }
+        check(restantes.isEmpty()) { "Pastas de backup que não saíram: ${restantes.joinToString { it.name }}" }
     }
 
     /**
@@ -210,17 +212,24 @@ object ApagarDadosLocais {
      * cópias da fila inteira (misturam usuários) com estabelecimento e valor.
      * Um arquivo que não sai conta como falha e sobe no fim.
      */
-    private fun apagarCorrompidosDaFila(noBackupFilesDir: File) {
+    private fun apagarCorrompidosDaFila(noBackupFilesDir: File, apagarCopia: (File) -> Boolean) {
         val prefixo = "${ComprasAguardandoViagem.NOME_ARQUIVO}.corrompido-"
-        val restantes = noBackupFilesDir.listFiles()
-            ?.filter { it.isFile && it.name.startsWith(prefixo) }
-            ?.filter { !it.delete() && it.exists() }
-            .orEmpty()
-        if (restantes.isNotEmpty()) {
-            throw IllegalStateException(
-                "Cópias corrompidas da fila que não saíram: ${restantes.joinToString { it.name }}",
-            )
+        val restantes = listarOuFalhar(noBackupFilesDir)
+            .filter { it.isFile && it.name.startsWith(prefixo) }
+            .filter { !apagarCopia(it) && it.exists() }
+        check(restantes.isEmpty()) {
+            "Cópias corrompidas da fila que não saíram: ${restantes.joinToString { it.name }}"
         }
+    }
+
+    /**
+     * O conteúdo de [pasta]. Pasta que não existe não tem cópia nenhuma
+     * (lista vazia); pasta que existe e não lista (erro de E/S, permissão)
+     * é falha: a limpeza não pode dar por apagada a cópia que não conseguiu ver.
+     */
+    private fun listarOuFalhar(pasta: File): List<File> {
+        if (!pasta.exists()) return emptyList()
+        return checkNotNull(pasta.listFiles()) { "Não deu para listar a pasta ${pasta.name}." }.toList()
     }
 
     /** Todas as SharedPreferences do app, em commit síncrono: exclusão de
