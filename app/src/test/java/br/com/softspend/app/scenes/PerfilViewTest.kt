@@ -164,7 +164,7 @@ class PerfilViewTest {
         val linha = regra.onNode(hasText("Leitura automática (comprovante e fatura)") and isToggleable())
         linha.performScrollTo().assertIsOff()
         regra.onNodeWithText(
-            "Ligada, a foto ou o arquivo (comprovante ou fatura do cartão) é enviado para um serviço de leitura (Google Gemini).",
+            "Ligada, a foto ou o arquivo (comprovante ou fatura do cartão) é enviado para um serviço de leitura (Claude (Anthropic)).",
         ).performScrollTo().assertIsDisplayed()
 
         linha.performClick()

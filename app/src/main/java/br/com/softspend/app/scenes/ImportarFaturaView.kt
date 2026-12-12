@@ -103,7 +103,7 @@ object TextosFatura {
         "viagem e mostra o que falta — nada é criado antes de você tocar em Importar.\n\nPDF protegido por senha " +
         "funciona: o app pede a senha na hora e não a guarda."
     const val AVISO_TITULO = "A fatura passa pela IA"
-    const val AVISO_CORPO = "A fatura vai para o Google Gemini para ler as compras. Pode ter seu nome e endereço. O " +
+    const val AVISO_CORPO = "A fatura vai para o Claude (Anthropic) para ler as compras. Pode ter seu nome e endereço. O " +
         "arquivo não fica guardado no SoftSpend, só as compras que você confirmar. OFX e CSV não vão para a IA."
     const val SENHA_TITULO = "Fatura protegida por senha"
     const val SENHA_CORPO = "Digite a senha do PDF. Ela vai só na requisição — o app não a guarda nem mostra de novo."

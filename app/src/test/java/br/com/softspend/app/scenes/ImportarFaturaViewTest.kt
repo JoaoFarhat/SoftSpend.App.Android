@@ -175,7 +175,7 @@ class ImportarFaturaViewTest {
         desenhar(vm)
 
         regra.onNodeWithText("A fatura passa pela IA").assertIsDisplayed()
-        regra.onNode(hasText("A fatura vai para o Google Gemini", substring = true)).assertExists()
+        regra.onNode(hasText("A fatura vai para o Claude (Anthropic)", substring = true)).assertExists()
         regra.onNodeWithText("Continuar").assertExists()
         regra.onNodeWithText("Agora não").performClick()
         regra.waitForIdle()

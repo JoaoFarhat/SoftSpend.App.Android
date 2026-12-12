@@ -5,8 +5,8 @@ import android.content.SharedPreferences
 import androidx.core.content.edit
 
 /**
- * A resposta da pessoa à leitura automática de comprovante ou fatura (Google
- * Gemini) — o `Consentimento` de `Services/LancamentoGasto.swift` do iOS
+ * A resposta da pessoa à leitura automática de comprovante ou fatura pelo
+ * Claude (Anthropic) — o `Consentimento` de `Services/LancamentoGasto.swift` do iOS
  * (docs/comprovante-android.md §5.4). Exigência da LGPD: sem `true`, a foto ou
  * o arquivo nunca sai para leitura.
  *

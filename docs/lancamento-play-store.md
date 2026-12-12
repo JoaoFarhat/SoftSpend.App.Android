@@ -16,8 +16,8 @@ cita de onde veio. Se uma fase futura mudar o comportamento (Play Billing, entra
 | Viagens, dias e gastos (título, valor, categoria, data) ficam no Room e sobem ao servidor (`softspend.com.br`, HTTPS). | `docs/sync-android.md` |
 | Foto do comprovante: cifrada (AES-256-GCM, chave `softspend.comprovante` no Keystore) em `noBackupFilesDir`; **sobe ao servidor** como anexo do gasto. | `comprovante-android.md` D1, D2, §6 |
 | Leitura **no aparelho** (ML Kit, modelo embutido): a imagem e o texto lidos **não saem do aparelho por causa dessa leitura**. | D3, §5.2 |
-| Leitura **no servidor** (`POST /gastos/extrair`), que repassa ao Google Gemini: **só com o "sim"** do consentimento "Leitura automática". Recusou = só a leitura local. | §5.3, §5.4 |
-| Importar fatura (PDF, OFX, CSV): o arquivo vai ao servidor e, com o aviso aceito, ao Gemini; a senha do PDF nunca em log. | §9 |
+| Leitura **no servidor** (`POST /gastos/extrair`), que repassa ao Claude (Anthropic): **só com o "sim"** do consentimento "Leitura automática". Recusou = só a leitura local. | §5.3, §5.4 |
+| Importar fatura (PDF, OFX, CSV): o arquivo vai ao servidor e, com o aviso aceito, ao Claude (Anthropic); a senha do PDF nunca em log. | §9 |
 | Câmera: permissão `CAMERA` opcional (`uses-feature required="false"`); galeria pelo seletor do sistema, **sem** permissão de armazenamento. | D5 |
 | Notificação local do aviso de diária (`POST_NOTIFICATIONS`, fase 6a); widget com valores (fase 9c). Nada disso sai do aparelho. | `open-finance-e-atalhos-android.md` D2, `paridade-android.md` §3 |
 | Sem anúncios, sem rastreamento, sem SDK de análise ou de falhas (nenhum Firebase/Crashlytics/Analytics em `libs.versions.toml`). | `app/build.gradle.kts` |
@@ -61,11 +61,11 @@ no app, apps instalados, ID de publicidade, dados de pagamento (número de cart�
 
 ### 1.3 Pontos que pedem decisão ou conferência no dia de preencher
 
-- **Gemini é "compartilhar"?** Recomendação: **não marcar compartilhamento**. A Play exclui o repasse a um *prestador de serviço que
-  processa em nome do desenvolvedor* e o envio iniciado pela pessoa com consentimento; o servidor chama o Gemini só com o "sim" e só
+- **Anthropic é "compartilhar"?** Recomendação: **não marcar compartilhamento**. A Play exclui o repasse a um *prestador de serviço que
+  processa em nome do desenvolvedor* e o envio iniciado pela pessoa com consentimento; o servidor chama o Claude (Anthropic) só com o "sim" e só
   para ler o gasto (política §3 do iOS: serviço pago, sem treino). O risco do contrário é uma revisão mais rígida; o risco de marcar
-  sem precisar é só texto a mais. **Pergunta Q1 para você** (§8). Seja qual for a escolha, a política (§2) cita o Google como
-  destinatário.
+  sem precisar é só texto a mais. **Pergunta Q1 para você** (§8). Seja qual for a escolha, a política (§2) cita a Anthropic como
+  destinatária.
 - **ML Kit coleta diagnóstico?** A página de divulgação do ML Kit (`developers.google.com/ml-kit/android-data-disclosure`, última
   modificação 14/05/2025 na busca de 08/12) diz que os SDKs do ML Kit coletam informações do dispositivo e métricas de desempenho
   para diagnóstico e análise, sem repassar a terceiros. **Recomendação:** marcar "Informações do app e desempenho → Diagnóstico",
@@ -94,7 +94,7 @@ diz o que muda; a tarefa 10c leva isso ao repositório do SoftSpend.
 
 | Dado | Para que serve | De onde vem |
 | --- | --- | --- |
-| Foto de comprovante | Guardar a nota no gasto. Fica cifrada no seu celular e uma cópia vai ao servidor. Com o seu "sim" na Leitura automática, é lida por IA (Google Gemini) | Você fotografa com a **câmera do app** ou escolhe na galeria |
+| Foto de comprovante | Guardar a nota no gasto. Fica cifrada no seu celular e uma cópia vai ao servidor. Com o seu "sim" na Leitura automática, é lida por IA (Claude (Anthropic)) | Você fotografa com a **câmera do app** ou escolhe na galeria |
 | Texto lido da foto no próprio celular | Sugerir valor, local e categoria sem internet. **Fica no celular**; não é enviado por causa dessa leitura | Leitura no aparelho (Google ML Kit, modelo embutido) |
 | Compra registrada pelo atalho "Registrar gasto" (valor, estabelecimento) | Lançar o gasto na viagem, se você ativou o atalho | O atalho do Android, por ação sua |
 | Identificadores da compra no Google Play | Saber se a assinatura está ativa | Google Play, na compra (só quando a assinatura chegar ao Android) |
@@ -115,13 +115,13 @@ Texto proposto, para colar:
 > você ver o comprovante em outro aparelho. Apagar o gasto ou a conta apaga a foto.
 >
 > **Leitura por IA.** A leitura é feita em duas etapas. Primeiro, **no seu celular**, o app lê o texto da foto (Google ML Kit, sem
-> enviar a imagem). Depois, **só se você aceitou a "Leitura automática"**, o servidor envia a foto ao Google (Gemini) para preencher o
+> enviar a imagem). Depois, **só se você aceitou a "Leitura automática"**, o servidor envia a foto à Anthropic (Claude) para preencher o
 > gasto. Você pode recusar, ou desligar depois em Perfil → Leitura automática, e continuar lançando à mão.
 
 ### 2.3 Quem recebe os dados (§3)
 
 Acrescentar: **Google Play** (assinatura, quando existir) e **Google ML Kit** ("a leitura do texto no celular pode enviar ao Google
-informações técnicas de funcionamento, como modelo do aparelho e desempenho, sem o conteúdo da foto"). Manter Gemini e AWS.
+informações técnicas de funcionamento, como modelo do aparelho e desempenho, sem o conteúdo da foto"). Manter Anthropic e AWS.
 
 ### 2.4 Segurança (§6)
 
@@ -286,7 +286,7 @@ assinatura não estiver no Android na v1, esse bloco **sai** (e o "criar viagem"
 >
 > SEUS DADOS, SOB SEU CONTROLE
 > • A foto da nota fica cifrada no seu celular.
-> • A leitura por IA (Google Gemini) só acontece se você autorizar; você pode recusar e lançar à mão.
+> • A leitura por IA (Claude (Anthropic)) só acontece se você autorizar; você pode recusar e lançar à mão.
 > • Sem anúncios e sem rastreamento.
 > • Apague a conta quando quiser, no próprio app (Perfil > Apagar conta).
 >
@@ -322,7 +322,7 @@ gerenciador de senhas, nunca neste repositório.
 
 ## 8. Perguntas para você
 
-- **Q1.** O repasse ao Gemini conta como "compartilhar" no formulário? Recomendo **não** (prestador de serviço, com consentimento,
+- **Q1.** O repasse à Anthropic conta como "compartilhar" no formulário? Recomendo **não** (prestador de serviço, com consentimento,
   descrito na política). Se você preferir a linha mais cautelosa, marcar "compartilhado" nos tipos Fotos, Arquivos e Outras
   informações financeiras muda só o formulário, não o app.
 - **Q2.** O ícone do Android é o do iPhone? Recomendo que sim. Quem desenha a versão adaptativa?

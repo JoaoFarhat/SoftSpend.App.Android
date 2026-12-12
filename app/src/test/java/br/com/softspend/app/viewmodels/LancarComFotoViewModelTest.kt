@@ -447,7 +447,7 @@ class LancarComFotoViewModelTest {
         vm.receberDaCamera(ResultadoComprovante.SemFoto)
         assertEquals("Novo gasto", status())
         vm.anexarPeloConfirmar(ResultadoComprovante.Foto(foto()))
-        assertEquals("Lendo o comprovante com o Google Gemini", status())
+        assertEquals("Lendo o comprovante com IA", status())
         servidor.complete(Unit)
         scheduler.advanceUntilIdle()
         assertEquals("Lido do comprovante. Confira.", status())

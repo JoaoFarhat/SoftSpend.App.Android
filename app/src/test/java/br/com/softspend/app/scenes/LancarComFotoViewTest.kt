@@ -138,7 +138,7 @@ class LancarComFotoViewTest {
 
         regra.onNodeWithText("Refazer foto").assertIsDisplayed()
         val aoVivo = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
-        regra.onNode(hasText("Lendo o comprovante com o Google Gemini") and aoVivo).assertIsDisplayed()
+        regra.onNode(hasText("Lendo o comprovante com IA") and aoVivo).assertIsDisplayed()
         regra.onNode(hasContentDescription("Comprovante anexado. Trocar ou remover")).assertIsDisplayed()
         assertEquals("Padaria Local", modelo.estado.value.rascunho.titulo)
 

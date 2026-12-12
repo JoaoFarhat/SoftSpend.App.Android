@@ -37,7 +37,7 @@ import br.com.softspend.app.tema.coresTema
 object TextosConsentimento {
     const val TITULO = "Ler o comprovante ou a fatura para você?"
     const val CORPO = "A foto ou arquivo (comprovante ou fatura do cartão) é enviado para um serviço de leitura " +
-        "(Google Gemini) que preenche valor, local, data e categoria ou lê as compras. O comprovante continua " +
+        "(Claude (Anthropic)) que preenche valor, local, data e categoria ou lê as compras. O comprovante continua " +
         "guardado só na sua conta; a fatura não fica guardada — só as compras que você confirmar."
     const val DEPOIS = "Você pode mudar isso depois em Perfil e ajustes."
     const val PERMITIR = "Permitir leitura"
@@ -46,7 +46,7 @@ object TextosConsentimento {
 
 /**
  * `ConsentimentoLeituraView.swift` do iOS (tela 8): pergunta, uma vez, se a
- * foto ou o arquivo pode ir para a leitura automática (Google Gemini).
+ * foto ou o arquivo pode ir para a leitura automática (Claude (Anthropic)).
  * Exigência da LGPD. Tela cheia no Lançar com foto e folha dentro do
  * Confirmar; nunca no caminho "Lançar sem foto".
  *
