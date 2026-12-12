@@ -218,9 +218,31 @@ class RepositorioViagens(
     /** Viagens vivas, `criadoEm` decrescente, com dias e gastos vivos. */
     override fun observarViagens(): Flow<List<Viagem>> = fluxoDoUsuario { userId ->
         cicloDao.observarViagens(userId)
-            .map { lista -> lista.map { it.paraViagem() } }
+            .mapearViagensSemRepetir()
             .distinctUntilChanged()
     }
+
+    /**
+     * Monta a `Viagem` só quando o conteúdo dela mudou. O Room invalida por
+     * tabela: um gasto novo reemite a lista inteira, então a cópia anterior de
+     * cada `CicloComDias` decide o que já está montado. O estado fica dentro do
+     * `flow`: cada coletor tem a sua cache. O `flowOn(Dispatchers.Default)` do
+     * [fluxoDoUsuario] mantém consulta e mapeamento fora da thread principal.
+     */
+    private fun Flow<List<CicloComDias>>.mapearViagensSemRepetir(): Flow<List<Viagem>> = flow {
+        var anteriores = emptyMap<UUID, ViagemMapeada>()
+        collect { lista ->
+            val mapeadas = lista.map { comDias ->
+                anteriores[comDias.ciclo.id]?.takeIf { it.origem == comDias }
+                    ?: ViagemMapeada(comDias, comDias.paraViagem())
+            }
+            anteriores = mapeadas.associateBy { it.origem.ciclo.id }
+            emit(mapeadas.map { it.viagem })
+        }
+    }
+
+    /** Uma `Viagem` já montada e a leitura do banco que a gerou. */
+    private class ViagemMapeada(val origem: CicloComDias, val viagem: Viagem)
 
     /** Uma viagem com dias e gastos; `null` = apagada (ou com exclusão pendente). */
     override fun observarViagem(cicloId: UUID): Flow<Viagem?> = fluxoDoUsuario { userId ->
