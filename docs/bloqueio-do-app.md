@@ -148,6 +148,15 @@ O cancelamento da corrotina continua subindo, depois de virar `Interrompido`.
   recebido não pode ser descartado antes do desbloqueio. O teste dessa entrada com o bloqueio ligado e desligado entra no
   critério de pronto daquela tarefa, não desta.
 
+## Notificações com o bloqueio ligado
+
+A notificação de diária não mostra valor em reais nem cidade; o texto depende do aviso:
+
+- Chegou a 80%: título "Você usou 80% da diária de hoje", corpo "Abra o SoftSpend para ver quanto ainda dá para gastar."
+- Passou da diária: título "Você passou da diária de hoje", corpo "Abra o SoftSpend para ver os detalhes."
+
+Na versão pública mostrada com a tela do celular bloqueada, o título continua "Aviso de diária".
+
 ## Perfil
 
 - Regra 1: ligar e desligar pedem antes a digital, o rosto ou a senha; cancelou, fica como estava.

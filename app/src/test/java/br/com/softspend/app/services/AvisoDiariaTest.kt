@@ -202,17 +202,31 @@ class AvisoDiariaTest {
         assertEquals(setOf(chave("80", cicloA, "2025-07-21"), chave("passou", cicloA, "2025-07-21")), b.guarda.chaves)
     }
 
-    @Test fun bloqueioAtivoEscondeOsValoresDaNotificacao() = runTest {
+    @Test fun bloqueioAtivoUsaTextoPorTipoSemValores() = runTest {
         val bloqueio = BloqueioDoApp(BloqueioEmMemoria(true), agora = { 0L }, temSessao = { true })
         val b = BancadaDeAvisos(this, bloqueioAtivo = { bloqueio.ativo.value })
 
+        b.avisos.verificar(viagem("360"), hoje)
         b.avisos.verificar(viagem("488"), hoje)
         advanceUntilIdle()
 
-        val (enviada, conteudo) = b.notificador.enviadas.single()
-        assertEquals(chave("passou", cicloA, "2025-07-21"), enviada)
-        assertEquals("Aviso de diária", conteudo.titulo)
-        assertEquals("", conteudo.corpo)
+        assertEquals(2, b.notificador.enviadas.size)
+        val porChave = b.notificador.enviadas.toMap()
+        val oitenta = porChave.getValue(chave("80", cicloA, "2025-07-21"))
+        val passou = porChave.getValue(chave("passou", cicloA, "2025-07-21"))
+
+        assertEquals("Você usou 80% da diária de hoje", oitenta.titulo)
+        assertEquals("Abra o SoftSpend para ver quanto ainda dá para gastar.", oitenta.corpo)
+        assertEquals("Você passou da diária de hoje", passou.titulo)
+        assertEquals("Abra o SoftSpend para ver os detalhes.", passou.corpo)
+        assertTrue("os tipos não podem sair iguais", oitenta.titulo != passou.titulo)
+
+        for (conteudo in listOf(oitenta, passou)) {
+            assertTrue(conteudo.corpo.isNotBlank())
+            val texto = "${conteudo.titulo} ${conteudo.corpo}"
+            assertTrue("sem valor em reais", !texto.contains("R$"))
+            assertTrue("sem a cidade", !texto.contains("Cuiabá"))
+        }
     }
 
     @Test fun mesmoAvisoNaoSaiDuasVezes() = runTest {
