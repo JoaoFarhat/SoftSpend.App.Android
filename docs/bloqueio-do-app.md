@@ -205,4 +205,3 @@ Observações das evidências:
 - Na conferência de 09/12 o item 7 foi repetido no API 34 em duas voltas completas e, nas duas, o atalho abriu somente a cortina, sem o pedido automático. Na revalidação de 12/12 o mesmo fluxo abriu o pedido sozinho.
 - As telas iniciais dos emuladores acumularam mais de uma instância do widget durante a preparação; as repetições são artefato da conferência, não do app. Em todas elas os valores da viagem ficaram fora do widget.
 - A falha da miniatura dos recentes (item 6) segue só registrada, conforme combinado; a correção desta rodada foi do corte visual do widget.
-
