@@ -36,10 +36,9 @@ import br.com.softspend.app.tema.coresTema
 /** Os textos da tela 8 do iOS (docs/comprovante-android.md §8.1). */
 object TextosConsentimento {
     const val TITULO = "Ler o comprovante ou a fatura para você?"
-    const val CORPO = "A foto ou arquivo (comprovante ou fatura do cartão) é enviado para um serviço de leitura " +
-        "(Claude (Anthropic)) que preenche valor, local, data e categoria ou lê as compras. O comprovante continua " +
-        "guardado só na sua conta; a fatura não fica guardada — só as compras que você confirmar."
-    const val DEPOIS = "Você pode mudar isso depois em Perfil e ajustes."
+    const val CORPO = "A foto ou o arquivo vai para o Claude (Anthropic), uma IA que lê os dados."
+    const val FATURA = "Da fatura, só fica o que você confirmar."
+    const val DEPOIS = "Dá para mudar em Perfil e ajustes."
     const val PERMITIR = "Permitir leitura"
     const val RECUSAR = "Agora não, preencho eu"
 }
@@ -87,6 +86,12 @@ fun ConsentimentoLeituraView(
             )
             Text(
                 TextosConsentimento.CORPO,
+                fontSize = 17.sp,
+                color = coresTema.textoFraco,
+                modifier = Modifier.padding(top = Espaco.m),
+            )
+            Text(
+                TextosConsentimento.FATURA,
                 fontSize = 17.sp,
                 color = coresTema.textoFraco,
                 modifier = Modifier.padding(top = Espaco.m),
