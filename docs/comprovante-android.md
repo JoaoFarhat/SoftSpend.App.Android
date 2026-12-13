@@ -327,9 +327,8 @@ Componentes, tema e acessibilidade seguem o `docs/telas-android.md` (§5 e §8 d
 ### 8.1 Consentimento (`ConsentimentoLeituraView`)
 
 Tela cheia (e folha dentro do Confirmar quando a foto vem do "Adicionar comprovante"): ícone, título **"Ler o comprovante ou a
-fatura para você?"**, corpo **"A foto ou arquivo (comprovante ou fatura do cartão) é enviado para um serviço de leitura
-(Claude (Anthropic)) que preenche valor, local, data e categoria ou lê as compras. O comprovante continua guardado só na sua conta;
-a fatura não fica guardada — só as compras que você confirmar."**, depois **"Você pode mudar isso depois em Perfil e ajustes."**
+fatura para você?"**, corpo **"A foto ou o arquivo vai para o Claude (Anthropic), uma IA que lê os dados."**, depois **"Da fatura, só fica o que
+você confirmar."** e **"Dá para mudar em Perfil e ajustes."**
 Botões **"Permitir leitura"** (grava `true`) e **"Agora não, preencho eu"** (grava `false`). Aparece **uma vez** (enquanto a
 preferência não existe) e nunca no caminho "Lançar sem foto".
 
