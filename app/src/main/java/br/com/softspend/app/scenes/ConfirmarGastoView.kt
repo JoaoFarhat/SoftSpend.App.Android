@@ -98,7 +98,7 @@ import br.com.softspend.app.viewmodels.LancarGastoViewModel
  * de para onde a foto vai aparece em **toda** leitura.
  */
 internal fun textoStatusLancar(estado: EstadoLancarGasto): String = when {
-    estado.lendo -> "Lendo o comprovante com o Google Gemini"
+    estado.lendo -> "Lendo o comprovante com IA"
     estado.rascunho.leuComprovante -> "Lido do comprovante. Confira."
     estado.editando -> "Editar gasto"
     estado.temComprovante -> "Comprovante anexado"

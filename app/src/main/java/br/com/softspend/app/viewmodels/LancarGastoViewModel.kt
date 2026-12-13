@@ -95,7 +95,7 @@ data class EstadoLancarGasto(
     val miniaturaSalva: Bitmap? = null,
     /** Editar: "Remover comprovante" da nota salva (vale ao salvar). */
     val removerNotaSalva: Boolean = false,
-    /** A leitura do comprovante está em andamento ("Lendo o comprovante com o Google Gemini"). */
+    /** A leitura do comprovante está em andamento ("Lendo o comprovante com IA"). */
     val lendo: Boolean = false,
     /** O arquivo escolhido ainda está sendo lido: o Salvar espera. */
     val preparandoNota: Boolean = false,

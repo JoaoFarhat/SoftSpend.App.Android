@@ -328,7 +328,7 @@ Componentes, tema e acessibilidade seguem o `docs/telas-android.md` (§5 e §8 d
 
 Tela cheia (e folha dentro do Confirmar quando a foto vem do "Adicionar comprovante"): ícone, título **"Ler o comprovante ou a
 fatura para você?"**, corpo **"A foto ou arquivo (comprovante ou fatura do cartão) é enviado para um serviço de leitura
-(Google Gemini) que preenche valor, local, data e categoria ou lê as compras. O comprovante continua guardado só na sua conta;
+(Claude (Anthropic)) que preenche valor, local, data e categoria ou lê as compras. O comprovante continua guardado só na sua conta;
 a fatura não fica guardada — só as compras que você confirmar."**, depois **"Você pode mudar isso depois em Perfil e ajustes."**
 Botões **"Permitir leitura"** (grava `true`) e **"Agora não, preencho eu"** (grava `false`). Aparece **uma vez** (enquanto a
 preferência não existe) e nunca no caminho "Lançar sem foto".
@@ -350,7 +350,7 @@ escura**; as outras voltam ao tema do app.
 - **Miniatura** 52 dp × 68 dp à esquerda do valor: a foto, "doc" para PDF, a foto do servidor (§8.4) na edição, ou o ícone de
   câmera vazio (toque: "Adicionar comprovante" ou, com nota, "Trocar/Remover"). Rótulo: "Comprovante anexado. Trocar ou
   remover" / "Adicionar comprovante".
-- **Status** (acima do valor): "Lendo o comprovante com o Google Gemini" (com indicador; o aviso de para onde a foto vai fica
+- **Status** (acima do valor): "Lendo o comprovante com IA" (com indicador; o aviso de para onde a foto vai fica
   em **toda** leitura), "Lido do comprovante. Confira." (depois de a leitura preencher algo), "Editar gasto", "Comprovante
   anexado" ou "Novo gasto", nessa ordem. Anunciado ao TalkBack como região ao vivo (educada).
 - **Anexar pelo Confirmar:** gasto novo (pelo "+") **lê** a foto anexada (consentimento perguntado antes, em folha, se ainda
@@ -451,7 +451,7 @@ Porta de `ImportarFaturaViewModel.swift`, com o mesmo `Etapa`: `Escolhendo`, `Co
 `PedindoSenha`, `Conferindo`, `Importando`, `Pronto`, `Erro(mensagem)`. As regras que **precisam** ser iguais:
 - **Consentimento (§2.8 do documento do iOS):** só PDF passa pela IA. PDF sem `leitura == true` → pergunta; recusou → erro
   "A fatura em PDF só é lida com a leitura por IA. Ative em Perfil e ajustes — ou envie OFX/CSV, que não passam pela IA.";
-  com permissão e sem o aviso da fatura aceito → tela **"A fatura passa pela IA"** ("A fatura vai para o Google Gemini para
+  com permissão e sem o aviso da fatura aceito → tela **"A fatura passa pela IA"** ("A fatura vai para o Claude (Anthropic) para
   ler as compras. Pode ter seu nome e endereço. O arquivo não fica guardado no SoftSpend, só as compras que você confirmar.
   OFX e CSV não vão para a IA."), "Continuar" (grava o aviso) e "Agora não" (não grava). OFX e CSV vão direto.
 - **Ler:** só a partir de `Escolhendo`/`Consentindo`/`PedindoSenha`/`Erro` (um disparo duplicado depois de `Conferindo` não
@@ -573,7 +573,7 @@ estabelecimento: String, cartao: String?, categoria: Categoria, recebidaEm: Inst
 - **Backup do Android continua desligado** (`allowBackup = false`): a nota cifrada não sobe para o Google e a chave não
   restaura em outro aparelho (a nota de um aparelho velho não abriria no novo; ela volta do servidor pela `comprovanteUrl`).
 - Para a fase 10 (formulário de segurança de dados da Play): o app **coleta** fotos de comprovante, texto lido, faturas e
-  dados financeiros; **compartilha** com o servidor do SoftSpend (que repassa a leitura ao Google Gemini, com o "sim" do
+  dados financeiros; **compartilha** com o servidor do SoftSpend (que repassa a leitura ao Claude (Anthropic), com o "sim" do
   consentimento); a imagem e o texto lidos **no aparelho** (ML Kit) não saem dele por causa da leitura local (conferir na
   página de divulgação de dados do ML Kit o que o próprio SDK envia, como métricas de uso, antes de preencher o formulário);
   a câmera é usada só com a permissão.
@@ -663,7 +663,7 @@ viagem = só "Descartar"; viagem apagada não conta; sobreposição escolhe a qu
 
 ### 12.8 Roteiro manual (num celular de verdade; o emulador serve para a câmera virtual)
 1. Negar a câmera, ver o aviso e o atalho para as Configurações; liberar e voltar. 2. Fotografar um cupom, ver "Lendo o
-comprovante com o Google Gemini" e os campos preenchidos; **modo avião**: ver só a leitura do aparelho e "Leitura feita no
+comprovante com IA" e os campos preenchidos; **modo avião**: ver só a leitura do aparelho e "Leitura feita no
 aparelho. Confira os valores antes de salvar." 3. Salvar sem internet, ligar a internet e ver a nota subir (o Detalhe mostra a
 foto). 4. Girar o celular na câmera. 5. Escolher uma foto grande e um PDF pelas Fotos e por Arquivos. 6. "Descartar nota" de uma
 nota que não abre (simular trocando a chave em build de teste). 7. Importar uma fatura em PDF, OFX e CSV. 8. Conferir no

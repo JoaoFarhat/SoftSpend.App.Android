@@ -10,7 +10,7 @@ Itens marcados com **(só se estiver na versão enviada)** dependem do que entra
 | --- | --- | --- | --- |
 | Nome do app | SoftSpend: gastos de viagem | 27 | 30 |
 | Descrição curta | ver § "Descrição curta" abaixo — a do §6 tem 92 e **estoura** | 92 | 80 |
-| Descrição completa | ver § "Descrição completa" abaixo | 1.380 | 4.000 |
+| Descrição completa | ver § "Descrição completa" abaixo | 1.385 | 4.000 |
 | Categoria | Finanças | — | — |
 | Etiquetas | Finanças pessoais; controle de despesas | — | até 5 etiquetas |
 | E-mail de contato | suporte@softspend.com.br | 24 | obrigatório |
@@ -33,7 +33,7 @@ O texto do §6 tem **92 caracteres e passa do limite de 80**:
 
 > Veja quanto ainda pode gastar hoje na viagem e leve a prestação de contas.
 
-## Descrição completa (1.380 caracteres; limite 4.000)
+## Descrição completa (1.385 caracteres; limite 4.000)
 
 > Viajou a trabalho e precisa controlar quanto gastou da diária? O SoftSpend mostra, dia a dia, quanto você ainda pode gastar.
 >
@@ -54,7 +54,7 @@ O texto do §6 tem **92 caracteres e passa do limite de 80**:
 >
 > SEUS DADOS, SOB SEU CONTROLE
 > • A foto da nota fica cifrada no seu celular.
-> • A leitura por IA (Google Gemini) só acontece se você autorizar; você pode recusar e lançar à mão.
+> • A leitura por IA (Claude (Anthropic)) só acontece se você autorizar; você pode recusar e lançar à mão.
 > • Sem anúncios e sem rastreamento.
 > • Apague a conta quando quiser, no próprio app (Perfil > Apagar conta).
 >
@@ -95,4 +95,4 @@ EOF
 ```
 
 Resultados: nome 27/30; descrição curta original 92/80 (**estoura** → usar a proposta de 79 ou a alternativa de 74); descrição
-completa 1.380/4.000 (contando `\n`; sem as quebras, 1.356 — em ambos os casos dentro do limite).
+completa 1.385/4.000 (contando `\n`; sem as quebras, 1.361 — em ambos os casos dentro do limite).

@@ -14,8 +14,8 @@ import kotlinx.coroutines.ensureActive
 typealias AplicarLeitura = (titulo: String?, valor: BigDecimal?, categoria: Categoria?) -> Unit
 
 /**
- * A leitura do comprovante: no aparelho e depois no servidor (Gemini) — o
- * `LeituraComprovante.ler` do iOS (docs/comprovante-android.md §5.3).
+ * A leitura do comprovante: no aparelho e depois no servidor pelo Claude
+ * (Anthropic) — o `LeituraComprovante.ler` do iOS (docs/comprovante-android.md §5.3).
  *
  * Ordem: consentimento (sem `true` não faz nada) → assinatura → cópia de
  * 1280 px → leitura local (aplica já) → `POST /gastos/extrair` (sobrepõe a

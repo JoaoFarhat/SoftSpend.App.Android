@@ -137,7 +137,7 @@ fun PerfilView(vm: PerfilViewModel, aoVoltar: () -> Unit, aoAbrirAtalho: () -> U
                 }
                 Text(
                     text = "Ligada, a foto ou o arquivo (comprovante ou fatura do cartão) é enviado para um serviço " +
-                        "de leitura (Google Gemini).",
+                        "de leitura (Claude (Anthropic)).",
                     fontSize = 13.sp,
                     color = coresTema.textoFraco,
                     modifier = Modifier.padding(horizontal = Espaco.p).padding(top = Espaco.p),
