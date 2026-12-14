@@ -302,8 +302,8 @@ class PerfilViewModelTest {
         assertTrue(vm.estado.value.bloqueioAtivo)
     }
 
-    /** O pedido responde "sem bloqueio de tela": desliga direto. */
-    @Test fun desligarSemTravaDesligaDireto() {
+    /** O pedido responde "sem bloqueio de tela": a preferência ligada não se apaga. */
+    @Test fun respostaSemTravaMantemLigadoEMostraCelularSemTrava() {
         val b = Bancada()
         var resposta = ResultadoBiometria.Desbloqueou
         val bloqueio = BloqueioDoApp(BloqueioEmMemoria(), agora = { 0L }, temSessao = { true }).apply {
@@ -317,12 +317,13 @@ class PerfilViewModelTest {
         vm.mudarBloqueio(false)
         scheduler.advanceUntilIdle()
 
-        assertFalse(bloqueio.ativo.value)
+        assertTrue(bloqueio.ativo.value)
+        assertTrue(vm.estado.value.bloqueioAtivo)
         assertTrue(vm.estado.value.semTravaNoCelular)
     }
 
-    /** O celular já não tem bloqueio de tela: desligar não pede nada. */
-    @Test fun desligarComCelularSemTravaNaoPede() {
+    /** Ligado e sem trava no celular: a chave segue ligada e desligar não pede nada. */
+    @Test fun ligadoComCelularSemTravaMantemChaveEDesligarNaoPede() {
         val b = Bancada()
         val pedidos = mutableListOf<Unit>()
         var temTrava = true
@@ -332,12 +333,21 @@ class PerfilViewModelTest {
         scheduler.advanceUntilIdle()
         assertEquals(1, pedidos.size)
 
+        // Voltou das configurações depois de tirar o bloqueio de tela do celular.
         temTrava = false
+        vm.reconferirNotificacoes()
+        scheduler.advanceUntilIdle()
+
+        assertTrue(vm.estado.value.semTravaNoCelular)
+        assertTrue("a chave continua ligada", vm.estado.value.bloqueioAtivo)
+
         vm.mudarBloqueio(false)
         scheduler.advanceUntilIdle()
 
-        assertEquals(1, pedidos.size)
+        assertEquals("desligar sem trava do celular não abre pedido", 1, pedidos.size)
         assertFalse(bloqueio.ativo.value)
+        assertFalse(vm.estado.value.bloqueioAtivo)
+        assertTrue("desligado e sem trava continua explicado", vm.estado.value.semTravaNoCelular)
     }
 
     @Test fun cancelarAoLigarContinuaDesligado() {

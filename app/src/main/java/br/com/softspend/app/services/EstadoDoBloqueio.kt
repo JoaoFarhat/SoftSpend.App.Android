@@ -32,7 +32,7 @@ enum class FimDoPedido {
     /** A corrotina de quem pediu morreu no meio (a tela saiu da composição). */
     Interrompido,
 
-    /** O celular não tem bloqueio de tela: o bloqueio do app desliga. */
+    /** O celular não tem bloqueio de tela: destranca só desta vez, sem mudar a escolha. */
     SemTrava,
 }
 
@@ -88,7 +88,7 @@ sealed interface EventoDoBloqueio {
     /** O pedido [id] terminou; se ele não é o vigente, nada muda. */
     data class PedidoTerminou(val id: Long, val fim: FimDoPedido, val agora: Long) : EventoDoBloqueio
 
-    /** Desligou a escolha (sair da conta, apagar a conta, celular sem bloqueio de tela, Perfil). */
+    /** Desligou a escolha (sair da conta, apagar a conta, Perfil). */
     data object Desligou : EventoDoBloqueio
 }
 
@@ -97,8 +97,8 @@ const val ESPERA_DO_BLOQUEIO_MS = 30_000L
 
 /**
  * A transição pura: o próximo estado para [evento] a partir de [estado].
- * [podeTrancar] é "o bloqueio está ligado e há sessão"; só é consultado
- * quando o prazo já mandaria trancar (ler a sessão toca no Keystore).
+ * [podeTrancar] é "o bloqueio está ligado, há sessão e o celular tem trava";
+ * só é consultado quando o prazo já mandaria trancar (ler a sessão toca no Keystore).
  */
 fun transicao(
     estado: EstadoDoBloqueio,
