@@ -471,9 +471,16 @@ class ImportarFaturaViewModel(
             registrar("Conciliação da fatura falhou: ${e::class.simpleName}")
         }
         aplicarMatches(detalhe)
-        resolverVinculos(detalhe, conferencia.compras)
+        val falhasVinculos = resolverVinculos(detalhe, conferencia.compras)
 
-        val resumo = resumo(criados, falharam, conferencia.jaLancadas.size, emSegundoPlano)
+        val resumo = resumo(
+            criados = criados,
+            falharam = falharam,
+            jaLancadas = conferencia.jaLancadas.size,
+            emSegundoPlano = emSegundoPlano,
+            vinculosNaoDesfeitos = falhasVinculos.vinculosNaoDesfeitos,
+            confirmacoesNaoEnviadas = falhasVinculos.confirmacoesNaoEnviadas,
+        )
         _estado.update { it.copy(etapa = EtapaFatura.Pronto, resumoImportacao = resumo) }
     }
 
@@ -485,39 +492,52 @@ class ImportarFaturaViewModel(
         }
     }
 
+    private data class FalhasVinculos(val vinculosNaoDesfeitos: Int, val confirmacoesNaoEnviadas: Int)
+
     /**
      * "Desvincular" e "Confirmar" decididos na conferência, refeitos agora
      * que os vínculos existem no servidor (o `match` da prévia não tem id; o
-     * vínculo é achado pelo `gasto_id`).
+     * vínculo é achado pelo `gasto_id`). Só a chamada à API conta no resumo:
+     * a gravação local do selo continua sendo só log quando falha.
      */
-    private suspend fun resolverVinculos(detalhe: CreditCardBillDetailResponse, compras: List<CompraConferencia>) {
+    private suspend fun resolverVinculos(detalhe: CreditCardBillDetailResponse, compras: List<CompraConferencia>): FalhasVinculos {
+        var vinculosNaoDesfeitos = 0
+        var confirmacoesNaoEnviadas = 0
         for (item in compras) {
             val matchPrevia = item.compra.match ?: continue
             val matchId = detalhe.transacoes
                 .firstOrNull { it.openFinanceMatch?.gastoId == matchPrevia.gastoId }
                 ?.openFinanceMatch?.id ?: continue
             if (item.desvinculada) {
-                semFalhar("Desvincular") {
-                    api.removerMatchFatura(matchId)
-                    repositorio.aplicarOpenFinanceStatus(matchPrevia.gastoId, OpenFinanceMatchStatus.PENDENTE.valor, null)
+                val removido = semFalhar("Desvincular") { api.removerMatchFatura(matchId) }
+                if (removido == null) {
+                    vinculosNaoDesfeitos++
+                } else {
+                    semFalhar("Selo do gasto") {
+                        repositorio.aplicarOpenFinanceStatus(matchPrevia.gastoId, OpenFinanceMatchStatus.PENDENTE.valor, null)
+                    }
                 }
             } else if (item.confirmada) {
-                semFalhar("Confirmar") {
-                    val match = api.confirmarMatchFatura(matchId)
-                    repositorio.aplicarOpenFinanceStatus(match.gastoId, match.status, match)
+                val match = semFalhar("Confirmar") { api.confirmarMatchFatura(matchId) }
+                if (match == null) {
+                    confirmacoesNaoEnviadas++
+                } else {
+                    semFalhar("Selo do gasto") { repositorio.aplicarOpenFinanceStatus(match.gastoId, match.status, match) }
                 }
             }
         }
+        return FalhasVinculos(vinculosNaoDesfeitos, confirmacoesNaoEnviadas)
     }
 
-    /** Passo depois da gravação: falha só vai para o log (pela classe), nunca vira "erro". */
-    private suspend fun semFalhar(passo: String, bloco: suspend () -> Unit) {
+    /** Passo depois da gravação: falha só vai para o log (pela classe) e volta como `null`, nunca vira "erro". */
+    private suspend fun <T : Any> semFalhar(passo: String, bloco: suspend () -> T): T? {
         try {
-            bloco()
+            return bloco()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             registrar("$passo falhou: ${e::class.simpleName}")
+            return null
         }
     }
 
@@ -565,7 +585,14 @@ class ImportarFaturaViewModel(
         }
 
         /** O resumo da tela "Fatura importada", partes separadas por " · ". */
-        internal fun resumo(criados: Int, falharam: Int, jaLancadas: Int, emSegundoPlano: Boolean): String {
+        internal fun resumo(
+            criados: Int,
+            falharam: Int,
+            jaLancadas: Int,
+            emSegundoPlano: Boolean,
+            vinculosNaoDesfeitos: Int = 0,
+            confirmacoesNaoEnviadas: Int = 0,
+        ): String {
             val partes = mutableListOf<String>()
             if (criados > 0) {
                 partes += if (criados == 1) "1 gasto criado" else "$criados gastos criados"
@@ -574,6 +601,20 @@ class ImportarFaturaViewModel(
             }
             if (falharam > 0) {
                 partes += if (falharam == 1) "1 gasto não foi criado" else "$falharam gastos não foram criados"
+            }
+            if (vinculosNaoDesfeitos > 0) {
+                partes += if (vinculosNaoDesfeitos == 1) {
+                    "1 vínculo não foi desfeito no servidor"
+                } else {
+                    "$vinculosNaoDesfeitos vínculos não foram desfeitos no servidor"
+                }
+            }
+            if (confirmacoesNaoEnviadas > 0) {
+                partes += if (confirmacoesNaoEnviadas == 1) {
+                    "1 confirmação não chegou ao servidor"
+                } else {
+                    "$confirmacoesNaoEnviadas confirmações não chegaram ao servidor"
+                }
             }
             if (jaLancadas > 0) {
                 partes += if (jaLancadas == 1) "1 compra já era lançada" else "$jaLancadas compras já eram lançadas"
