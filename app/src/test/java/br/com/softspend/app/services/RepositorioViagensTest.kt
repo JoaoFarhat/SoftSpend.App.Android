@@ -62,6 +62,8 @@ class RepositorioViagensTest {
         /** Cada `Viagem` montada (id + a thread): mede a releitura e onde o mapeamento roda. */
         val viagensMapeadas = Collections.synchronizedList(mutableListOf<UUID>())
         val threadsDoMapeamento = Collections.synchronizedList(mutableListOf<Thread>())
+        val diaDao = DiaDaoContador(s.banco.diaDao())
+        val gastoDao = GastoDaoContador(s.banco.gastoDao())
         val repo = RepositorioViagens(
             banco = s.banco,
             api = api,
@@ -74,6 +76,8 @@ class RepositorioViagensTest {
                 viagensMapeadas += id
                 threadsDoMapeamento += Thread.currentThread()
             },
+            diaDaoParaTeste = diaDao,
+            gastoDaoParaTeste = gastoDao,
         )
 
         override fun close() = s.close()
@@ -238,6 +242,42 @@ class RepositorioViagensTest {
         c.api.erroNaChamadaDias = 2
         c.repo.abrirViagem(ciclo.id)
         assertEquals(100, c.s.dias().size)
+    }
+
+    @Test fun abrirViagemSincronizadaFazConsultasEmNumeroFixo() = runTest {
+        val grande = contarChamadasDaAbertura(qtdDias = 30, gastosPorDia = 5)
+        val pequena = contarChamadasDaAbertura(qtdDias = 3, gastosPorDia = 2)
+        assertEquals(11, grande)
+        assertEquals(grande, pequena)
+    }
+
+    private suspend fun contarChamadasDaAbertura(qtdDias: Int, gastosPorDia: Int): Int {
+        val cenario = Cenario()
+        try {
+            val ciclo = cicloServidor(cenario.s, 10)
+            val respostas = (0 until qtdDias).map { i ->
+                val data = cenario.s.hoje(i.toLong())
+                val diaBackendId = 100L + i
+                val dia = diaServidor(cenario.s, ciclo.id, diaBackendId, clientId = "d-$diaBackendId", data = data)
+                val gastos = (0 until gastosPorDia).map { j ->
+                    val gastoBackendId = 1_000L + i * 1_000L + j
+                    gastoServidor(cenario.s, dia.id, gastoBackendId, clientId = "g-$gastoBackendId")
+                    gastoResp(gastoBackendId, clientId = "g-$gastoBackendId", valor = "25", titulo = "Almoço")
+                }
+                diaResp(diaBackendId, clientId = "d-$diaBackendId", data = data, gastos = gastos)
+            }
+            cenario.api.diasPorCiclo = mapOf(10L to listOf(respostas))
+            cenario.diaDao.zerar()
+            cenario.gastoDao.zerar()
+
+            cenario.repo.abrirViagem(ciclo.id)
+
+            assertEquals(qtdDias, cenario.s.dias().size)
+            assertEquals(qtdDias * gastosPorDia, cenario.s.gastos().size)
+            return cenario.diaDao.totalChamadas + cenario.gastoDao.totalChamadas
+        } finally {
+            cenario.close()
+        }
     }
 
     // endregion
