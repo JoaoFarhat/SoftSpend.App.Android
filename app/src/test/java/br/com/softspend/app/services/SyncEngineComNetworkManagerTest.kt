@@ -54,6 +54,7 @@ class SyncEngineComNetworkManagerTest {
         api = managerDeTeste(servidor),
         relogio = relogio,
         usuarioAtual = { userId },
+        sorteio = semSorteio,
         registrar = {},
     )
 

@@ -11,6 +11,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.util.Objects
 import java.util.UUID
+import kotlin.math.roundToLong
 
 // O que o motor de envio grava em cada item (o protocolo `Syncavel` do iOS e
 // os `marcar*` do `SyncActor`) e as "fotos" do que foi enviado (T2,
@@ -55,9 +56,9 @@ data class EstadoSync(
         fun aguardandoComprovante() = EstadoSync(SyncStatus.PENDING.valor, null, 0, null)
 
         /** `marcarFalha`: conta a tentativa e agenda o backoff a partir de [agora]. */
-        fun falha(atual: EstadoSync, erro: String, agora: Instant): EstadoSync {
+        fun falha(atual: EstadoSync, erro: String, agora: Instant, sorteio: () -> Double): EstadoSync {
             val tentativas = atual.tentativas + 1
-            return EstadoSync(SyncStatus.FAILED.valor, erro, tentativas, agora.plus(backoff(tentativas)))
+            return EstadoSync(SyncStatus.FAILED.valor, erro, tentativas, agora.plus(backoff(tentativas, sorteio)))
         }
 
         /** 429 por minuto: não é falha. `pending`, sem erro na tela, sem contar tentativa, de novo em 60 s. */
@@ -68,10 +69,12 @@ data class EstadoSync(
         fun aguardandoAssinatura(atual: EstadoSync) =
             EstadoSync(SyncStatus.PENDING.valor, SyncEngine.ERRO_ASSINATURA_NECESSARIA, atual.tentativas, null)
 
-        /** 60 s × min(2^tentativas, 60): 1ª falha 120 s, 2ª 240 s, teto 3600 s. */
-        fun backoff(tentativas: Int): Duration {
+        /** 60 s × min(2^tentativas, 60), com acréscimo de [sorteio] (0 a 0,2); o teto de 3600 s vale depois do sorteio. */
+        fun backoff(tentativas: Int, sorteio: () -> Double): Duration {
             val multiplicador = if (tentativas >= 6) 60L else minOf(1L shl tentativas.coerceAtLeast(0), 60L)
-            return Duration.ofSeconds(60L * multiplicador)
+            val base = 60.0 * multiplicador
+            val comSorteio = base * (1.0 + sorteio())
+            return Duration.ofNanos((minOf(comSorteio, 3600.0) * 1_000_000_000.0).roundToLong())
         }
     }
 }

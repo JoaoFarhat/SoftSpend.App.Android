@@ -80,7 +80,7 @@ internal class CenarioDeNota : AutoCloseable {
     val crypto = ComprovanteCrypto(armazem, registrar = {})
     val raiz: File = contexto.noBackupFilesDir
     val notas = NotasCifradas(raiz, crypto, registrar = {})
-    val engine = SyncEngine(s.banco, api, s.relogio, { s.usuario.id }, EnvioDeComprovanteDoAparelho(api, notas), registrar = {})
+    val engine = SyncEngine(s.banco, api, s.relogio, { s.usuario.id }, EnvioDeComprovanteDoAparelho(api, notas), sorteio = semSorteio, registrar = {})
     var conectado = true
     var semEspaco = false
     var envios = 0
