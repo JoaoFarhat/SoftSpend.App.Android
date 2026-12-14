@@ -73,7 +73,8 @@ Regras que valem sempre:
 1. **Erro de conteúdo repete para sempre** (400, 409, 413, 422): a cada hora o app manda de novo um pedido que o servidor
    vai recusar do mesmo jeito, e o usuário nunca é avisado de que aquele gasto não vai subir.
 2. **Sem jitter**: muitos aparelhos que perderam a rede juntos (queda do servidor) tentam todos no mesmo minuto.
-3. **`Retry-After` ignorado**: o 429 espera sempre 60 s e o 503 segue o backoff próprio, mesmo se o servidor mandar o tempo.
+3. **`Retry-After` ignorado**: o 429 espera sempre 60 s e o 503 segue o backoff próprio. Não é lacuna de verdade: o
+   servidor de hoje não manda o cabeçalho (ver P2).
 4. **Servidor fora do ar não freia a rodada**: com 5xx ou timeout em série, uma rodada com 100 itens faz 100 pedidos
    que vão falhar (bateria e dados), só o 429 interrompe a rodada.
 
@@ -81,8 +82,21 @@ Regras que valem sempre:
 
 - **P1 — jitter:** a espera passa a ser `base × (1 + sorteio de 0 a 0,2)` (acréscimo de até 20 %), teto de 3600 s mantido
   depois do sorteio. O sorteio vem de uma fonte injetada, para o teste ser exato.
-- **P2 — `Retry-After`:** se o 429 ou o 503 trouxer o cabeçalho (segundos), usar `max(valor, 60 s)` no 429 e
-  `max(valor, backoff)` no 503, com teto de 3600 s. Sem cabeçalho ou ilegível, fica como hoje.
+- **P2 — `Retry-After`: FICA DE FORA (decidido em 14/12, conferido no `SoftSpend.App.Backend`).** O servidor não manda
+  o cabeçalho em nenhum caso:
+  - 429 por minuto (slowapi): `limiter.py` cria `Limiter(key_func=...)` sem `headers_enabled`, então o
+    `_inject_headers` do handler (`middlewares.py`) não escreve `Retry-After` (só o teste liga a opção na mão).
+  - 429 `daily_ai_limit`: `HTTPException` sem cabeçalho (e nem é do sync de gastos).
+  - 503 (`main.py`, `auth_controller.py`, `assinatura_controller.py`...): `HTTPException`/`JSONResponse` sem cabeçalho.
+  - Também não há `Retry-After` no app iOS. Os 60 s do 429 já são a janela inteira do limite por minuto.
+  - Se o servidor um dia passar a mandar (ligar `headers_enabled` e/ou pôr o cabeçalho nos 503), o desenho é:
+    - `network/`: `APIError.ServerError` ganha `retryAfterSeg: Long? = null` (último parâmetro, com padrão, para não
+      quebrar os pontos que o constroem); `NetworkManager.executarComCorpo` (no `throw ServerError`) lê
+      `resposta.header("Retry-After")?.trim()?.toLongOrNull()` (só segundos; data HTTP ou negativo vira `null`).
+    - `services/`: `EstadoDeSync` usa `max(valor, 60 s)` no 429 e `max(valor, backoff)` no 503, teto de 3600 s; sem
+      cabeçalho fica como hoje. O `SyncEngine` só repassa `erro.retryAfterSeg`.
+    - iOS: o mesmo (`APIError.serverError` ganha o campo no `NetworkManager.swift`, e o cálculo da espera do sync).
+    - Sem mudar o contrato: o cliente só lê um cabeçalho que o servidor já pode mandar.
 - **P3 — freio por falhas em série:** 3 falhas seguidas de transporte ou 5xx **no mesmo `sync`** (de itens diferentes)
   interrompem a rodada, como o 429 faz: os itens que não foram tentados ficam como estavam, sem `tentativas`. O próximo
   gatilho (rede voltar, abrir o app, edição) começa outra rodada.
@@ -91,7 +105,7 @@ Regras que valem sempre:
   enviar este gasto" com as ações **Tentar de novo** (zera `tentativas`) e **Apagar** (só o item). Enquanto isso não for
   decidido, vale o comportamento de hoje (repete de hora em hora).
 
-Ordem sugerida: P3, P2, P1 (independentes entre si e baratas), P4 depois da resposta do usuário.
+Ordem sugerida: P3, P1 (P2 fora; independentes entre si e baratas), P4 depois da resposta do usuário.
 
 ## 7. Casos de teste (iguais nos dois apps, com `FakeSyncApi` e `Clock` falso)
 
@@ -109,11 +123,12 @@ Ordem sugerida: P3, P2, P1 (independentes entre si e baratas), P4 depois da resp
 12. Troca de conta no meio da falha: nada é gravado para o usuário novo; o 404 da troca não descarta.
 13. (P1) com sorteio fixo em 0 e em 1, a espera fica em `base` e `base × 1,2`, nunca acima de 3600 s.
 14. (P3) 3 falhas de rede seguidas de itens diferentes interrompem a rodada; o 4º item não recebe chamada nem `tentativas`.
-(P2 e P4 ganham os seus casos quando virarem tarefa.)
+(P4 ganha os seus casos quando virar tarefa; P2 está fora.)
 
 ## 8. Para o Android (a próxima rodada de sync offline)
 
-- Nada muda em `network/`: o cliente já separa 401, 404 com e sem `request_id`, 429 por minuto e `daily_ai_limit`.
-- As mudanças ficam em `services/EstadoDeSync.kt` (cálculo da espera, P1 e P2) e `services/SyncEngine.kt` (freio, P3, e
+- Nada muda em `network/` (com o P2 de fora): o cliente já separa 401, 404 com e sem `request_id`, 429 por minuto e
+  `daily_ai_limit`. Só mudaria se o P2 voltar (ver §6).
+- As mudanças ficam em `services/EstadoDeSync.kt` (cálculo da espera, P1) e `services/SyncEngine.kt` (freio, P3, e
   parada, P4). Quem escrever os testes do §7 reaproveita os de `docs/sync-android.md` §8.4 a §8.6.
 - Sem WorkManager nesta rodada (decisão de 08/12: o envio com o app fechado fica para depois do lançamento).
