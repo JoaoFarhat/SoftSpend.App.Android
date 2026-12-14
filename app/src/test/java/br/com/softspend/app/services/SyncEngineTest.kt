@@ -1,12 +1,17 @@
 package br.com.softspend.app.services
 
 import br.com.softspend.app.models.ComprovanteCifrado
+import br.com.softspend.app.models.GastoCreateRequest
 import br.com.softspend.app.models.GastosDia
+import br.com.softspend.app.models.GastosDiaResponse
 import br.com.softspend.app.models.SyncStatus
+import br.com.softspend.app.network.APIError
 import br.com.softspend.app.network.FakeSyncApi.Endpoint.POST_CICLO
 import br.com.softspend.app.network.FakeSyncApi.Endpoint.POST_DIAS_LOTE
 import br.com.softspend.app.network.FakeSyncApi.Endpoint.POST_GASTO
 import br.com.softspend.app.network.FakeSyncApi.Endpoint.PUT_GASTO
+import br.com.softspend.app.network.SyncApi
+import java.io.IOException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -365,6 +370,177 @@ class SyncEngineTest {
         val depois = checkNotNull(cenario.gasto(gasto.id))
         assertEquals(SyncStatus.SYNCED, depois.syncStatus)
         assertNull(depois.comprovanteDataCriptografado)
+    }
+
+    private suspend fun prepararGastosPendentes(quantidade: Int): List<GastosDia> {
+        cenario.criarViagemOffline(comGasto = false)
+        assertEquals(0, cenario.sync())
+        val dia = cenario.dias().single()
+        val gastos = mutableListOf<GastosDia>()
+        for (i in 0 until quantidade) {
+            gastos += cenario.inserirGasto(dia.id, titulo = "Gasto $i")
+        }
+        api.limparChamadas()
+        return gastos
+    }
+
+    private suspend fun conferirFreioAposTresFalhas(erro: Exception) {
+        val gastos = prepararGastosPendentes(4)
+        api.falhar(POST_GASTO, erro)
+        val agora = cenario.agora
+
+        assertEquals(4, cenario.sync())
+
+        assertEquals(listOf(POST_GASTO, POST_GASTO, POST_GASTO), api.chamadas)
+        for (gasto in gastos.take(3)) {
+            val atual = checkNotNull(cenario.gasto(gasto.id))
+            assertEquals(SyncStatus.FAILED, atual.syncStatus)
+            assertEquals(1, atual.tentativas)
+            assertEquals(agora.plusSeconds(120), atual.proximaTentativaEm)
+        }
+        val quarto = checkNotNull(cenario.gasto(gastos[3].id))
+        assertEquals(SyncStatus.PENDING, quarto.syncStatus)
+        assertEquals(0, quarto.tentativas)
+        assertNull(quarto.proximaTentativaEm)
+        assertTrue(cenario.registros.any { it == "sync: servidor fora (3 falhas seguidas), passadas restantes canceladas" })
+    }
+
+    @Test fun tresFalhasDeRedeSeguidasInterrompemARodada() = runTest {
+        conferirFreioAposTresFalhas(IOException("sem rede"))
+    }
+
+    @Test fun tresErros503SeguidosInterrompemARodada() = runTest {
+        conferirFreioAposTresFalhas(APIError.ServerError("Servidor indisponível", "req-teste", 503))
+    }
+
+    @Test fun tresErros422SeguidosNaoAcionamFreio() = runTest {
+        val gastos = prepararGastosPendentes(4)
+        api.falhar(POST_GASTO, APIError.ServerError("valor inválido", "req-teste", 422))
+
+        assertEquals(4, cenario.sync())
+
+        assertEquals(listOf(POST_GASTO, POST_GASTO, POST_GASTO, POST_GASTO), api.chamadas)
+        assertFalse(cenario.registros.any { it.startsWith("sync: servidor fora") })
+        for (gasto in gastos) {
+            val atual = checkNotNull(cenario.gasto(gasto.id))
+            assertEquals(SyncStatus.FAILED, atual.syncStatus)
+            assertEquals(1, atual.tentativas)
+        }
+    }
+
+    private class PostGastoEmSequencia(
+        private val base: SyncApi,
+        private val erros: List<Exception?>,
+    ) : SyncApi by base {
+        val chamadasPostGasto = mutableListOf<GastoCreateRequest>()
+
+        override suspend fun postGasto(pedido: GastoCreateRequest): GastosDiaResponse {
+            val indice = chamadasPostGasto.size
+            chamadasPostGasto += pedido
+            erros.getOrNull(indice)?.let { throw it }
+            return base.postGasto(pedido)
+        }
+    }
+
+    private fun engineCom(api: SyncApi): SyncEngine = SyncEngine(
+        banco = cenario.banco,
+        api = api,
+        relogio = cenario.relogio,
+        usuarioAtual = { cenario.usuario.id },
+        registrar = { cenario.registros.add(it) },
+    )
+
+    @Test fun sucessoNoMeioZeraAContaDeFalhasSeguidas() = runTest {
+        val gastos = prepararGastosPendentes(5)
+        val sequencia = PostGastoEmSequencia(
+            api,
+            listOf(IOException("queda 1"), null, IOException("queda 2"), IOException("queda 3"), null),
+        )
+        val engine = engineCom(sequencia)
+
+        assertEquals(3, engine.sync(cenario.userId))
+
+        assertEquals(5, sequencia.chamadasPostGasto.size)
+        assertFalse(cenario.registros.any { it.startsWith("sync: servidor fora") })
+        assertEquals(SyncStatus.FAILED, checkNotNull(cenario.gasto(gastos[0].id)).syncStatus)
+        assertEquals(SyncStatus.SYNCED, checkNotNull(cenario.gasto(gastos[1].id)).syncStatus)
+        assertEquals(SyncStatus.FAILED, checkNotNull(cenario.gasto(gastos[2].id)).syncStatus)
+        assertEquals(SyncStatus.FAILED, checkNotNull(cenario.gasto(gastos[3].id)).syncStatus)
+        assertEquals(SyncStatus.SYNCED, checkNotNull(cenario.gasto(gastos[4].id)).syncStatus)
+    }
+
+    @Test fun erro422NoMeioNaoZeraAContaDeFalhasSeguidas() = runTest {
+        val gastos = prepararGastosPendentes(5)
+        val sequencia = PostGastoEmSequencia(
+            api,
+            listOf(
+                IOException("queda 1"),
+                APIError.ServerError("valor inválido", "req-teste", 422),
+                IOException("queda 2"),
+                IOException("queda 3"),
+            ),
+        )
+        val engine = engineCom(sequencia)
+
+        assertEquals(5, engine.sync(cenario.userId))
+
+        assertEquals(4, sequencia.chamadasPostGasto.size)
+        assertTrue(cenario.registros.any { it == "sync: servidor fora (3 falhas seguidas), passadas restantes canceladas" })
+        val quinto = checkNotNull(cenario.gasto(gastos[4].id))
+        assertEquals(SyncStatus.PENDING, quinto.syncStatus)
+        assertEquals(0, quinto.tentativas)
+        assertNull(quinto.proximaTentativaEm)
+    }
+
+    @Test fun loteDeDiasQueFalhaInteiroContaUmaFalhaSo() = runTest {
+        cenario.criarViagemOffline(comGasto = false)
+        assertEquals(0, cenario.sync())
+        val ciclo = cenario.ciclo()
+        val diaBase = cenario.dias().single()
+        for (i in 1..3) cenario.inserirDia(ciclo.id, data = cenario.hoje(i.toLong()))
+        val gastos = mutableListOf<GastosDia>()
+        for (i in 0 until 3) gastos += cenario.inserirGasto(diaBase.id, titulo = "Gasto $i")
+        api.limparChamadas()
+        api.falhar(POST_DIAS_LOTE, IOException("sem rede"))
+        api.falhar(POST_GASTO, IOException("sem rede"))
+
+        cenario.sync()
+
+        assertEquals(listOf(POST_DIAS_LOTE, POST_GASTO, POST_GASTO), api.chamadas)
+        val terceiro = checkNotNull(cenario.gasto(gastos[2].id))
+        assertEquals(SyncStatus.PENDING, terceiro.syncStatus)
+        assertEquals(0, terceiro.tentativas)
+        assertNull(terceiro.proximaTentativaEm)
+    }
+
+    @Test fun editarGastoJaEmBackoffMantemOMesmoRelogio() = runTest {
+        cenario.criarViagemOffline()
+        api.falhar(POST_GASTO)
+        assertEquals(1, cenario.sync())
+        val gasto = cenario.gastos().single()
+        val horarioDaProxima = checkNotNull(checkNotNull(cenario.gasto(gasto.id)).proximaTentativaEm)
+
+        api.pararDeFalhar(POST_GASTO)
+        api.limparChamadas()
+        cenario.editarGasto(gasto.id) { it.copy(titulo = "Almoço executivo") }
+
+        val editado = checkNotNull(cenario.gasto(gasto.id))
+        assertEquals(SyncStatus.PENDING, editado.syncStatus)
+        assertNull(editado.syncError)
+        assertEquals(1, editado.tentativas)
+        assertEquals(horarioDaProxima, editado.proximaTentativaEm)
+
+        cenario.relogio.avancar(119)
+        assertEquals(1, cenario.sync())
+        assertTrue(api.chamadas.isEmpty())
+
+        cenario.relogio.avancar(1)
+        assertEquals(0, cenario.sync())
+        assertEquals(listOf(POST_GASTO), api.chamadas)
+        val depois = checkNotNull(cenario.gasto(gasto.id))
+        assertEquals(SyncStatus.SYNCED, depois.syncStatus)
+        assertEquals(0, depois.tentativas)
+        assertNull(depois.proximaTentativaEm)
     }
 
     /** Backoff: 120 s, 240 s, ... dobrando até o teto de 3600 s. */

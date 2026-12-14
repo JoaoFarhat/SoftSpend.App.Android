@@ -36,20 +36,20 @@ O 401 que sobrar depois da renovação **não** entra na fila de reenvio: é ses
 
 ## 3. Quando o relógio é ignorado ou reiniciado
 
-`sync(forcar = true)` ignora `proximaTentativaEm` (nunca o freio do 429, §4). Quem força:
+`sync(forcar = true)` ignora `proximaTentativaEm` (nunca os freios do 429 e do servidor fora, §4). Quem força:
 - abrir o app com sessão;
 - a rede voltar (só a troca de desconectado para conectado);
 - a compra da assinatura (e, na P4, o botão "Tentar de novo").
 
-Edição local (`sync` sem forçar) respeita o relógio. Só o caso "mudou durante o envio" volta o item a pendente com
-`tentativas = 0` (`docs/sync-android.md` §4.2); o que a edição de um item já em backoff faz com o relógio não foi conferido
-no código e deve ser fixado por teste na próxima rodada.
+Edição local (`sync` sem forçar) respeita o relógio. Editar um item já em backoff mantém `tentativas` e
+`proximaTentativaEm` (a edição só volta a `pending` e limpa o erro); o reenvio espera a hora que já estava marcada. Só o
+caso "mudou durante o envio" volta o item a pendente com `tentativas = 0` (`docs/sync-android.md` §4.2).
 
 ## 4. Tabela de códigos e erros de transporte
 
 | Resposta | O que significa | O que o app faz | Conta `tentativas`? |
 |---|---|---|---|
-| Sem rede, timeout, conexão caída (`IOException`) | não chegou ao servidor | falha comum: backoff (§2). Sem conexão, o `SyncManager` nem chama a API | sim |
+| Sem rede, timeout, conexão caída (`IOException`) | não chegou ao servidor | falha comum: backoff (§2) e conta no freio de servidor fora abaixo. Sem conexão, o `SyncManager` nem chama a API | sim |
 | 2xx | ok | sucesso; relê o item e confere a foto (`docs/sync-android.md` §4.2) | zera |
 | 400, 409, 413, 422 | o servidor recusou o **conteúdo** | hoje: falha comum com backoff, para sempre (lacuna, §6 P4) | sim |
 | 401 | sessão vencida | renovação da §1; não é falha do item | não |
@@ -59,7 +59,13 @@ no código e deve ser fixado por teste na próxima rodada.
 | 404 sem `request_id` (`"-"`) | rota inexistente / servidor velho | falha comum; **não** descarta nem conta como apagado | sim |
 | 429 por minuto | limite de pedidos | espera fixa de 60 s, sem falha e sem `tentativas`; **freia o `sync` inteiro** (nenhuma chamada depois, nem com `forcar`) | não |
 | 429 `daily_ai_limit` | cota diária de leitura por IA | falha comum (não é do sync de gastos) | sim |
-| 5xx (500, 502, 503, 504) | servidor com problema | falha comum: backoff (§2) | sim |
+| 5xx (500, 502, 503, 504) | servidor com problema | falha comum: backoff (§2) e conta no freio de servidor fora abaixo | sim |
+
+**Freio por falhas em série (P3):** dentro de um mesmo `sync`, o motor conta as falhas seguidas de transporte
+(`IOException`, inclusive timeout) ou 5xx. Sucesso de qualquer item zera a conta; 4xx e os demais erros não contam nem
+zeram; um lote de dias que falha inteiro conta 1. Na 3ª seguida a rodada é interrompida como no 429: os itens já tentados
+que falharam ficam com o backoff normal e os ainda não tentados ficam como estavam, sem `tentativas` nem
+`proximaTentativaEm` novos. O próximo gatilho (rede voltar, abrir o app, edição) começa outra rodada.
 
 Regras que valem sempre:
 - Nenhum cenário chama `PUT /ciclos/{id}/dias/lote` (só o POST).
@@ -74,24 +80,21 @@ Regras que valem sempre:
    vai recusar do mesmo jeito, e o usuário nunca é avisado de que aquele gasto não vai subir.
 2. **Sem jitter**: muitos aparelhos que perderam a rede juntos (queda do servidor) tentam todos no mesmo minuto.
 3. **`Retry-After` ignorado**: o 429 espera sempre 60 s e o 503 segue o backoff próprio, mesmo se o servidor mandar o tempo.
-4. **Servidor fora do ar não freia a rodada**: com 5xx ou timeout em série, uma rodada com 100 itens faz 100 pedidos
-   que vão falhar (bateria e dados), só o 429 interrompe a rodada.
 
 ## 6. Propostas (viram tarefas [Devin], uma por item; nenhuma muda o contrato com o servidor)
+
+A **P3 — freio por falhas em série** já está implementada; o comportamento é o do §4.
 
 - **P1 — jitter:** a espera passa a ser `base × (1 + sorteio de 0 a 0,2)` (acréscimo de até 20 %), teto de 3600 s mantido
   depois do sorteio. O sorteio vem de uma fonte injetada, para o teste ser exato.
 - **P2 — `Retry-After`:** se o 429 ou o 503 trouxer o cabeçalho (segundos), usar `max(valor, 60 s)` no 429 e
   `max(valor, backoff)` no 503, com teto de 3600 s. Sem cabeçalho ou ilegível, fica como hoje.
-- **P3 — freio por falhas em série:** 3 falhas seguidas de transporte ou 5xx **no mesmo `sync`** (de itens diferentes)
-  interrompem a rodada, como o 429 faz: os itens que não foram tentados ficam como estavam, sem `tentativas`. O próximo
-  gatilho (rede voltar, abrir o app, edição) começa outra rodada.
 - **P4 — erro de conteúdo para e pede ajuda (decisão de produto, depende do usuário):** 400, 409, 413 e 422 viram falha
   que **para** depois de 3 tentativas: o item fica `failed` sem `proximaTentativaEm`, e a tela mostra "Não foi possível
   enviar este gasto" com as ações **Tentar de novo** (zera `tentativas`) e **Apagar** (só o item). Enquanto isso não for
   decidido, vale o comportamento de hoje (repete de hora em hora).
 
-Ordem sugerida: P3, P2, P1 (independentes entre si e baratas), P4 depois da resposta do usuário.
+Ordem sugerida: P2, P1 (independentes entre si e baratas), P4 depois da resposta do usuário.
 
 ## 7. Casos de teste (iguais nos dois apps, com `FakeSyncApi` e `Clock` falso)
 
@@ -104,7 +107,7 @@ Ordem sugerida: P3, P2, P1 (independentes entre si e baratas), P4 depois da resp
 7. 403 `subscription_required` no POST de viagem: espera sem backoff, dias e gastos dela esperam; depois do `sync(forcar = true)` sobe tudo.
 8. 404 com `request_id`: descarta o item sem outra requisição; 404 sem `request_id`: falha com backoff e não descarta.
 9. 500, 503 e `IOException`: falha com backoff; um item em backoff não segura os outros da fila.
-10. Item editado durante o envio: volta a `pending`, `tentativas = 0`, sem backoff; editar um item já em backoff: fixar o comportamento atual.
+10. Item editado durante o envio: volta a `pending`, `tentativas = 0`, sem backoff; editar um item já em backoff mantém `tentativas` e `proximaTentativaEm`.
 11. Reenvio depois de resposta perdida usa o mesmo `client_id` e não duplica o gasto.
 12. Troca de conta no meio da falha: nada é gravado para o usuário novo; o 404 da troca não descarta.
 13. (P1) com sorteio fixo em 0 e em 1, a espera fica em `base` e `base × 1,2`, nunca acima de 3600 s.
