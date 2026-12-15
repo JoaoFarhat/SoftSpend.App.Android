@@ -478,6 +478,9 @@ class ComprasAguardandoViagemTest {
                 categoria: Categoria,
                 comprovante: ComprovanteParaGravar?,
                 criadoEm: Instant?,
+                moedaOriginal: String?,
+                valorOriginal: BigDecimal?,
+                cotacao: BigDecimal?,
             ) {
                 chegouNoCriar.complete(Unit)
                 liberarCriar.await()

@@ -19,12 +19,14 @@ import br.com.softspend.app.models.GastoDao
 import br.com.softspend.app.models.GastosDia
 import br.com.softspend.app.models.GastosDiaResponse
 import br.com.softspend.app.models.IntervaloDeViagem
+import br.com.softspend.app.models.MoedaDoGasto
 import br.com.softspend.app.models.SoftSpendDatabase
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.ValoresViagem
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.agoraNoBanco
 import br.com.softspend.app.models.cicloIdDoInicio
+import br.com.softspend.app.models.copiarMoeda
 import br.com.softspend.app.models.copiarOpenFinance
 import br.com.softspend.app.models.intervaloDoPeriodo
 import br.com.softspend.app.models.temAlteracaoLocal
@@ -80,15 +82,37 @@ interface Repositorio {
     suspend fun atualizar(forcar: Boolean = false)
     suspend fun carregarMaisViagens()
     suspend fun abrirViagem(cicloId: UUID)
-    suspend fun criarViagem(destino: String, ida: LocalDate, volta: LocalDate, total: BigDecimal)
-    suspend fun editarViagem(cicloId: UUID, destino: String, ida: LocalDate, volta: LocalDate, total: BigDecimal)
+    /** [moeda]: código ISO 4217 da viagem (padrão "BRL"). */
+    suspend fun criarViagem(
+        destino: String,
+        ida: LocalDate,
+        volta: LocalDate,
+        total: BigDecimal,
+        moeda: String = CicloSoftex.MOEDA_PADRAO,
+    )
+
+    /**
+     * [moeda]: a nova moeda da viagem (ISO 4217); `null` (padrão) mantém a que
+     * ela já tem — a tela de edição de hoje não conhece moeda e não pode voltar
+     * para reais uma viagem em outra moeda criada em outro aparelho.
+     */
+    suspend fun editarViagem(
+        cicloId: UUID,
+        destino: String,
+        ida: LocalDate,
+        volta: LocalDate,
+        total: BigDecimal,
+        moeda: String? = null,
+    )
     suspend fun apagarViagem(cicloId: UUID)
 
     /**
      * Cria o gasto e, com [comprovante], a nota junto: se a nota não deu para
      * proteger, **nenhum** gasto é salvo (lança [ErroDeComprovante.FalhaAoProteger]).
      * [criadoEm] é o `recebidaEm` da fila "sem viagem" (fase 5e): o gasto nasce
-     * na data em que a compra aconteceu, não na de hoje.
+     * na data em que a compra aconteceu, não na de hoje. [moedaOriginal],
+     * [valorOriginal] e [cotacao]: gasto feito em outra moeda; `null` (padrão)
+     * é gasto em reais.
      */
     suspend fun criarGasto(
         diaId: UUID,
@@ -97,8 +121,20 @@ interface Repositorio {
         categoria: Categoria,
         comprovante: ComprovanteParaGravar? = null,
         criadoEm: Instant? = null,
+        moedaOriginal: String? = null,
+        valorOriginal: BigDecimal? = null,
+        cotacao: BigDecimal? = null,
     )
-    suspend fun editarGasto(gastoId: UUID, diaId: UUID, titulo: String, valor: BigDecimal, categoria: Categoria)
+
+    /** [moeda]: [MoedaDoGasto.Manter] (padrão) reenvia o que o gasto já tem. */
+    suspend fun editarGasto(
+        gastoId: UUID,
+        diaId: UUID,
+        titulo: String,
+        valor: BigDecimal,
+        categoria: Categoria,
+        moeda: MoedaDoGasto = MoedaDoGasto.Manter,
+    )
     suspend fun apagarGasto(gastoId: UUID)
     suspend fun contarAlteracoesDaViagem(cicloId: UUID): Int
 
@@ -681,6 +717,8 @@ class RepositorioViagens(
                     // Gasto/dia local ainda não enviado: o total do servidor não o conta.
                     gastoTotal = if (comAlteracaoNaViagem) existente.gastoTotal else resp.gastoTotal,
                     periodo = resp.periodo, diaria = resp.diaria,
+                    // Sem o campo na resposta, "BRL" (como o iOS).
+                    moeda = resp.moedaOuPadrao,
                     backendId = resp.id ?: existente.backendId,
                     syncStatusRaw = SyncStatus.SYNCED.valor, syncError = null,
                 ),
@@ -692,7 +730,7 @@ class RepositorioViagens(
             clientId = resp.clientId ?: UUID.randomUUID().toString(),
             backendId = resp.id, userId = userId, valorTotal = resp.valorTotal,
             gastoTotal = resp.gastoTotal, diaria = resp.diaria, periodo = resp.periodo,
-            titulo = resp.titulo, syncStatusRaw = SyncStatus.SYNCED.valor,
+            titulo = resp.titulo, moeda = resp.moedaOuPadrao, syncStatusRaw = SyncStatus.SYNCED.valor,
         )
         cicloDao.inserir(novo, userId)
         return novo
@@ -826,7 +864,7 @@ class RepositorioViagens(
                     titulo = resp.titulo, valor = resp.valor, categoriaRaw = resp.categoria,
                     comprovanteUrl = resp.comprovanteUrl, diaId = dia.id,
                     syncStatusRaw = SyncStatus.SYNCED.valor, syncError = null,
-                ).copiarOpenFinance(resp),
+                ).copiarOpenFinance(resp).copiarMoeda(resp),
                 userId,
                 contexto,
             )
@@ -837,7 +875,7 @@ class RepositorioViagens(
             backendId = resp.id, valor = resp.valor, titulo = resp.titulo,
             categoriaRaw = resp.categoria, comprovanteUrl = resp.comprovanteUrl,
             syncStatusRaw = SyncStatus.SYNCED.valor,
-        ).copiarOpenFinance(resp)
+        ).copiarOpenFinance(resp).copiarMoeda(resp)
         if (gastoDao.inserir(novo, userId)) contexto.gravarGasto(novo)
     }
 
@@ -865,7 +903,7 @@ class RepositorioViagens(
         return "${ida.format(f)} - ${volta.format(f)}"
     }
 
-    override suspend fun criarViagem(destino: String, ida: LocalDate, volta: LocalDate, total: BigDecimal) {
+    override suspend fun criarViagem(destino: String, ida: LocalDate, volta: LocalDate, total: BigDecimal, moeda: String) {
         garantirGravavel()
         val userId = usuarioAtual() ?: throw APIError.ServerError("Usuario nao esta logado", "-", 401)
         val dias = maxOf(ChronoUnit.DAYS.between(ida, volta).toInt() + 1, 1)
@@ -873,6 +911,7 @@ class RepositorioViagens(
         val ciclo = CicloSoftex(
             userId = userId, valorTotal = total, gastoTotal = BigDecimal.ZERO,
             diaria = saldo, periodo = periodoDe(ida, volta), titulo = LimiteTexto.titulo(destino),
+            moeda = moeda,
         )
         banco.withTransaction {
             check(cicloDao.inserir(ciclo, userId))
@@ -886,7 +925,14 @@ class RepositorioViagens(
         pedirEnvio()
     }
 
-    override suspend fun editarViagem(cicloId: UUID, destino: String, ida: LocalDate, volta: LocalDate, total: BigDecimal) {
+    override suspend fun editarViagem(
+        cicloId: UUID,
+        destino: String,
+        ida: LocalDate,
+        volta: LocalDate,
+        total: BigDecimal,
+        moeda: String?,
+    ) {
         garantirGravavel()
         val userId = usuarioAtual() ?: throw APIError.ServerError("Usuario nao esta logado", "-", 401)
         val dias = maxOf(ChronoUnit.DAYS.between(ida, volta).toInt() + 1, 1)
@@ -918,6 +964,7 @@ class RepositorioViagens(
                 ciclo.copy(
                     titulo = LimiteTexto.titulo(destino), valorTotal = total, diaria = saldo,
                     periodo = periodoDe(ida, volta), gastoTotal = gastoTotal,
+                    moeda = moeda ?: ciclo.moeda,
                     syncStatusRaw = SyncStatus.PENDING.valor, syncError = null,
                 ),
                 userId,
@@ -950,6 +997,9 @@ class RepositorioViagens(
         categoria: Categoria,
         comprovante: ComprovanteParaGravar?,
         criadoEm: Instant?,
+        moedaOriginal: String?,
+        valorOriginal: BigDecimal?,
+        cotacao: BigDecimal?,
     ) {
         garantirGravavel()
         val userId = usuarioAtual() ?: throw APIError.ServerError("Usuario nao esta logado", "-", 401)
@@ -969,6 +1019,9 @@ class RepositorioViagens(
                 ).copy(
                         comprovanteDataCriptografado = ponteiro,
                         comprovanteMime = comprovante?.mime ?: GastosDia.MIME_PADRAO,
+                        moedaOriginal = moedaOriginal,
+                        valorOriginal = valorOriginal,
+                        cotacao = cotacao,
                     )
                 if (!gastoDao.inserir(gasto, userId)) return@withTransaction
                 cicloDao.atualizar(ciclo.copy(gastoTotal = ciclo.gastoTotal.add(valor)), userId)
@@ -1065,7 +1118,14 @@ class RepositorioViagens(
     private fun exigirNotas(): NotasCifradas =
         notas ?: throw ErroDeComprovante.FalhaAoProteger(IllegalStateException("notas não configuradas"))
 
-    override suspend fun editarGasto(gastoId: UUID, diaId: UUID, titulo: String, valor: BigDecimal, categoria: Categoria) {
+    override suspend fun editarGasto(
+        gastoId: UUID,
+        diaId: UUID,
+        titulo: String,
+        valor: BigDecimal,
+        categoria: Categoria,
+        moeda: MoedaDoGasto,
+    ) {
         garantirGravavel()
         val userId = usuarioAtual() ?: throw APIError.ServerError("Usuario nao esta logado", "-", 401)
         banco.withTransaction {
@@ -1077,9 +1137,11 @@ class RepositorioViagens(
             val ciclo = cicloDao.buscar(diaNovo.cicloId, userId) ?: return@withTransaction
             val diferenca = valor.subtract(gasto.valor)
             gastoDao.atualizar(
-                gasto.copy(
-                    titulo = LimiteTexto.titulo(titulo), valor = valor, categoriaRaw = categoria.valorServidor,
-                    diaId = diaId, syncStatusRaw = SyncStatus.PENDING.valor, syncError = null,
+                moeda.aplicar(
+                    gasto.copy(
+                        titulo = LimiteTexto.titulo(titulo), valor = valor, categoriaRaw = categoria.valorServidor,
+                        diaId = diaId, syncStatusRaw = SyncStatus.PENDING.valor, syncError = null,
+                    ),
                 ),
                 userId,
             )

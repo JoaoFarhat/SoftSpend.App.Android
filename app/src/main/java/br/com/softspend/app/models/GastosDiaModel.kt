@@ -24,8 +24,9 @@ import java.util.UUID
  *   [ComprovanteCifrado] compara pelo conteúdo, então o `equals` do
  *   `data class` funciona (um `ByteArray` solto compararia a referência).
  * - Open Finance: vêm na resposta do servidor (`copiarOpenFinance`, fase 3b).
- * - Moeda ([moedaOriginal], [valorOriginal], [cotacao]): o V2 do iOS, só local
- *   por enquanto.
+ * - Moeda ([moedaOriginal] em ISO 4217, [valorOriginal] nela e a [cotacao]
+ *   usada para chegar ao [valor] em reais): `null` no gasto em reais. Sobem no
+ *   POST/PUT (sempre as três chaves) e voltam na leitura do servidor.
  */
 @Entity(
     tableName = "gasto",
@@ -112,6 +113,31 @@ data class GastosDia(
     companion object {
         const val MIME_PADRAO = "image/jpeg"
         const val OPEN_FINANCE_STATUS_PADRAO = "PENDENTE"
+    }
+}
+
+/** A moeda na edição do gasto (o `MoedaDoGasto` do iOS). */
+sealed interface MoedaDoGasto {
+    /** O gasto com a moeda aplicada (sem mexer no resto). */
+    fun aplicar(gasto: GastosDia): GastosDia
+
+    /**
+     * Não informado (o padrão): fica a moeda, o valor original e a cotação que
+     * o gasto já tem, e o `PUT` os reenvia. A tela de edição de hoje não
+     * conhece moeda e não pode voltar para reais um gasto em euros.
+     */
+    data object Manter : MoedaDoGasto {
+        override fun aplicar(gasto: GastosDia) = gasto
+    }
+
+    /** Gasto em reais: limpa os três (o `PUT` manda `null` nas três chaves). */
+    data object Reais : MoedaDoGasto {
+        override fun aplicar(gasto: GastosDia) = gasto.copy(moedaOriginal = null, valorOriginal = null, cotacao = null)
+    }
+
+    /** Gasto em outra [moeda] (ISO 4217), com o [valor] nela e a [cotacao] usada. */
+    data class Definir(val moeda: String, val valor: BigDecimal, val cotacao: BigDecimal) : MoedaDoGasto {
+        override fun aplicar(gasto: GastosDia) = gasto.copy(moedaOriginal = moeda, valorOriginal = valor, cotacao = cotacao)
     }
 }
 

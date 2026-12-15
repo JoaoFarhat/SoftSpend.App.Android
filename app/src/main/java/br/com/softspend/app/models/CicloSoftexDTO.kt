@@ -1,13 +1,20 @@
+// `@EncodeDefault` ainda é experimental no kotlinx.serialization.
+@file:OptIn(ExperimentalSerializationApi::class)
+
 package br.com.softspend.app.models
 
 import br.com.softspend.app.network.DecimalDaAPI
+import br.com.softspend.app.network.TextoOuNuloDaAPI
 import java.math.BigDecimal
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 // `Models/DTOs/CicloSoftexDTO.swift` do iOS: o que vai e volta nas rotas
-// `/ciclos` (docs/sync-android.md §3). `moeda` não vai: as requisições do iOS
-// não a enviam (§9, pergunta 2).
+// `/ciclos` (docs/sync-android.md §3). A `moeda` da viagem (ISO 4217) vai
+// sempre, com padrão "BRL" — o `jsonDaAPI` não escreve valor padrão, então
+// ela leva `@EncodeDefault`.
 
 /** `POST /ciclos`. O [clientId] é a chave de idempotência no servidor. */
 @Serializable
@@ -17,6 +24,7 @@ data class CicloCreateRequest(
     @SerialName("valor_total") @Serializable(with = DecimalDaAPI::class) val valorTotal: BigDecimal,
     @Serializable(with = DecimalDaAPI::class) val diaria: BigDecimal,
     val periodo: String,
+    @EncodeDefault val moeda: String = CicloSoftex.MOEDA_PADRAO,
 )
 
 /** `PUT /ciclos/{id}`. Não leva a lista de dias (T3): dia novo sobe pelo
@@ -27,9 +35,14 @@ data class CicloUpdateRequest(
     @SerialName("valor_total") @Serializable(with = DecimalDaAPI::class) val valorTotal: BigDecimal,
     @Serializable(with = DecimalDaAPI::class) val diaria: BigDecimal,
     val periodo: String,
+    @EncodeDefault val moeda: String = CicloSoftex.MOEDA_PADRAO,
 )
 
-/** A viagem que o servidor devolve. [dias] só vem na leitura (fase 3d). */
+/**
+ * A viagem que o servidor devolve. [dias] só vem na leitura (fase 3d).
+ * [moeda] `null` na resposta de servidor que ainda não conhece o campo (ou
+ * com outro tipo): a viagem fica em "BRL" ([moedaOuPadrao]).
+ */
 @Serializable
 data class CicloResponse(
     val id: Long? = null,
@@ -40,4 +53,8 @@ data class CicloResponse(
     @Serializable(with = DecimalDaAPI::class) val diaria: BigDecimal,
     val titulo: String,
     val dias: List<DiaSoftexResponse>? = null,
-)
+    @Serializable(with = TextoOuNuloDaAPI::class) val moeda: String? = null,
+) {
+    /** A moeda a gravar no aparelho: a do servidor ou "BRL" (o `CicloSoftex(from:)` do iOS). */
+    val moedaOuPadrao: String get() = moeda ?: CicloSoftex.MOEDA_PADRAO
+}

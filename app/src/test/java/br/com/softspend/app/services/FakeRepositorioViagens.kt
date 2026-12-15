@@ -59,11 +59,18 @@ internal class FakeRepositorioViagens : Repositorio {
     data class ViagemGravada(val cicloId: UUID?, val destino: String, val ida: LocalDate, val volta: LocalDate, val total: BigDecimal)
     val viagensGravadas = mutableListOf<ViagemGravada>()
 
-    override suspend fun criarViagem(destino: String, ida: LocalDate, volta: LocalDate, total: BigDecimal) {
+    override suspend fun criarViagem(destino: String, ida: LocalDate, volta: LocalDate, total: BigDecimal, moeda: String) {
         falharSePreciso()
         viagensGravadas += ViagemGravada(null, destino, ida, volta, total)
     }
-    override suspend fun editarViagem(cicloId: UUID, destino: String, ida: LocalDate, volta: LocalDate, total: BigDecimal) {
+    override suspend fun editarViagem(
+        cicloId: UUID,
+        destino: String,
+        ida: LocalDate,
+        volta: LocalDate,
+        total: BigDecimal,
+        moeda: String?,
+    ) {
         falharSePreciso()
         viagensGravadas += ViagemGravada(cicloId, destino, ida, volta, total)
     }
@@ -94,6 +101,9 @@ internal class FakeRepositorioViagens : Repositorio {
         categoria: Categoria,
         comprovante: ComprovanteParaGravar?,
         criadoEm: Instant?,
+        moedaOriginal: String?,
+        valorOriginal: BigDecimal?,
+        cotacao: BigDecimal?,
     ) {
         segurarEscrita?.await()
         falharSePreciso()
@@ -159,7 +169,14 @@ internal class FakeRepositorioViagens : Repositorio {
         )
         return true
     }
-    override suspend fun editarGasto(gastoId: UUID, diaId: UUID, titulo: String, valor: BigDecimal, categoria: Categoria) {
+    override suspend fun editarGasto(
+        gastoId: UUID,
+        diaId: UUID,
+        titulo: String,
+        valor: BigDecimal,
+        categoria: Categoria,
+        moeda: br.com.softspend.app.models.MoedaDoGasto,
+    ) {
         segurarEscrita?.await()
         falharSePreciso()
         gastosGravados += GastoGravado(gastoId, diaId, titulo, valor, categoria)
