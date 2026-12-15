@@ -305,6 +305,87 @@ class LancarComFotoViewModelTest {
         assertEquals(NotaFiscal.ERRO_PDF_GRANDE, vm.estado.value.rascunho.aviso)
     }
 
+    // MARK: Nota pronta do "Compartilhar"
+
+    @Test fun notaProntaComConsentimentoSimLe() {
+        val vm = lancar(comFoto = false, consentimento = ConsentimentoEmMemoria(true))
+
+        vm.receberNotaPronta(NotaFiscal.Arquivo.Imagem(foto()))
+        scheduler.advanceUntilIdle()
+
+        assertTrue(vm.estado.value.nota is NotaDoRascunho.Foto)
+        assertEquals(1, leituras)
+        assertEquals("Padaria Local", vm.estado.value.rascunho.titulo)
+    }
+
+    @Test fun notaProntaSemRespostaPerguntaEmFolha() {
+        val c = ConsentimentoEmMemoria(null)
+        val vm = lancar(comFoto = false, consentimento = c)
+
+        vm.receberNotaPronta(NotaFiscal.Arquivo.Imagem(foto()))
+
+        assertTrue(vm.estado.value.perguntandoConsentimento)
+        assertNull(vm.estado.value.nota)
+        assertEquals(0, leituras)
+
+        vm.responderConsentimento(true)
+        scheduler.advanceUntilIdle()
+
+        assertFalse(vm.estado.value.perguntandoConsentimento)
+        assertTrue(vm.estado.value.nota is NotaDoRascunho.Foto)
+        assertEquals(1, leituras)
+        assertEquals(EtapaLancar.CONFIRMAR, vm.estado.value.etapa)
+    }
+
+    @Test fun notaProntaComConsentimentoNaoAnexaSemLer() {
+        val vm = lancar(comFoto = false, consentimento = ConsentimentoEmMemoria(false))
+
+        vm.receberNotaPronta(NotaFiscal.Arquivo.Imagem(foto()))
+        scheduler.advanceUntilIdle()
+
+        assertTrue(vm.estado.value.nota is NotaDoRascunho.Foto)
+        assertEquals(0, leituras)
+        assertFalse(vm.estado.value.lendo)
+        assertEquals("", vm.estado.value.rascunho.titulo)
+    }
+
+    @Test fun pdfProntoNaoPassaPelaLeitura() {
+        val vm = lancar(comFoto = false, consentimento = ConsentimentoEmMemoria(true))
+
+        vm.receberNotaPronta(NotaFiscal.Arquivo.Pdf(byteArrayOf(0x25, 0x50, 0x44, 0x46)))
+        scheduler.advanceUntilIdle()
+
+        val e = vm.estado.value
+        assertTrue(e.nota is NotaDoRascunho.Pdf)
+        assertTrue(e.comprovanteEhPdf)
+        assertFalse(e.preparandoNota)
+        assertEquals(0, leituras)
+    }
+
+    @Test fun erroDaNotaProntaViraAvisoNoFormulario() {
+        val vm = lancar(comFoto = false, consentimento = ConsentimentoEmMemoria(true))
+
+        vm.receberNotaPronta(NotaFiscal.Arquivo.Erro(NotaFiscal.ERRO_PDF_GRANDE))
+
+        assertNull(vm.estado.value.nota)
+        assertEquals(NotaFiscal.ERRO_PDF_GRANDE, vm.estado.value.rascunho.aviso)
+    }
+
+    @Test fun notaProntaNaEdicaoNaoLe() {
+        val base = viagem()
+        val dia = base.dias.first { it.data == d(5) }
+        val gasto = gastoDeTeste(titulo = "Almoço", valor = BigDecimal("30"), diaId = dia.id, comComprovante = false)
+        val v = base.copy(dias = base.dias.map { if (it.id == dia.id) it.copy(gastos = listOf(gasto)) else it })
+        val vm = lancar(viagem = v, comFoto = false, gastoId = gasto.id, consentimento = ConsentimentoEmMemoria(true))
+
+        vm.receberNotaPronta(NotaFiscal.Arquivo.Imagem(foto()))
+        scheduler.advanceUntilIdle()
+
+        assertTrue(vm.estado.value.nota is NotaDoRascunho.Foto)
+        assertEquals(0, leituras)
+        assertEquals("Almoço", vm.estado.value.rascunho.titulo)
+    }
+
     @Test fun salvarEsperaOArquivoTerminarDeAbrir() {
         val abrindo = CompletableDeferred<NotaFiscal.Arquivo>()
         val vm = lancar(abrir = { abrindo.await() })

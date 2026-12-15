@@ -65,6 +65,15 @@ sealed interface NotaDoRascunho {
     }
 }
 
+/** O anexo guardado enquanto a folha do consentimento espera resposta. */
+private sealed interface AnexoPendente {
+    /** O que veio de "Adicionar comprovante" do Confirmar (ainda precisa abrir o `Uri`). */
+    data class DoConfirmar(val resultado: ResultadoComprovante) : AnexoPendente
+
+    /** A nota já lida pela entrada do "Compartilhar" (não tem `Uri` para abrir de novo). */
+    data class Pronta(val arquivo: NotaFiscal.Arquivo) : AnexoPendente
+}
+
 /** O que a tela Lançar gasto / Editar gasto desenha (§7.5 do telas-android.md e §8.2/§8.3 do comprovante-android.md). */
 data class EstadoLancarGasto(
     val hoje: LocalDate,
@@ -164,8 +173,8 @@ class LancarGastoViewModel(
     /** O arquivo escolhido sendo lido. */
     private var abertura: Job? = null
 
-    /** A foto anexada pelo Confirmar esperando a resposta do consentimento. */
-    private var aguardandoConsentimento: ResultadoComprovante? = null
+    /** O anexo esperando a resposta do consentimento em folha. */
+    private var aguardandoConsentimento: AnexoPendente? = null
 
     private val _estado = MutableStateFlow(
         EstadoLancarGasto(
@@ -203,12 +212,12 @@ class LancarGastoViewModel(
     fun responderConsentimento(permitiu: Boolean) {
         consentimento.leituraAutomatica = permitiu
         if (_estado.value.etapa == EtapaLancar.CONSENTIMENTO) mudarEtapa(EtapaLancar.CAMERA)
-        liberarFotoAguardando()
+        liberarAnexoAguardando()
     }
 
     /** A folha do consentimento fechou sem resposta: anexa a foto sem ler (nada é gravado). */
     fun consentimentoSemResposta() {
-        liberarFotoAguardando()
+        liberarAnexoAguardando()
     }
 
     /** O que a câmera devolveu: anexa (lendo, se houver consentimento) e vai para o confirmar. */
@@ -257,10 +266,26 @@ class LancarGastoViewModel(
         if (resultado == ResultadoComprovante.SemFoto) return
         if (_estado.value.rascunho.salvando) return
         if (!_estado.value.editando && consentimento.leituraAutomatica == null) {
-            aguardandoConsentimento = resultado
+            aguardandoConsentimento = AnexoPendente.DoConfirmar(resultado)
             _estado.update { it.copy(perguntandoConsentimento = true) }
         } else {
             anexar(resultado)
+        }
+    }
+
+    /**
+     * A nota recebida pelo "Compartilhar", já lida do arquivo na entrada do
+     * app. O caminho é o mesmo do [anexarPeloConfirmar]: sem resposta de
+     * consentimento a folha pergunta antes, PDF não passa pela leitura e um
+     * erro de abertura vira aviso no formulário.
+     */
+    fun receberNotaPronta(arquivo: NotaFiscal.Arquivo) {
+        if (_estado.value.rascunho.salvando) return
+        if (!_estado.value.editando && consentimento.leituraAutomatica == null) {
+            aguardandoConsentimento = AnexoPendente.Pronta(arquivo)
+            _estado.update { it.copy(perguntandoConsentimento = true) }
+        } else {
+            anexarPronto(arquivo)
         }
     }
 
@@ -356,12 +381,29 @@ class LancarGastoViewModel(
         }
     }
 
-    /** Anexa a foto que esperava a resposta do consentimento (lê só se a resposta foi "sim"). */
-    private fun liberarFotoAguardando() {
-        val foto = aguardandoConsentimento
+    /** Anexa o que esperava a resposta do consentimento (lê só se a resposta foi "sim"). */
+    private fun liberarAnexoAguardando() {
+        val pendente = aguardandoConsentimento
         aguardandoConsentimento = null
         _estado.update { it.copy(perguntandoConsentimento = false) }
-        if (foto != null) anexar(foto)
+        when (pendente) {
+            is AnexoPendente.DoConfirmar -> anexar(pendente.resultado)
+            is AnexoPendente.Pronta -> anexarPronto(pendente.arquivo)
+            null -> Unit
+        }
+    }
+
+    /** Anexa o arquivo já lido pela entrada do "Compartilhar" (o fim do [receberArquivo], sem a abertura). */
+    private fun anexarPronto(arquivo: NotaFiscal.Arquivo) {
+        val ler = !_estado.value.editando
+        abertura?.cancel()
+        _estado.update { it.copy(preparandoNota = false) }
+        when (arquivo) {
+            is NotaFiscal.Arquivo.Pdf ->
+                _estado.update { it.copy(nota = NotaDoRascunho.Pdf(arquivo.bytes), removerNotaSalva = false) }
+            is NotaFiscal.Arquivo.Imagem -> receberImagem(arquivo.bitmap, ler)
+            is NotaFiscal.Arquivo.Erro -> mudarRascunho(_estado.value.rascunho.copy(aviso = arquivo.frase))
+        }
     }
 
     /** Anexa a foto (resolução original) e, se [ler] e houver consentimento, preenche os campos com a leitura. */
