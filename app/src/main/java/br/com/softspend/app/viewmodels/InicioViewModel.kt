@@ -149,14 +149,26 @@ class InicioViewModel(
      */
     fun abrirFila() {
         viewModelScope.launch {
-            val viagens = runCatching { repositorio.observarViagens().first() }.getOrDefault(emptyList())
-            // A data de cada compra no fuso do celular no momento de lançar (§3, item 6).
-            val fusoAgora = fuso()
-            val destinos = _estado.value.comprasFila.mapNotNull { compra ->
-                ViagemDoDia.viagemEDia(compra.recebidaEm.comoLocalDate(fusoAgora), viagens, fusoAgora)
-                    ?.let { compra.id to it }
-            }.toMap()
-            _estado.update { it.copy(destinosCompras = destinos, filaAberta = true) }
+            try {
+                val viagens = repositorio.observarViagens().first()
+                // A data de cada compra no fuso do celular no momento de lançar (§3, item 6).
+                val fusoAgora = fuso()
+                val destinos = _estado.value.comprasFila.mapNotNull { compra ->
+                    ViagemDoDia.viagemEDia(compra.recebidaEm.comoLocalDate(fusoAgora), viagens, fusoAgora)
+                        ?.let { compra.id to it }
+                }.toMap()
+                _estado.update { it.copy(destinosCompras = destinos, filaAberta = true) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _estado.update {
+                    it.copy(
+                        destinosCompras = emptyMap(),
+                        filaAberta = false,
+                        erro = ERRO_AO_LER_VIAGENS,
+                    )
+                }
+            }
         }
     }
 
@@ -240,5 +252,12 @@ class InicioViewModel(
 
     fun erroLido() {
         _estado.update { it.copy(erro = null) }
+    }
+
+    companion object {
+        val ERRO_AO_LER_VIAGENS = MensagemDeErro(
+            titulo = "Não deu certo",
+            mensagem = "Não foi possível ler suas viagens agora. Tente de novo.",
+        )
     }
 }
