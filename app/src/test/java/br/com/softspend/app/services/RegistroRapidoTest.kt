@@ -331,13 +331,13 @@ class RegistroRapidoTest {
         viagem(0)
         val negada = BancadaDeAvisos(
             CoroutineScope(Dispatchers.Unconfined),
-            permissao = PermissaoFalsa(permitidaAgora = false, resposta = true),
+            permissao = PermissaoFalsa(permitidaAgora = false, versaoSdk = 33, resposta = true),
         )
 
         registrar("90,00", "Restaurante", avisos = negada.avisos)
 
-        // A chave dos 80% é gravada, mas o formulário nunca vira um pedido de permissão.
-        assertTrue(negada.guarda.chaves.any { it.startsWith("80-") })
+        // O aviso não sai nem fica marcado como dado; o formulário nunca vira um pedido de permissão.
+        assertTrue(negada.guarda.chaves.isEmpty())
         assertEquals(0, negada.permissao.pedidos)
         assertTrue(negada.notificador.enviadas.isEmpty())
     }
