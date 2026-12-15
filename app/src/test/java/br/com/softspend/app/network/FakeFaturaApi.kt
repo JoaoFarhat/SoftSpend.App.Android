@@ -29,6 +29,8 @@ class FakeFaturaApi : FaturaApi {
     @Volatile var detalhe: CreditCardBillDetailResponse = CreditCardBillDetailResponse(id = 42, cartaoId = 1, billId = "fatura:teste")
     @Volatile var erroAoLer: Exception? = null
     @Volatile var erroAoGravar: Exception? = null
+    @Volatile var erroAoConfirmar: Exception? = null
+    @Volatile var erroAoRemover: Exception? = null
 
     /** Atraso antes de responder a leitura (servidor lento, para testar o cancelamento). */
     @Volatile var atrasoLeitura: Duration? = null
@@ -80,12 +82,14 @@ class FakeFaturaApi : FaturaApi {
     override suspend fun confirmarMatchFatura(matchId: Long): ExpenseTransactionMatchResponse {
         chamadas += "confirmar"
         confirmados += matchId
+        erroAoConfirmar?.let { throw it }
         return match(matchId, gastoIdDoMatch(matchId), "CONFIRMED", confirmado = true)
     }
 
     override suspend fun removerMatchFatura(matchId: Long): ExpenseTransactionMatchResponse {
         chamadas += "remover"
         removidos += matchId
+        erroAoRemover?.let { throw it }
         return match(matchId, gastoIdDoMatch(matchId), "PENDENTE", confirmado = false)
     }
 
