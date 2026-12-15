@@ -90,9 +90,9 @@ class ImportarFaturaViewTest {
         regra.waitForIdle()
     }
 
-    private fun conferindo(): ImportarFaturaViewModel {
+    private fun conferindo(fatura: FaturaLida? = null): ImportarFaturaViewModel {
         val vm = viewModel()
-        api.lida = faturaPadrao()
+        api.lida = fatura ?: faturaPadrao()
         runBlocking {
             assertTrue(vm.preparar(byteArrayOf(1), ArquivoFatura.Tipo.OFX, "fatura.ofx"))
             vm.ler()
@@ -112,8 +112,11 @@ class ImportarFaturaViewTest {
         regra.onNodeWithText("Padaria Sao Joao").assertExists()
         regra.onNodeWithText("Na fatura").assertExists()
         regra.onNodeWithText("Desvincular").assertExists()
+        regra.onNode(hasContentDescription("Desvincular compra Padaria Sao Joao, R$ 150,00")).assertExists()
         regra.onNodeWithText("Faltam na viagem").assertExists()
         regra.onNodeWithText("Uber Brasil").assertExists()
+        regra.onNode(hasContentDescription("Marcar compra Uber Brasil, R$ 50,00")).assertExists()
+        regra.onNode(hasContentDescription("Marcar compra Cafe Central, R$ 30,00")).assertExists()
         regra.onNodeWithText("23/07 · parcela 2 de 3").assertExists()
         regra.onNodeWithText("Estorno").assertExists()
         regra.onNode(hasContentDescription("1 compras fora da viagem, ignoradas")).assertExists()
@@ -125,18 +128,48 @@ class ImportarFaturaViewTest {
     @Test fun marcarTodasMarcaAsQueFaltamEViraDesmarcarTodas() {
         val vm = conferindo()
         desenhar(vm)
-        assertEquals(2, regra.onAllNodes(hasContentDescription("Marcar compra")).fetchSemanticsNodes().size)
+        regra.onNode(hasContentDescription("Marcar compra Uber Brasil, R$ 50,00")).assertExists()
+        regra.onNode(hasContentDescription("Marcar compra Cafe Central, R$ 30,00")).assertExists()
 
         regra.onNodeWithText("Marcar todas").performScrollTo().performClick()
         regra.waitForIdle()
 
         regra.onNodeWithText("Desmarcar todas").assertExists()
-        assertEquals(2, regra.onAllNodes(hasContentDescription("Desmarcar compra")).fetchSemanticsNodes().size)
+        regra.onNode(hasContentDescription("Desmarcar compra Uber Brasil, R$ 50,00")).assertExists()
+        regra.onNode(hasContentDescription("Desmarcar compra Cafe Central, R$ 30,00")).assertExists()
         assertTrue(vm.estado.value.faltam.all { it.marcada })
 
         regra.onNodeWithText("Desmarcar todas").performScrollTo().performClick()
         regra.waitForIdle()
         assertTrue(vm.estado.value.faltam.none { it.marcada })
+    }
+
+    @Test fun botaoDeMarcarEncontradoPeloNomeDaCompra() {
+        val vm = conferindo()
+        desenhar(vm)
+
+        regra.onNode(hasContentDescription("Marcar compra Uber Brasil, R$ 50,00")).performScrollTo().performClick()
+        regra.waitForIdle()
+
+        assertTrue(vm.estado.value.faltam.first { it.id == 1 }.marcada)
+        regra.onNode(hasContentDescription("Desmarcar compra Uber Brasil, R$ 50,00")).assertExists()
+    }
+
+    @Test fun confirmarEncontradoPeloNomeDaCompra() {
+        val fatura = faturaPadrao().let { fatura ->
+            fatura.copy(
+                compras = fatura.compras.map { compra ->
+                    if (compra.indice == 0) compra.copy(match = compra.match?.copy(status = "REVIEW")) else compra
+                },
+            )
+        }
+        val vm = conferindo(fatura)
+        desenhar(vm)
+
+        regra.onNode(hasContentDescription("Confirmar compra Padaria Sao Joao, R$ 150,00")).performScrollTo().performClick()
+        regra.waitForIdle()
+
+        assertTrue(vm.estado.value.jaLancadas.first { it.id == 0 }.confirmada)
     }
 
     @Test fun foraDaViagemAbreAoTocar() {
@@ -152,11 +185,11 @@ class ImportarFaturaViewTest {
         val vm = conferindo()
         desenhar(vm)
 
-        regra.onNodeWithText("Desvincular").performScrollTo().performClick()
+        regra.onNode(hasContentDescription("Desvincular compra Padaria Sao Joao, R$ 150,00")).performScrollTo().performClick()
         regra.waitForIdle()
 
         regra.onNodeWithText("Já lançadas").assertDoesNotExist()
-        regra.onNodeWithText("Vincular de novo").assertExists()
+        regra.onNode(hasContentDescription("Vincular de novo compra Padaria Sao Joao, R$ 150,00")).assertExists()
         assertEquals(listOf(0, 1, 2), vm.estado.value.faltam.map { it.id })
     }
 

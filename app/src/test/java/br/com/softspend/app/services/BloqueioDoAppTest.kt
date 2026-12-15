@@ -28,8 +28,14 @@ class BloqueioDoAppTest {
 
     private class Bancada(ativo: Boolean = true, var sessao: Boolean = true) {
         var agora = 1_000_000L
+        var temTrava = true
         val guarda = BloqueioEmMemoria(ativo)
-        val bloqueio = BloqueioDoApp(guarda, agora = { agora }, temSessao = { sessao })
+        val bloqueio = BloqueioDoApp(
+            guarda,
+            agora = { agora },
+            temSessao = { sessao },
+            celularTemTrava = { temTrava },
+        )
         var pedidos = 0
 
         /** O próximo pedido responde isto (`null` = fica esperando [resposta]). */
@@ -434,8 +440,8 @@ class BloqueioDoAppTest {
         assertFalse(b.bloqueio.pedindo)
     }
 
-    /** O celular perdeu o bloqueio de tela: não há o que pedir; desliga e abre. */
-    @Test fun celularSemTravaDesligaEAbre() = runTest {
+    /** O celular perdeu o bloqueio de tela: não há o que pedir; destranca só desta vez, sem gravar nada. */
+    @Test fun celularSemTravaDestrancaSemDesligar() = runTest {
         val b = Bancada()
         b.bloqueio.aoComecar()
         b.responder = ResultadoBiometria.SemTrava
@@ -443,50 +449,78 @@ class BloqueioDoAppTest {
         b.bloqueio.desbloquear()
 
         assertFalse(b.bloqueio.trancado.value)
-        assertFalse(b.bloqueio.ativo.value)
-        assertEquals(listOf(false), b.guarda.gravados)
+        assertTrue("a preferência segue ligada", b.bloqueio.ativo.value)
+        assertTrue("nada foi gravado", b.guarda.gravados.isEmpty())
     }
 
     /**
-     * A partida a frio depois de a pessoa tirar o bloqueio de tela do celular:
-     * o pedido automático responde "sem trava", a escolha é esquecida e a
-     * partida seguinte já nasce destrancada — sem pedir nem trancar de novo.
+     * Com o celular sem bloqueio de tela, a preferência ligada não tranca nem
+     * pede — na partida a frio nem na volta depois de 30 s. Com a trava do
+     * celular de volta, a partida seguinte tranca como antes.
      */
     @Test fun celularSemTravaNaoVoltaATrancarNaProximaPartida() = runTest {
         val guarda = BloqueioEmMemoria(ativo = true)
         var agora = 1_000_000L
-        val primeiraPartida = BloqueioDoApp(guarda, agora = { agora }, temSessao = { true })
-        primeiraPartida.ligarPedido { ResultadoBiometria.SemTrava }
+        var temTrava = false
+        var pedidos = 0
+        val pedidor: PedidorDeDesbloqueio = {
+            pedidos++
+            ResultadoBiometria.Desbloqueou
+        }
+        val primeiraPartida = BloqueioDoApp(
+            guarda,
+            agora = { agora },
+            temSessao = { true },
+            celularTemTrava = { temTrava },
+        )
+        primeiraPartida.ligarPedido(pedidor)
 
         primeiraPartida.aoComecar()
-        assertTrue("a preferência ainda ligada tranca a partida a frio", primeiraPartida.trancado.value)
-        assertEquals(ResultadoBiometria.SemTrava, primeiraPartida.desbloquearSozinho())
-        assertFalse(primeiraPartida.trancado.value)
-        assertFalse(primeiraPartida.ativo.value)
-        assertFalse(primeiraPartida.pedindo)
-        assertFalse(primeiraPartida.devePedirSozinho())
-        assertEquals(listOf(false), guarda.gravados)
 
-        // Na mesma execução do app, sair por mais de 30 s e voltar não retranca.
+        assertTrue(primeiraPartida.ativo.value)
+        assertFalse("partida a frio sem trava do celular não tranca", primeiraPartida.trancado.value)
+        assertFalse(primeiraPartida.devePedirSozinho())
+        assertEquals("nenhum pedido na partida sem trava do celular", 0, pedidos)
+        assertTrue(guarda.gravados.isEmpty())
+
+        // Na mesma execução do app, sair por mais de 30 s e voltar também não tranca.
         primeiraPartida.aoParar()
         agora += 31_000L
         primeiraPartida.aoComecar()
         assertFalse(primeiraPartida.trancado.value)
         assertFalse(primeiraPartida.devePedirSozinho())
+        assertEquals(0, pedidos)
 
-        val segundaPartida = BloqueioDoApp(guarda, agora = { agora }, temSessao = { true })
-        var pedidosNaSegundaPartida = 0
-        segundaPartida.ligarPedido {
-            pedidosNaSegundaPartida++
-            ResultadoBiometria.Desbloqueou
-        }
+        // O PIN voltou: a próxima partida a frio tranca com a mesma preferência ligada.
+        temTrava = true
+        val segundaPartida = BloqueioDoApp(
+            guarda,
+            agora = { agora },
+            temSessao = { true },
+            celularTemTrava = { temTrava },
+        )
+        segundaPartida.ligarPedido(pedidor)
 
         segundaPartida.aoComecar()
 
-        assertFalse(segundaPartida.ativo.value)
-        assertFalse(segundaPartida.trancado.value)
-        assertFalse(segundaPartida.devePedirSozinho())
-        assertEquals("nenhum pedido na partida já estabilizada", 0, pedidosNaSegundaPartida)
+        assertTrue(segundaPartida.ativo.value)
+        assertTrue(segundaPartida.trancado.value)
+        assertTrue(segundaPartida.devePedirSozinho())
+        assertTrue("a preferência nunca foi regravada", guarda.gravados.isEmpty())
+    }
+
+    /** Com a trava do celular de volta durante a mesma execução, a volta depois de 30 s também tranca. */
+    @Test fun travaDoCelularDeVoltaFazVoltaDepoisDe30sTrancar() = runTest {
+        val b = Bancada()
+        b.temTrava = false
+        b.bloqueio.aoComecar()
+        assertFalse(b.bloqueio.trancado.value)
+
+        b.temTrava = true
+        b.foraPor(31)
+
+        assertTrue(b.bloqueio.trancado.value)
+        assertTrue(b.bloqueio.devePedirSozinho())
     }
 
     @Test fun ligarPedeAConfirmacaoAntesDeGravar() = runTest {
@@ -523,15 +557,15 @@ class BloqueioDoAppTest {
         assertEquals(listOf(false), b.guarda.gravados)
     }
 
-    /** O pedido responde "sem bloqueio de tela": desliga direto. */
-    @Test fun desligarSemTravaDesligaDireto() = runTest {
+    /** O pedido responde "sem bloqueio de tela": não confirma o desligar nem grava nada. */
+    @Test fun desligarSemTravaNaoGrava() = runTest {
         val b = Bancada()
         b.responder = ResultadoBiometria.SemTrava
 
         b.bloqueio.desligarComConfirmacao()
 
-        assertFalse(b.bloqueio.ativo.value)
-        assertEquals(listOf(false), b.guarda.gravados)
+        assertTrue(b.bloqueio.ativo.value)
+        assertTrue(b.guarda.gravados.isEmpty())
     }
 
     /** Sair da conta pelo `AuthService` desliga a escolha e abre a cortina. */
@@ -549,6 +583,20 @@ class BloqueioDoAppTest {
         // Sem a escolha, a próxima volta não tranca.
         b.foraPor(3600)
         assertFalse(b.bloqueio.trancado.value)
+    }
+
+    /** Mesmo com o celular sem trava, sair da conta continua gravando a preferência desligada. */
+    @Test fun sairDaContaComCelularSemTravaAindaGravaFalse() {
+        val b = Bancada()
+        b.temTrava = false
+        b.bloqueio.aoComecar()
+        assertFalse(b.bloqueio.trancado.value)
+
+        val auth = authLogado(desligarBloqueio = { b.bloqueio.desligar() })
+        auth.logout()
+
+        assertFalse(b.bloqueio.ativo.value)
+        assertEquals(listOf(false), b.guarda.gravados)
     }
 
     /** Apagar a conta passa pelo mesmo `logout`: desliga também. */

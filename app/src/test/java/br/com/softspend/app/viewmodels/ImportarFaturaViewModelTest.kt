@@ -24,6 +24,7 @@ import java.io.IOException
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.util.Collections
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -83,6 +84,18 @@ class ImportarFaturaViewModelTest {
                 if (dia.data != d(21)) return@map dia
                 val gasto = gastoDeTeste(titulo = "Padaria Sao Joao", valor = BigDecimal("150"), diaId = dia.id).copy(backendId = 7)
                 dia.copy(gastos = listOf(gasto))
+            },
+        )
+    }
+
+    /** A viagem padrão com um segundo gasto já lançado (`backendId` 8) no dia 22. */
+    private fun viagemComDoisGastosLancados(): Viagem {
+        val base = viagem()
+        return base.copy(
+            dias = base.dias.map { dia ->
+                if (dia.data != d(22)) return@map dia
+                val gasto8 = gastoDeTeste(titulo = "Uber Brasil", valor = BigDecimal("50"), diaId = dia.id).copy(backendId = 8)
+                dia.copy(gastos = dia.gastos + gasto8)
             },
         )
     }
@@ -315,6 +328,7 @@ class ImportarFaturaViewModelTest {
         assertEquals(listOf(99L), api.removidos)
         assertEquals("PENDENTE", repo.selosOpenFinance.getValue(7).status)
         assertNull(repo.selosOpenFinance.getValue(7).matchBackendId)
+        assertEquals("nenhum gasto novo", vm.e.resumoImportacao)
     }
 
     @Test fun confirmarRepeteConfirmNoServidor() = runTest {
@@ -331,6 +345,101 @@ class ImportarFaturaViewModelTest {
         assertEquals(listOf(99L), api.confirmados)
         assertEquals("CONFIRMED", repo.selosOpenFinance.getValue(7).status)
         assertTrue(repo.selosOpenFinance.getValue(7).confirmado)
+        assertEquals("nenhum gasto novo · 1 compra já era lançada", vm.e.resumoImportacao)
+    }
+
+    @Test fun desvincularComFalhaNoServidorAvisaNoResumoENaoLimpaOSelo() = runTest {
+        val vm = viewModel()
+        conferindo(vm)
+        api.detalhe = detalhePadrao()
+        api.erroAoRemover = IOException("sem rede")
+
+        vm.desvincular(0)
+        vm.importar()
+
+        assertEquals(EtapaFatura.Pronto, vm.e.etapa)
+        assertEquals(listOf(99L), api.removidos)
+        assertTrue(vm.e.resumoImportacao.contains("1 vínculo não foi desfeito no servidor"))
+        // Como o DELETE não chegou ao servidor, o "Desvincular" não limpa o selo local.
+        assertEquals("AUTO_MATCHED", repo.selosOpenFinance.getValue(7).status)
+        assertEquals(99L, repo.selosOpenFinance.getValue(7).matchBackendId)
+    }
+
+    @Test fun duasConfirmacoesComFalhaNoServidorAvisamNoResumo() = runTest {
+        val vm = viewModel(viagemComDoisGastosLancados())
+        val fatura = faturaPadrao().copy(
+            compras = listOf(
+                compra(0, d(21), "150", "PADARIA SAO JOAO", match = MatchPreviaFatura(7, 55, "REVIEW")),
+                compra(1, d(22), "50", "UBER BRASIL", match = MatchPreviaFatura(8, 60, "REVIEW")),
+            ),
+        )
+        conferindo(vm, fatura)
+        api.detalhe = detalhePadrao().copy(
+            transacoes = listOf(
+                transacao(1, matchId = 99, gastoId = 7, status = "REVIEW"),
+                transacao(2, matchId = 100, gastoId = 8, status = "REVIEW"),
+            ),
+        )
+        api.erroAoConfirmar = IOException("sem rede")
+
+        vm.confirmar(0)
+        vm.confirmar(1)
+        vm.importar()
+
+        assertEquals(EtapaFatura.Pronto, vm.e.etapa)
+        assertEquals(listOf(99L, 100L), api.confirmados)
+        assertTrue(vm.e.resumoImportacao.contains("2 confirmações não chegaram ao servidor"))
+        // Sem a confirmação do servidor os selos continuam como vieram da conciliação.
+        assertEquals("REVIEW", repo.selosOpenFinance.getValue(7).status)
+        assertFalse(repo.selosOpenFinance.getValue(7).confirmado)
+        assertEquals("REVIEW", repo.selosOpenFinance.getValue(8).status)
+        assertFalse(repo.selosOpenFinance.getValue(8).confirmado)
+    }
+
+    @Test fun vinculoAusenteNaRespostaNaoContaNoResumo() = runTest {
+        val vm = viewModel()
+        conferindo(vm)
+        // A resposta não trouxe o vínculo do gasto 7: nem a chamada é feita.
+        api.detalhe = detalhePadrao().copy(transacoes = listOf(transacao(2)))
+        api.erroAoRemover = IOException("sem rede")
+
+        vm.desvincular(0)
+        vm.importar()
+
+        assertTrue(api.removidos.isEmpty())
+        assertEquals("nenhum gasto novo", vm.e.resumoImportacao)
+    }
+
+    @Test fun falhaAoGravarSeloNaoContaComoFalhaDaApiNoResumo() = runTest {
+        val vm = viewModel()
+        conferindo(vm)
+        api.detalhe = detalhePadrao()
+        repo.erroAoAplicarSelo = IOException("falha local")
+
+        vm.desvincular(0)
+        vm.importar()
+
+        assertEquals(EtapaFatura.Pronto, vm.e.etapa)
+        assertEquals(listOf(99L), api.removidos)
+        assertFalse(vm.e.resumoImportacao.contains("não foi desfeito no servidor"))
+    }
+
+    @Test fun cancelamentoDoDesvincularContinuaSubindo() = runTest {
+        val vm = viewModel()
+        conferindo(vm)
+        api.detalhe = detalhePadrao()
+        api.erroAoRemover = CancellationException("cancelado")
+
+        vm.desvincular(0)
+        var subiu = false
+        try {
+            vm.importar()
+        } catch (e: CancellationException) {
+            subiu = true
+        }
+
+        assertTrue(subiu)
+        assertEquals(EtapaFatura.Importando, vm.e.etapa)
     }
 
     // endregion
@@ -961,6 +1070,14 @@ class ImportarFaturaViewModelTest {
         )
         assertEquals("nenhum gasto novo", ImportarFaturaViewModel.resumo(0, 0, 0, false))
         assertEquals("1 gasto não foi criado", ImportarFaturaViewModel.resumo(0, 1, 0, false))
+        assertEquals(
+            "nenhum gasto novo · 2 vínculos não foram desfeitos no servidor",
+            ImportarFaturaViewModel.resumo(0, 0, 0, false, vinculosNaoDesfeitos = 2),
+        )
+        assertEquals(
+            "nenhum gasto novo · 1 confirmação não chegou ao servidor",
+            ImportarFaturaViewModel.resumo(0, 0, 0, false, confirmacoesNaoEnviadas = 1),
+        )
         assertEquals("3 gastos ainda não enviados podem aparecer como faltando", ImportarFaturaViewModel.textoPendentes(3))
     }
 

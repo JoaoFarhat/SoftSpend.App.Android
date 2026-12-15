@@ -8,7 +8,7 @@ Decisão do usuário de 08/12: opcional, ligado no Perfil, **só no Android por 
 | Peça | Arquivo | O que faz |
 |---|---|---|
 | Máquina de estados | `services/EstadoDoBloqueio.kt` | Função pura `transicao(estado, evento, podeTrancar)`: a tabela abaixo, sem Android, relógio nem corrotina. |
-| Bloqueio | `services/BloqueioDoApp.kt` | Guarda o estado, traduz `onStart`/`onStop`/pedidos em eventos; relógio injetado (`SystemClock.elapsedRealtime`). Vive no `SoftSpendApp` (o processo). |
+| Bloqueio | `services/BloqueioDoApp.kt` | Guarda o estado, traduz `onStart`/`onStop`/pedidos em eventos; relógio (`SystemClock.elapsedRealtime`) e trava do celular injetados. Vive no `SoftSpendApp` (o processo). |
 | Preferência | `BloqueioSalvo` (mesmo arquivo) | `bloqueioAtivo` nas SharedPreferences `softspend`, padrão desligado, gravação com `commit`. |
 | Pedido ao sistema | `services/Biometria.kt` | `BIOMETRIC_WEAK or DEVICE_CREDENTIAL`, título "SoftSpend", subtítulo "Desbloqueie para ver seus gastos"; só abre com a Activity em `RESUMED`. |
 | Cortina | `scenes/BloqueioView.kt` | Na raiz do `setContent`, por cima da navegação, sem tirá-la da composição. |
@@ -33,8 +33,11 @@ própria cortina (`ConteudoComBloqueio`), então qualquer Activity coberta por e
    pede nada — o pedido devolve `null` na hora, sem ficar esperando uma tela de fundo; a já visível espera o
    `RESUMED`, porque o prompt do sistema não abre antes. Cancelou: continua trancado e espera o toque em "Desbloquear".
 6. Sair da conta e apagar a conta desligam (o `logout` chama `desligar`; o `ApagarDadosLocais` limpa as preferências).
-7. O pedido responde "sem bloqueio de tela" (a pessoa tirou o PIN do celular): desliga e abre — sem isso a
-   pessoa ficaria presa fora do app, e quem segura o celular destravado já teria acesso a ele.
+7. O pedido responde "sem bloqueio de tela" (a pessoa tirou o PIN do celular): destranca só desta vez e
+   não grava nada — a preferência segue ligada, senão quem pusesse o PIN de volta ficaria sem bloqueio sem
+   saber. Enquanto o celular estiver sem trava, `podeTrancar` é falso: nem a partida a frio nem a volta depois
+   de 30 s trancam ou pedem. Com o bloqueio de tela de volta, a próxima partida a frio ou volta depois de 30 s
+   tranca como antes.
 8. Duas entradas trancam juntas (`MainActivity` e `RegistrarGastoActivity` são tarefas separadas) e as duas cortinas
    podem pedir ao mesmo tempo. O pedido de quem não está em primeiro plano não pode travar o botão da outra:
    o toque em "Desbloquear" descarta um pedido de outra entrada que ainda não abriu (a espera do `RESUMED`) e roda
@@ -57,7 +60,7 @@ trocando `onStart`/`onStop` do processo pelas fases da cena (`scenePhase` ativo 
 | `Trancado(pedirSozinho)` | fechada | `pedirSozinho`: o próximo `onResume` pede uma vez, sem toque. |
 | `Pedindo(id, origem, paradoDuranteOPedido)` | fechada se `origem = Trancado` | Um pedido ao sistema aberto. `origem` (`Livre` ou `Trancado`) é para onde volta se não desbloquear. `paradoDuranteOPedido` = o `onStop` do meio do pedido: `(desde, voltou)`, onde `voltou` diz se o `onStart` já chegou depois dele. `id` separa o pedido vigente de um descartado. |
 
-`podeTrancar` = "Bloquear o app" ligado **e** há sessão; só é consultado quando o prazo já mandaria trancar.
+`podeTrancar` = "Bloquear o app" ligado, há sessão **e** o celular tem bloqueio de tela; só é consultado quando o prazo já mandaria trancar.
 "Passou do prazo" = `paradoEm` nulo (partida a frio) ou `agora − paradoEm > 30 s` (30 s cravados não trancam).
 
 ### Eventos
@@ -70,7 +73,7 @@ trocando `onStart`/`onStop` do processo pelas fases da cena (`scenePhase` ativo 
 - `PedidoTerminou(id, fim, agora)`: `fim` é `Desbloqueou`, `SemTrava` ou um "não desbloqueou" — `Cancelou` (a
   pessoa ou o sistema fechou), `NaoAbriu` (sem tela em `RESUMED` ou descartado), `Falhou` (exceção do
   `BiometricPrompt`; vai ao log, só o tipo) e `Interrompido` (a corrotina de quem pediu morreu).
-- `Desligou`: sair da conta, apagar a conta, desligar no Perfil, celular sem bloqueio de tela.
+- `Desligou`: sair da conta, apagar a conta, desligar no Perfil.
 
 ### Transições
 
@@ -98,7 +101,7 @@ trocando `onStart`/`onStop` do processo pelas fases da cena (`scenePhase` ativo 
 | Q5 | `Pedindo(…)` | `PedidoComecou` | qualquer outro caso | igual (o novo pedido devolve "nada" sem abrir) |
 | T1 | qualquer um que não seja `Pedindo(id)` | `PedidoTerminou(id)` | — | igual (resposta tardia de pedido descartado é ignorada) |
 | T2 | `Pedindo(id, …)` | `PedidoTerminou(id, Desbloqueou)` | — | `Livre` (o `onStop` do meio some: senha do Android 8 a 10) |
-| T3 | `Pedindo(id, …)` | `PedidoTerminou(id, SemTrava)` | — | `Livre`, e o bloqueio desliga |
+| T3 | `Pedindo(id, …)` | `PedidoTerminou(id, SemTrava)` | — | `Livre` (só desta vez; a preferência não muda) |
 | T4 | `Pedindo(id, Trancado, _)` | `PedidoTerminou(id, não desbloqueou)` | — | `Trancado(false)` (espera o toque) |
 | T5 | `Pedindo(id, Livre, nada)` | `PedidoTerminou(id, não desbloqueou)` | — | `Livre` |
 | T6 | `Pedindo(id, Livre, (d, não))` | `PedidoTerminou(id, não desbloqueou)` | — | `Contando(d)` (o `onStart` decide) |
@@ -161,9 +164,12 @@ Na versão pública mostrada com a tela do celular bloqueada, o título continua
 ## Perfil
 
 - Regra 1: ligar e desligar pedem antes a digital, o rosto ou a senha; cancelou, fica como estava.
-  Se o pedido responder "sem bloqueio de tela", desligar acontece direto.
-- Regra 2: celular sem bloqueio de tela, a chave fica apagada e o apoio vira
-  "Ligue o bloqueio de tela do celular para usar esta opção." (relido ao voltar das configurações).
+  Se o pedido responder "sem bloqueio de tela", nada é gravado; com o celular já sem trava, desligar acontece
+  direto, sem pedido.
+- Regra 2: celular sem bloqueio de tela (relido ao voltar das configurações). Com a chave desligada, ela fica
+  apagada e o apoio vira "Ligue o bloqueio de tela do celular para usar esta opção." Com a chave ligada, ela
+  continua ligada e habilitada, o apoio vira "O celular está sem bloqueio de tela: o SoftSpend abre sem pedir
+  até você ligar de novo." e desligar não pede nada.
 
 ## Keystore
 
@@ -175,7 +181,8 @@ Nenhuma chave muda: `setUserAuthenticationRequired(false)` continua. O bloqueio 
    voltar (cortina + pedido); cancelar (fica trancado); "Desbloquear" (abre); 29 s fora não tranca; recentes sem
    miniatura; "voltar" na cortina manda para o fundo; diálogo "Excluir conta" aberto some ao trancar e volta ao
    destrancar; "Sair da conta" na cortina leva ao "Entrar" com a chave desligada; desligar no Perfil pede a digital.
-2. Emulador sem bloqueio de tela: a chave não liga e o apoio explica.
+2. Emulador sem bloqueio de tela: desligada, a chave não liga e o apoio explica; ligada, ela continua ligada,
+   o app abre sem pedido e desligar não pede nada.
 3. Android 8 (API 26 ou 27) com PIN e digital: pedido de digital abre sem travar; "Usar senha" abre a tela do
    sistema e, ao voltar, o app não tranca de novo; recentes em branco (`FLAG_SECURE`).
 4. Com a chave ligada: o atalho "Registrar gasto" abre já coberto pela cortina e pelo pedido; depois do desbloqueio

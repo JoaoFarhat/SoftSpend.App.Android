@@ -140,11 +140,15 @@ internal class FakeRepositorioViagens : Repositorio {
     /** `backendId`s que existem "no aparelho" (o teste põe os dos gastos já lançados). */
     val backendIdsLocais = mutableSetOf<Long>()
 
+    /** Com valor, toda gravação local do selo falha. */
+    var erroAoAplicarSelo: Exception? = null
+
     override suspend fun aplicarOpenFinanceStatus(
         gastoBackendId: Long,
         status: String?,
         match: br.com.softspend.app.models.ExpenseTransactionMatchResponse?,
     ): Boolean {
+        erroAoAplicarSelo?.let { throw it }
         val existe = gastoBackendId in backendIdsLocais ||
             viagens.value.any { v -> v.dias.any { d -> d.gastos.any { it.backendId == gastoBackendId } } }
         if (!existe) return false

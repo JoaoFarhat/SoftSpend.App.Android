@@ -1,15 +1,19 @@
 package br.com.softspend.app.services
 
 import android.content.Context
+import android.content.ContextWrapper
 import androidx.test.core.app.ApplicationProvider
 import br.com.softspend.app.models.BancoLocal
 import br.com.softspend.app.models.DiaPainel
 import br.com.softspend.app.models.PainelHoje
 import br.com.softspend.app.models.SyncStatus
+import br.com.softspend.app.models.UserDTO
 import br.com.softspend.app.models.bancoEmMemoria
 import br.com.softspend.app.models.contar
 import br.com.softspend.app.models.semearViagem
+import br.com.softspend.app.network.CofreDeTokensNoCofre
 import br.com.softspend.app.network.CofreEmMemoria
+import br.com.softspend.app.network.FakeRedefinicaoSenhaAPI
 import java.io.File
 import java.time.Instant
 import kotlinx.coroutines.test.runTest
@@ -43,6 +47,63 @@ class ApagarDadosLocaisTest {
     /** O banco de teste como uma abertura normal (de verdade, com disco). */
     private fun aberturaNoArquivo() =
         BancoLocal.Abertura(banco, semEspacoNoDisco = false, pastaDeBackup = null)
+
+    /** O contexto do app, só com as pastas da limpeza trocadas pelas do teste. */
+    private fun contextoComPastas(
+        filesDir: File = contexto.filesDir,
+        noBackupFilesDir: File = contexto.noBackupFilesDir,
+    ): Context = object : ContextWrapper(contexto) {
+        override fun getFilesDir(): File = filesDir
+        override fun getNoBackupFilesDir(): File = noBackupFilesDir
+    }
+
+    private class ResultadoDaExclusao(
+        val falhaDaLimpeza: Throwable?,
+        val cofre: CofreEmMemoria,
+        val exclusoes: ExclusoesPendentesEmMemoria,
+    )
+
+    /**
+     * O `AuthService` de produção comandando a limpeza de produção: é ele quem
+     * só tira o marcador quando o [ApagarDadosLocais] termina sem falha.
+     */
+    private suspend fun excluirContaComLimpezaReal(contextoDaLimpeza: Context): ResultadoDaExclusao {
+        val usuario = GuardaUsuarioEmMemoria()
+        usuario.gravar(UserDTO("u1", "Ana", "ana", "ana@x.com"))
+        val cofre = CofreEmMemoria()
+        val tokens = CofreDeTokensNoCofre(cofre)
+        tokens.gravarRefreshToken("refresh-teste")
+        tokens.gravarAccessToken("access-teste")
+        // Não é token: a saída da sessão não o apaga; só a limpeza da conta apaga.
+        cofre.gravar("segredo_extra", byteArrayOf(1))
+        val exclusoes = ExclusoesPendentesEmMemoria()
+        var falhaDaLimpeza: Throwable? = null
+        val auth = AuthService(
+            usuario = usuario,
+            tokens = tokens,
+            apiDeSessao = FakeRedefinicaoSenhaAPI(),
+            entrarNoServidor = { error("sem login neste teste") },
+            registrarNoServidor = { error("sem cadastro neste teste") },
+            deletarContaNoServidor = {},
+            apagarDadosLocais = { userId ->
+                try {
+                    ApagarDadosLocais.apagar(userId, contextoDaLimpeza, cofre) { aberturaNoArquivo() }
+                } catch (e: Exception) {
+                    falhaDaLimpeza = e
+                    throw e
+                }
+            },
+            lerRefreshTokenParaRevogar = { null },
+            descartarTokensEmMemoria = {},
+            revogarSessaoNoServidor = {},
+            registrar = {},
+            exclusoes = exclusoes,
+        )
+
+        auth.deleteAccount()
+
+        return ResultadoDaExclusao(falhaDaLimpeza, cofre, exclusoes)
+    }
 
     @Test fun apagaCiclosDiasGastosUsuarioEMantemOutro() = runTest {
         val minha = banco.semearViagem("u1")
@@ -325,6 +386,57 @@ class ApagarDadosLocaisTest {
 
         assertTrue(corrompido.exists())
         assertFalse(backup.exists())
+    }
+
+    /**
+     * `filesDir` existe, mas não lista (aqui um arquivo comum no lugar da
+     * pasta): a limpeza informa a falha no fim — não dá por apagada uma cópia
+     * do banco que não conseguiu ver.
+     */
+    @Test fun filesDirQueExisteMasNaoListaInformaFalhaNoFim() = runTest {
+        val arquivoNoLugarDaPasta = File(contexto.filesDir, "files-dir-como-arquivo").apply { writeText("x") }
+        assertTrue(arquivoNoLugarDaPasta.exists())
+        assertNull(arquivoNoLugarDaPasta.listFiles())
+        val contextoDaLimpeza = contextoComPastas(filesDir = arquivoNoLugarDaPasta)
+        val minha = banco.semearViagem("u1")
+        BloqueioSalvo(contexto).gravar(true)
+        check(BloqueioSalvo(contexto).ler())
+
+        val resultado = excluirContaComLimpezaReal(contextoDaLimpeza)
+
+        assertEquals(
+            "Não deu para listar a pasta ${arquivoNoLugarDaPasta.name}.",
+            resultado.falhaDaLimpeza?.message,
+        )
+        assertNull(banco.gastoDao().buscar(minha.gasto.id, "u1"))
+        assertFalse(BloqueioSalvo(contexto).ler())
+        assertEquals(emptyList<String>(), resultado.cofre.nomes())
+        assertEquals(listOf(ExclusaoPendente("u1", confirmada = true)), resultado.exclusoes.ler())
+    }
+
+    /**
+     * `noBackupFilesDir` existe, mas não lista: idem para as cópias
+     * corrompidas da fila — a falha sobe no fim e o marcador fica.
+     */
+    @Test fun noBackupFilesDirQueExisteMasNaoListaInformaFalhaNoFim() = runTest {
+        val arquivoNoLugarDaPasta = File(contexto.noBackupFilesDir, "no-backup-como-arquivo").apply { writeText("x") }
+        assertTrue(arquivoNoLugarDaPasta.exists())
+        assertNull(arquivoNoLugarDaPasta.listFiles())
+        val contextoDaLimpeza = contextoComPastas(noBackupFilesDir = arquivoNoLugarDaPasta)
+        val minha = banco.semearViagem("u1")
+        BloqueioSalvo(contexto).gravar(true)
+        check(BloqueioSalvo(contexto).ler())
+
+        val resultado = excluirContaComLimpezaReal(contextoDaLimpeza)
+
+        assertEquals(
+            "Não deu para listar a pasta ${arquivoNoLugarDaPasta.name}.",
+            resultado.falhaDaLimpeza?.message,
+        )
+        assertNull(banco.gastoDao().buscar(minha.gasto.id, "u1"))
+        assertFalse(BloqueioSalvo(contexto).ler())
+        assertEquals(emptyList<String>(), resultado.cofre.nomes())
+        assertEquals(listOf(ExclusaoPendente("u1", confirmada = true)), resultado.exclusoes.ler())
     }
 
     /** Limpeza retomada com outra conta logada: as quarentenas (que misturam usuários) saem também. */

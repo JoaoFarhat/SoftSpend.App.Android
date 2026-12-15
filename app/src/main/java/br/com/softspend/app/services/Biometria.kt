@@ -55,7 +55,7 @@ object Biometria {
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    // Só "o celular não tem bloqueio de tela" desliga o bloqueio; todo o
+                    // Só "o celular não tem bloqueio de tela" vira SemTrava; todo o
                     // resto (cancelou, sensor ocupado, muitas tentativas) mantém trancado.
                     terminar(
                         if (errorCode == BiometricPrompt.ERROR_NO_DEVICE_CREDENTIAL) {

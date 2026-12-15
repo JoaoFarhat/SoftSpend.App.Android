@@ -9,6 +9,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -98,12 +99,13 @@ class PerfilAcessibilidadeTest {
         fontScale: Float = 2f,
         notificacoesPermitidas: Boolean = false,
         celularTemTrava: Boolean = true,
+        bloqueioAtivo: Boolean = false,
     ): PerfilViewModel {
         val avisos = BancadaDeAvisos(
             escopoDeTeste(),
             permissao = PermissaoFalsa(permitidaAgora = notificacoesPermitidas),
         )
-        val bloqueio = BloqueioDoApp(BloqueioEmMemoria(), agora = { 0L }, temSessao = { true })
+        val bloqueio = BloqueioDoApp(BloqueioEmMemoria(bloqueioAtivo), agora = { 0L }, temSessao = { true })
         val vm = PerfilViewModel(
             authLogado(),
             TemaEmMemoria(),
@@ -217,5 +219,17 @@ class PerfilAcessibilidadeTest {
         linha.assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off))
         assertTrue(linha.fetchSemanticsNode().config.getOrNull(SemanticsProperties.Disabled) != null)
         regra.onNodeWithText(TextosPerfil.BLOQUEAR_APP_SEM_TRAVA).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun fonte200BloqueioLigadoSemTravaDoCelularContinuaLigadoParaTalkBack() {
+        desenharPerfil(celularTemTrava = false, bloqueioAtivo = true)
+
+        val linha = regra.onNode(hasText(TextosPerfil.BLOQUEAR_APP) and isToggleable())
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertIsEnabled()
+        linha.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+        linha.assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On))
+        regra.onNodeWithText(TextosPerfil.BLOQUEAR_APP_SEM_TRAVA_LIGADO).performScrollTo().assertIsDisplayed()
     }
 }
