@@ -270,13 +270,24 @@ class RedefinirSenhaViewModelTest {
 
         assertTrue(vm.bloqueado)
         assertEquals(
-            "Muitas tentativas erradas. Por segurança, peça um novo código daqui a 24 horas.",
+            "Muitas tentativas erradas. Por segurança, peça um novo código daqui a 1 hora.",
             vm.erro,
         )
         assertEquals(RedefinirSenhaViewModel.Texto.bloqueado, vm.erro)
         assertFalse(vm.codigoRecusado)
         assertFalse(vm.podeReenviar)
         assertFalse(vm.podeRedefinir)
+    }
+
+    @Test fun textoBloqueadoUsaSingularEPlural() {
+        assertEquals(
+            "Muitas tentativas erradas. Por segurança, peça um novo código daqui a 1 hora.",
+            RedefinirSenhaViewModel.Texto.textoBloqueado(1),
+        )
+        assertEquals(
+            "Muitas tentativas erradas. Por segurança, peça um novo código daqui a 2 horas.",
+            RedefinirSenhaViewModel.Texto.textoBloqueado(2),
+        )
     }
 
     @Test fun reenviarCodigoNaoZeraAsRecusas() = runBlocking {

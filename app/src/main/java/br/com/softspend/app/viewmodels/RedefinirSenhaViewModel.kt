@@ -23,7 +23,7 @@ import kotlinx.coroutines.launch
 // nova. O servidor responde igual com ou sem conta, então os textos dizem
 // "se houver uma conta". Depois de trocar a senha, entra direto com ela.
 //
-// Depois de 5 códigos errados o servidor não manda código novo por 24 h e
+// Depois de 5 códigos errados o servidor não manda código novo por 1 h e
 // responde 202 do mesmo jeito — a tela conta as recusas por e-mail e bloqueia
 // em vez de prometer um e-mail que não chega.
 
@@ -52,8 +52,13 @@ class RedefinirSenhaViewModel(
         const val muitasTentativas = "Muitas tentativas. Tente de novo em instantes."
         const val semConexao = "Sem conexão com o servidor. Confira a internet e tente de novo."
         const val inesperado = "Não foi possível concluir agora. Tente de novo."
-        val bloqueado =
-            "Muitas tentativas erradas. Por segurança, peça um novo código daqui a $HORAS_BLOQUEIO horas."
+
+        fun textoBloqueado(horas: Int): String {
+            val unidade = if (horas == 1) "hora" else "horas"
+            return "Muitas tentativas erradas. Por segurança, peça um novo código daqui a $horas $unidade."
+        }
+
+        val bloqueado = textoBloqueado(HORAS_BLOQUEIO)
     }
 
     var email by mutableStateOf(email.trim())
@@ -278,7 +283,7 @@ class RedefinirSenhaViewModel(
         /// (`services/redefinicao_senha_service.py`): com tantas recusas o
         /// servidor não manda código novo nesse período.
         const val MAX_TENTATIVAS = 5
-        const val HORAS_BLOQUEIO = 24
+        const val HORAS_BLOQUEIO = 1
     }
 }
 
