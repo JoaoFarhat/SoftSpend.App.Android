@@ -22,6 +22,9 @@ import kotlinx.coroutines.async
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 
+/** Sorteio fixo dos testes de sync: sem acréscimo no backoff. */
+internal val semSorteio: () -> Double = { 0.0 }
+
 /** Relógio dos testes: parado em [instante] até o teste avançar. */
 internal class RelogioDeTeste(
     @Volatile var instante: Instant,
@@ -62,6 +65,7 @@ internal class CenarioDeSync(val userId: String = "usuario-teste") : AutoCloseab
         api = api,
         relogio = relogio,
         usuarioAtual = { usuario.id },
+        sorteio = semSorteio,
         registrar = { registros.add(it) },
     )
 

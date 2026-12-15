@@ -197,6 +197,7 @@ class SyncManagerTest {
             api = api,
             relogio = cenario.relogio,
             usuarioAtual = { cenario.userId },
+            sorteio = semSorteio,
             registrar = { cenario.registros.add(it) },
         )
         val manager = novoManager(escopo = this, engine = engine)

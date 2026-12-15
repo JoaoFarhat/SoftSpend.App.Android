@@ -240,7 +240,7 @@ class SyncEngineTest {
     }
 
     private suspend fun gastoComNota(envio: EnvioDeComprovante): Pair<SyncEngine, GastosDia> {
-        val engine = SyncEngine(cenario.banco, api, cenario.relogio, { cenario.usuario.id }, envio, registrar = {})
+        val engine = SyncEngine(cenario.banco, api, cenario.relogio, { cenario.usuario.id }, envio, sorteio = semSorteio, registrar = {})
         cenario.criarViagemOffline()
         val gasto = cenario.gastos().single()
         cenario.alterarGasto(gasto.id) { it.copy(comprovanteDataCriptografado = ComprovanteCifrado(byteArrayOf(1, 2, 3))) }
@@ -258,7 +258,7 @@ class SyncEngineTest {
             // Dentro da espera, um sync sem forçar não chama nada.
             engine.sync(cenario.userId)
             val atual = checkNotNull(cenario.gasto(gasto.id))
-            cenario.relogio.avancar(EstadoSync.backoff(atual.tentativas).seconds)
+            cenario.relogio.avancar(EstadoSync.backoff(atual.tentativas, semSorteio).seconds)
         }
 
         val esperas = nota.instantes.zipWithNext { a, b -> java.time.Duration.between(a, b).seconds }
@@ -359,7 +359,7 @@ class SyncEngineTest {
                 }
             }
         }
-        val engine = SyncEngine(cenario.banco, api, cenario.relogio, { cenario.usuario.id }, envio, registrar = {})
+        val engine = SyncEngine(cenario.banco, api, cenario.relogio, { cenario.usuario.id }, envio, sorteio = semSorteio, registrar = {})
         cenario.criarViagemOffline()
         val gasto = cenario.gastos().single()
         cenario.alterarGasto(gasto.id) { it.copy(comprovanteDataCriptografado = ComprovanteCifrado(byteArrayOf(9))) }
@@ -547,10 +547,10 @@ class SyncEngineTest {
     @Test fun backoffDobraAteOTeto() {
         val esperados = listOf(120L, 240L, 480L, 960L, 1920L, 3600L, 3600L, 3600L)
         esperados.forEachIndexed { i, segundos ->
-            assertEquals(segundos, EstadoSync.backoff(i + 1).seconds)
+            assertEquals(segundos, EstadoSync.backoff(i + 1, semSorteio).seconds)
         }
-        assertEquals(3600L, EstadoSync.backoff(1000).seconds)
-        val falha = EstadoSync.falha(EstadoSync.sucesso(), "x", cenario.agora)
+        assertEquals(3600L, EstadoSync.backoff(1000, semSorteio).seconds)
+        val falha = EstadoSync.falha(EstadoSync.sucesso(), "x", cenario.agora, semSorteio)
         assertEquals(cenario.agora.plusSeconds(120), falha.proximaTentativaEm)
         assertEquals(1, falha.tentativas)
         assertEquals(SyncStatus.FAILED, falha.syncStatus)

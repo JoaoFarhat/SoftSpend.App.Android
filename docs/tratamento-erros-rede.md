@@ -14,23 +14,26 @@ Base: `docs/sync-android.md` §3.1 e §4.4; esta página não substitui, detalha
 
 O 401 que sobrar depois da renovação **não** entra na fila de reenvio: é sessão (desloga só pelas regras da fase 2a).
 
-## 2. Backoff exponencial (como está hoje)
+## 2. Backoff exponencial com sorteio (como está hoje)
 
 - Cada item guarda `tentativas` e `proximaTentativaEm`. O `sync` só tenta o item se `forcar`, ou `proximaTentativaEm` vazio,
   ou já passou (`deveTentar`).
-- Falha (`marcarFalha`): `tentativas += 1` e `proximaTentativaEm = agora + 60 s × min(2^tentativas, 60)`.
+- Falha (`marcarFalha`): `tentativas += 1`. A espera-base é `60 s × min(2^tentativas, 60)` e o item agenda
+  `proximaTentativaEm = agora + min(base × (1 + s), 3600 s)`, com `s` entre 0 e 0,2 (acréscimo de até 20%). O teto de
+  3600 s é aplicado depois do sorteio; por isso, da 6ª falha em diante a espera é sempre 3600 s.
 
-| Falha nº | Espera até a próxima tentativa |
-|---|---|
-| 1 | 2 min (120 s) |
-| 2 | 4 min |
-| 3 | 8 min |
-| 4 | 16 min |
-| 5 | 32 min |
-| 6 em diante | 60 min (teto, para sempre) |
+| Falha nº | Espera-base | Espera com o sorteio |
+|---|---|---|
+| 1 | 2 min (120 s) | 120 a 144 s |
+| 2 | 4 min | 240 a 288 s |
+| 3 | 8 min | 480 a 576 s |
+| 4 | 16 min | 960 a 1152 s |
+| 5 | 32 min | 1920 a 2304 s |
+| 6 em diante | 60 min | 3600 s (teto) |
 
 - Sucesso zera `tentativas` e `proximaTentativaEm`.
-- Sem jitter (nenhum sorteio no tempo) e sem limite de tentativas: hoje um item que sempre falha tenta de hora em hora para sempre.
+- O sorteio vem de uma fonte injetada no `SyncEngine` (`sorteio`, padrão `Random.Default.nextDouble(0.0, 0.2)`), para o
+  teste ser exato. Não há limite de tentativas: um item que sempre falha tenta de hora em hora para sempre.
 - O "agora" vem do `Clock` injetado (os testes não esperam de verdade).
 - Backoff é **por item**, não da fila: um gasto em espera não segura os outros.
 
@@ -78,16 +81,14 @@ Regras que valem sempre:
 
 1. **Erro de conteúdo repete para sempre** (400, 409, 413, 422): a cada hora o app manda de novo um pedido que o servidor
    vai recusar do mesmo jeito, e o usuário nunca é avisado de que aquele gasto não vai subir.
-2. **Sem jitter**: muitos aparelhos que perderam a rede juntos (queda do servidor) tentam todos no mesmo minuto.
-3. **`Retry-After` ignorado**: o 429 espera sempre 60 s e o 503 segue o backoff próprio. Não é lacuna de verdade: o
+2. **`Retry-After` ignorado**: o 429 espera sempre 60 s e o 503 segue o backoff próprio. Não é lacuna de verdade: o
    servidor de hoje não manda o cabeçalho (ver P2).
 
 ## 6. Propostas (viram tarefas [Devin], uma por item; nenhuma muda o contrato com o servidor)
 
-A **P3 — freio por falhas em série** já está implementada; o comportamento é o do §4.
+A P1 (jitter) e a **P3 — freio por falhas em série** já estão implementadas: a espera é `base × (1 + sorteio de 0 a 0,2)`,
+com o teto de 3600 s depois do sorteio (§2), e o freio é o do §4. As demais:
 
-- **P1 — jitter:** a espera passa a ser `base × (1 + sorteio de 0 a 0,2)` (acréscimo de até 20 %), teto de 3600 s mantido
-  depois do sorteio. O sorteio vem de uma fonte injetada, para o teste ser exato.
 - **P2 — `Retry-After`: FICA DE FORA (decidido em 14/12, conferido no `SoftSpend.App.Backend`).** O servidor não manda
   o cabeçalho em nenhum caso:
   - 429 por minuto (slowapi): `limiter.py` cria `Limiter(key_func=...)` sem `headers_enabled`, então o
@@ -108,11 +109,11 @@ A **P3 — freio por falhas em série** já está implementada; o comportamento 
   enviar este gasto" com as ações **Tentar de novo** (zera `tentativas`) e **Apagar** (só o item). Enquanto isso não for
   decidido, vale o comportamento de hoje (repete de hora em hora).
 
-Ordem sugerida: P1 (P2 fora; P3 já feita), P4 depois da resposta do usuário.
+Ordem sugerida: P4 depois da resposta do usuário (P1 e P3 já feitas; P2 fora).
 
 ## 7. Casos de teste (iguais nos dois apps, com `FakeSyncApi` e `Clock` falso)
 
-1. 1ª falha de rede: `proximaTentativaEm = agora + 120 s`; 2ª: +240 s; 6ª e as seguintes: +3600 s.
+1. Com sorteio fixo em 0, 1ª falha de rede: `proximaTentativaEm = agora + 120 s`; 2ª: +240 s; 6ª e as seguintes: +3600 s.
 2. Item em backoff e `sync(forcar = false)` antes da hora: a API não é chamada.
 3. O mesmo com `forcar = true`: o item é tentado.
 4. Sucesso depois de falhas: `tentativas = 0` e `proximaTentativaEm = null`.
@@ -124,7 +125,7 @@ Ordem sugerida: P1 (P2 fora; P3 já feita), P4 depois da resposta do usuário.
 10. Item editado durante o envio: volta a `pending`, `tentativas = 0`, sem backoff; editar um item já em backoff mantém `tentativas` e `proximaTentativaEm`.
 11. Reenvio depois de resposta perdida usa o mesmo `client_id` e não duplica o gasto.
 12. Troca de conta no meio da falha: nada é gravado para o usuário novo; o 404 da troca não descarta.
-13. (P1) com sorteio fixo em 0 e em 1, a espera fica em `base` e `base × 1,2`, nunca acima de 3600 s.
+13. (P1) com sorteio fixo em 0 e em 0,2, a espera fica em `base` e `base × 1,2`, nunca acima de 3600 s.
 14. (P3) 3 falhas de rede seguidas de itens diferentes interrompem a rodada; o 4º item não recebe chamada nem `tentativas`.
 (P4 ganha os seus casos quando virar tarefa; P2 está fora.)
 

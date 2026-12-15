@@ -194,6 +194,7 @@ class TrocaDeContaSyncTest {
             api = api,
             relogio = cenario.relogio,
             usuarioAtual = { if (cenario.dia(dia.id)?.syncStatus == SyncStatus.SYNCED) "B" else "A" },
+            sorteio = semSorteio,
             registrar = {},
         )
         engine.sync("A", forcar = true)

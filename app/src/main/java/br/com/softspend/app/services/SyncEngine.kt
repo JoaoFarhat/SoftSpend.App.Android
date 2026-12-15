@@ -24,6 +24,7 @@ import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.random.Random
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -55,6 +56,7 @@ class SyncEngine(
     private val relogio: Clock,
     private val usuarioAtual: suspend () -> String?,
     private val envioDeComprovante: EnvioDeComprovante = EnvioDeComprovante.NADA_A_ENVIAR,
+    private val sorteio: () -> Double = { Random.Default.nextDouble(0.0, 0.2) },
     private val registrar: (String) -> Unit = { Log.i(TAG, it) },
 ) {
     private val cicloDao = banco.cicloDao()
@@ -202,7 +204,7 @@ class SyncEngine(
             return resultado
         }
 
-        fun falha(atual: EstadoSync, erro: String) = EstadoSync.falha(atual, erro, agoraDoRelogio())
+        fun falha(atual: EstadoSync, erro: String) = EstadoSync.falha(atual, erro, agoraDoRelogio(), sorteio)
 
         /** "Mudou durante o envio": o estado e o pedido de outra passada. */
         fun marcarMudou(): EstadoSync {
