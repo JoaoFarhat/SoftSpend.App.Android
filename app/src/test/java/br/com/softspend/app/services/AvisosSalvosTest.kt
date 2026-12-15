@@ -60,6 +60,19 @@ class AvisosSalvosTest {
         assertTrue("80-$ciclo-2025-05-10" in guardadas)
     }
 
+    @Test fun esquecerTiraSoAsChavesPassadas() {
+        val guarda = AvisosSalvos(contexto)
+        val manter = "80-$ciclo-2025-07-20"
+        val esquecer1 = "80-$ciclo-2025-07-21"
+        val esquecer2 = "passou-$ciclo-2025-07-21"
+        guarda.registrar(setOf(manter, esquecer1, esquecer2))
+
+        guarda.esquecer(setOf(esquecer1, esquecer2, "passou-$ciclo-2025-07-22"))
+
+        assertEquals(setOf(manter), AvisosSalvos(contexto).avisados())
+        assertEquals(setOf(manter), preferencias.getStringSet(AvisoDiaria.CHAVE_ENVIADOS, null))
+    }
+
     @Test fun permissaoPedidaComecaFalsaEFicaGravada() {
         val guarda = AvisosSalvos(contexto)
         assertFalse(guarda.permissaoPedida)

@@ -24,6 +24,10 @@ internal class GuardaAvisosEmMemoria(ativos: Boolean = true) : GuardaAvisos {
         this.chaves.clear()
         this.chaves += todas
     }
+
+    override fun esquecer(chaves: Set<String>) {
+        this.chaves -= chaves
+    }
 }
 
 internal class NotificadorFalso : NotificadorDeAvisos {
