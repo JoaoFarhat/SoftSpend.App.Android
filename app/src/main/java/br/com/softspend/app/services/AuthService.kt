@@ -128,6 +128,9 @@ class AuthService(
     /** A importação de fatura por arquivo (`/api/faturas`, fase 5d). Em
      *  produção é o mesmo `NetworkManager`; `null` nos testes. */
     val apiDeFatura: br.com.softspend.app.network.FaturaApi? = null,
+    /** A cotação sugerida do gasto em outra moeda (`GET /cotacao/{moeda}`). Em
+     *  produção é o mesmo `NetworkManager`; `null` nos testes. */
+    val apiDeCotacao: br.com.softspend.app.network.CotacaoApi? = null,
     /** Tira da bandeja os avisos de diária (fase 6a) — toda saída de sessão chama. */
     private val cancelarNotificacoes: () -> Unit = {},
     /**
@@ -648,6 +651,7 @@ class AuthService(
                 apagarRelatorios = { PastaDeRelatorios.apagarTodos(contexto.cacheDir) },
                 apiDeExtracao = rede,
                 apiDeFatura = rede,
+                apiDeCotacao = rede,
                 cancelarNotificacoes = { NotificationManagerCompat.from(contexto).cancelAll() },
                 apagarResumoDoWidget = {
                     // Um arquivo pequeno: apagar na hora, como o cofre e o usuário.

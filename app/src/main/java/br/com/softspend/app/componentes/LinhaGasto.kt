@@ -33,7 +33,8 @@ fun rotuloAcessivelLinhaGasto(gasto: Gasto, fuso: ZoneId): String {
         "${gasto.categoria.nomeLocalizado}, $hora"
     }
     val envio = gasto.estadoEnvio.rotuloAcessivel?.let { ", $it" } ?: ""
-    return "${gasto.titulo}, $apoio, ${formatarBRL(gasto.valor)}$envio"
+    val conversao = gasto.textoConversao?.let { ", $it" } ?: ""
+    return "${gasto.titulo}, $apoio, ${formatarBRL(gasto.valor)}$conversao$envio"
 }
 
 /**
@@ -82,6 +83,15 @@ fun LinhaGasto(gasto: Gasto, modifier: Modifier = Modifier) {
                 )
             }
         }
-        ValorMonetario(gasto.valor, simbolo = false, modifier = Modifier.padding(start = Espaco.m))
+        val conversao = gasto.textoConversao
+        if (conversao != null) {
+            // Gasto em outra moeda: "R$ 77,63" e, menor, "€ 12,50 a 6,21".
+            Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = Espaco.m)) {
+                ValorMonetario(gasto.valor, cor = coresTema.texto)
+                Text(conversao, fontSize = 12.sp, color = coresTema.textoFraco, maxLines = 1)
+            }
+        } else {
+            ValorMonetario(gasto.valor, simbolo = false, modifier = Modifier.padding(start = Espaco.m))
+        }
     }
 }

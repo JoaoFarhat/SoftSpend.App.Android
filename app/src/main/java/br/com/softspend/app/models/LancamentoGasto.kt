@@ -1,7 +1,9 @@
 package br.com.softspend.app.models
 
+import br.com.softspend.app.services.GastoEmMoeda
 import br.com.softspend.app.services.LimiteTexto
 import br.com.softspend.app.services.LimiteValor
+import br.com.softspend.app.services.MoedaNaTela
 import br.com.softspend.app.tema.formatarValorSemSimbolo
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -57,17 +59,81 @@ data class RascunhoGasto(
     val salvando: Boolean = false,
     /** Algum resultado da leitura do comprovante já preencheu os campos (fase 5). */
     val leuComprovante: Boolean = false,
+    /** Código ISO da moeda em que [valorTexto] está. Real = gasto em reais, sem cotação. Muda só por [trocarMoeda]. */
+    val moeda: String = MoedaNaTela.REAL,
+    /** Campo da cotação (reais por 1 unidade da moeda), como aparece na tela. */
+    val cotacaoTexto: String = "",
+    /** A pessoa digitou a cotação (ou ela veio guardada no gasto em edição): a sugestão que chega depois não a troca. */
+    val cotacaoFixada: Boolean = false,
+    val origemCotacao: OrigemCotacao? = null,
+    /** Moeda, valor nela e cotação do gasto em edição, como estavam (só gasto em outra moeda). */
+    val moedaGuardada: MoedaGuardada? = null,
 ) {
     enum class Campo { TITULO, VALOR, CATEGORIA }
 
+    /** De onde veio a cotação que está no campo. */
+    enum class OrigemCotacao {
+        /** Sugestão do servidor (Banco Central). */
+        BANCO_CENTRAL,
+
+        /** A busca falhou: a última usada nesta moeda. */
+        ULTIMA_USADA,
+
+        /** Digitada pela pessoa. */
+        DIGITADA,
+
+        /** A do gasto em edição, sem buscar de novo. */
+        GUARDADA,
+    }
+
+    /** Os três dados de moeda de um gasto já salvo em outra moeda. */
+    data class MoedaGuardada(val moeda: String, val valor: BigDecimal, val cotacao: BigDecimal)
+
     val editando: Boolean get() = gastoId != null
 
-    /** "43,10", "43.10" ou "R$ 1.183" → valor com 2 casas. Inválido vale 0. */
-    val valor: BigDecimal get() = lerValorDigitado(valorTexto) ?: BigDecimal.ZERO
+    val emReais: Boolean get() = moeda == MoedaNaTela.REAL
 
-    /** Descrição não vazia + valor > 0 + valor ≤ teto + dia escolhido + não salvando. */
+    /** O número digitado, na moeda escolhida: "43,10", "43.10" ou "R$ 1.183" → 2 casas. Inválido vale 0. */
+    val valorDigitado: BigDecimal get() = lerValorDigitado(valorTexto) ?: BigDecimal.ZERO
+
+    /** Cotação do campo; `null` em reais ou com o campo vazio, zero ou ilegível. */
+    val cotacao: BigDecimal? get() = if (emReais) null else MoedaNaTela.lerCotacao(cotacaoTexto)
+
+    /**
+     * O valor em reais — o que vai para o total, a diária e o teto. Em outra
+     * moeda, `valorDigitado × cotacao` (2 casas); sem cotação, 0.
+     */
+    val valor: BigDecimal
+        get() {
+            if (emReais) return valorDigitado
+            val cotacao = this.cotacao
+            // Edição sem mexer em moeda, valor e cotação: fica o valor em reais
+            // guardado. O servidor aceita 1 centavo de diferença na conta, e
+            // recalcular mudaria o total da viagem numa edição só do título.
+            val guardada = moedaGuardada
+            if (guardada != null && cotacao != null && guardada.moeda == moeda &&
+                guardada.valor.compareTo(valorDigitado) == 0 && guardada.cotacao.compareTo(cotacao) == 0
+            ) {
+                return valorOriginal
+            }
+            return GastoEmMoeda.converter(valorDigitado, cotacao) ?: BigDecimal.ZERO
+        }
+
+    /** Outra moeda sem cotação válida: o Salvar fica desligado. */
+    val faltaCotacao: Boolean get() = !emReais && cotacao == null
+
+    /** O que vai para o repositório; `null` em outra moeda sem cotação (não grava). */
+    val moedaDoGasto: MoedaDoGasto?
+        get() {
+            if (emReais) return MoedaDoGasto.Reais
+            val cotacao = this.cotacao ?: return null
+            return MoedaDoGasto.Definir(moeda, valorDigitado, cotacao)
+        }
+
+    /** Descrição não vazia + cotação (em outra moeda) + valor em reais > 0 e ≤ teto + dia escolhido + não salvando. */
     val podeSalvar: Boolean
         get() = titulo.isNotBlank() &&
+            !faltaCotacao &&
             valor > BigDecimal.ZERO &&
             valor <= LimiteValor.MAXIMO &&
             diaId != null &&
@@ -110,17 +176,77 @@ data class RascunhoGasto(
      */
     fun iniciarSalvamento(): RascunhoGasto? = if (podeSalvar) copy(salvando = true, aviso = null) else null
 
+    // MARK: Moeda e cotação
+
+    /**
+     * Troca a moeda do valor digitado (o `trocarMoeda` do iOS). Real limpa a
+     * cotação (o gasto salva sem os três campos); outra moeda zera a cotação
+     * para a sugestão chegar. O número digitado fica: a pessoa escolheu a
+     * moeda dele. Moeda fora da lista vira Real.
+     */
+    fun trocarMoeda(codigo: String): RascunhoGasto {
+        val nova = MoedaNaTela.codigoValido(codigo)
+        if (nova == moeda) return this
+        return copy(moeda = nova, cotacaoTexto = "", cotacaoFixada = false, origemCotacao = null)
+    }
+
+    /** Cotação digitada: fica fixa, a sugestão que chegar depois não a troca. */
+    fun editarCotacao(texto: String): RascunhoGasto =
+        copy(cotacaoTexto = texto, cotacaoFixada = true, origemCotacao = OrigemCotacao.DIGITADA)
+
+    /** Em outra moeda, sem cotação fixada e com o campo vazio: a tela pede a sugestão. */
+    val precisaDeSugestao: Boolean get() = !emReais && !cotacaoFixada && cotacaoTexto.isEmpty()
+
+    /**
+     * A resposta da busca na moeda [moedaDaBusca]: a [sugestao] do servidor
+     * ou, sem ela (a busca falhou), a [ultimaUsada] nesta moeda; sem nenhuma,
+     * o campo fica vazio para a pessoa digitar. Cotação fixada (digitada ou
+     * guardada) ou moeda trocada no meio: nada muda.
+     */
+    fun receberSugestao(moedaDaBusca: String, sugestao: BigDecimal?, ultimaUsada: BigDecimal?): RascunhoGasto {
+        if (cotacaoFixada || moedaDaBusca != moeda || emReais) return this
+        if (sugestao != null && sugestao > BigDecimal.ZERO) {
+            return copy(cotacaoTexto = MoedaNaTela.textoCotacao(sugestao), origemCotacao = OrigemCotacao.BANCO_CENTRAL)
+        }
+        if (ultimaUsada != null && ultimaUsada > BigDecimal.ZERO) {
+            return copy(cotacaoTexto = MoedaNaTela.textoCotacao(ultimaUsada), origemCotacao = OrigemCotacao.ULTIMA_USADA)
+        }
+        return this
+    }
+
     companion object {
-        /** O rascunho de quem abre "Editar" no detalhe do gasto. */
-        fun editando(gasto: Gasto, dataDoDia: LocalDate): RascunhoGasto = RascunhoGasto(
-            titulo = gasto.titulo,
-            valorTexto = textoValorBRL(gasto.valor),
-            categoria = gasto.categoria,
-            diaId = gasto.diaId,
-            gastoId = gasto.id,
-            valorOriginal = gasto.valor,
-            dataOriginal = dataDoDia,
-        )
+        /**
+         * O rascunho de quem abre "Editar" no detalhe do gasto: com a moeda, o
+         * valor nela e a cotação guardados, sem buscar a cotação de novo. Sem
+         * os três juntos, em reais.
+         */
+        fun editando(gasto: Gasto, dataDoDia: LocalDate): RascunhoGasto {
+            val base = RascunhoGasto(
+                titulo = gasto.titulo,
+                valorTexto = textoValorBRL(gasto.valor),
+                categoria = gasto.categoria,
+                diaId = gasto.diaId,
+                gastoId = gasto.id,
+                valorOriginal = gasto.valor,
+                dataOriginal = dataDoDia,
+            )
+            val codigo = GastoEmMoeda.moeda(gasto.moedaOriginal)?.codigo
+            val original = gasto.valorOriginal
+            val cotacao = gasto.cotacao
+            if (codigo == null || codigo == MoedaNaTela.REAL || original == null || cotacao == null ||
+                cotacao <= BigDecimal.ZERO
+            ) {
+                return base
+            }
+            return base.copy(
+                valorTexto = textoValorBRL(original),
+                moeda = codigo,
+                cotacaoTexto = MoedaNaTela.textoCotacao(cotacao),
+                cotacaoFixada = true,
+                origemCotacao = OrigemCotacao.GUARDADA,
+                moedaGuardada = MoedaGuardada(codigo, original, cotacao),
+            )
+        }
     }
 }
 

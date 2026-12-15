@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
@@ -68,8 +69,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.softspend.app.componentes.BotaoPrincipalCarregando
 import br.com.softspend.app.componentes.CampoFormulario
+import br.com.softspend.app.componentes.MenuDeMoedas
 import br.com.softspend.app.componentes.larguraLegivel
 import br.com.softspend.app.models.FormularioViagem
+import br.com.softspend.app.services.GastoEmMoeda
+import br.com.softspend.app.services.MoedaNaTela
 import br.com.softspend.app.models.dataCurta
 import br.com.softspend.app.models.diaPorExtenso
 import br.com.softspend.app.tema.Espaco
@@ -245,6 +249,14 @@ fun NewCicloView(vm: NovaViagemViewModel, aoVoltar: () -> Unit) {
                     },
                 )
 
+                CampoMoedaDaViagem(
+                    moeda = form.moeda,
+                    aoEscolher = {
+                        foco.clearFocus()
+                        vm.escolherMoeda(it)
+                    },
+                )
+
                 estado.erroSalvar?.let { erro ->
                     Text(
                         text = erro,
@@ -372,6 +384,56 @@ private fun BotaoData(
             fontSize = 17.sp,
             color = coresTema.texto,
             modifier = Modifier.clearAndSetSemantics { },
+        )
+    }
+}
+
+/** O que o campo "Moeda da viagem" mostra: "Real (R$)", "Euro (€)". */
+internal fun textoMoedaDaViagem(codigo: String): String =
+    GastoEmMoeda.moeda(codigo)?.let { MoedaNaTela.rotulo(it) } ?: "Real (R$)"
+
+/** Rótulo do TalkBack do campo "Moeda da viagem": "Moeda da viagem, Euro". */
+internal fun rotuloMoedaDaViagem(codigo: String): String =
+    "Moeda da viagem, ${GastoEmMoeda.moeda(codigo)?.nome ?: "Real"}"
+
+/** Apoio embaixo do campo "Moeda da viagem". */
+internal const val APOIO_MOEDA_DA_VIAGEM = "Vem marcada ao lançar um gasto. Total e diária ficam em reais."
+
+/**
+ * "Moeda da viagem" (padrão Real, o `campoMoeda` do iOS): só escolhe a moeda
+ * que vem marcada ao lançar um gasto. Trocar não mexe nos gastos já lançados.
+ */
+@Composable
+private fun CampoMoedaDaViagem(moeda: String, aoEscolher: (String) -> Unit) {
+    var aberto by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box {
+            CampoFormulario(
+                rotulo = "Moeda da viagem",
+                modifier = Modifier
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "escolher a moeda que vem marcada ao lançar um gasto",
+                    ) { aberto = true }
+                    .semantics(mergeDescendants = true) { contentDescription = rotuloMoedaDaViagem(moeda) },
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clearAndSetSemantics { }) {
+                    Text(textoMoedaDaViagem(moeda), fontSize = 17.sp, color = coresTema.texto, modifier = Modifier.weight(1f))
+                    Icon(
+                        Icons.Filled.UnfoldMore,
+                        contentDescription = null,
+                        tint = coresTema.textoFraco,
+                        modifier = Modifier.padding(start = Espaco.p).size(18.dp),
+                    )
+                }
+            }
+            MenuDeMoedas(aberto = aberto, moedaAtual = moeda, aoEscolher = aoEscolher, aoFechar = { aberto = false })
+        }
+        Text(
+            APOIO_MOEDA_DA_VIAGEM,
+            fontSize = 13.sp,
+            color = coresTema.textoFraco,
+            modifier = Modifier.padding(horizontal = 2.dp),
         )
     }
 }

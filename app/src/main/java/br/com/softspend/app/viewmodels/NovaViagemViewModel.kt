@@ -9,6 +9,7 @@ import br.com.softspend.app.models.intervaloViagem
 import br.com.softspend.app.services.EncurtarViagem
 import br.com.softspend.app.services.ErroSemEspaco
 import br.com.softspend.app.services.LimiteTexto
+import br.com.softspend.app.services.MoedaNaTela
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.Repositorio
 import java.math.BigDecimal
@@ -96,6 +97,9 @@ class NovaViagemViewModel(
     fun mudarVolta(data: LocalDate) = editar { it.mudarVolta(data) }
     fun editarTotal(texto: String) = editar { it.editarTotal(texto) }
     fun editarDiaria(texto: String) = editar { it.editarDiaria(texto) }
+
+    /** "Moeda da viagem": a que vem marcada ao lançar um gasto (padrão Real). */
+    fun escolherMoeda(codigo: String) = editar { it.escolherMoeda(codigo) }
 
     /** Ao sair de um campo de valor: reformata ("2.700,00"). Não limpa o aviso. */
     fun formatarCampos() {
@@ -186,9 +190,9 @@ class NovaViagemViewModel(
         viewModelScope.launch {
             try {
                 if (id != null) {
-                    repositorio.editarViagem(id, titulo, form.ida, form.volta, total)
+                    repositorio.editarViagem(id, titulo, form.ida, form.volta, total, form.moeda)
                 } else {
-                    repositorio.criarViagem(titulo, form.ida, form.volta, total)
+                    repositorio.criarViagem(titulo, form.ida, form.volta, total, form.moeda)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -251,6 +255,7 @@ class NovaViagemViewModel(
         return FormularioViagem.novo(
             ida = ida, volta = volta, hoje = hoje, total = v.valorTotal, destino = v.titulo,
             datasOriginais = ida to volta,
+            moeda = v.moeda,
         )
     }
 
@@ -263,10 +268,11 @@ class NovaViagemViewModel(
         salvo[K_ULTIMO] = f.ultimoEditado?.name
         salvo[K_IDA_ORIGINAL] = f.idaOriginal?.toEpochDay()
         salvo[K_VOLTA_ORIGINAL] = f.voltaOriginal?.toEpochDay()
+        salvo[K_MOEDA] = f.moeda
     }
 
     private fun limparSalvo() {
-        for (k in listOf(K_DESTINO, K_IDA, K_VOLTA, K_TOTAL, K_DIARIA, K_ULTIMO, K_IDA_ORIGINAL, K_VOLTA_ORIGINAL)) {
+        for (k in listOf(K_DESTINO, K_IDA, K_VOLTA, K_TOTAL, K_DIARIA, K_ULTIMO, K_IDA_ORIGINAL, K_VOLTA_ORIGINAL, K_MOEDA)) {
             salvo.remove<Any>(k)
         }
     }
@@ -285,6 +291,7 @@ class NovaViagemViewModel(
             hoje = hoje,
             idaOriginal = salvo.get<Long>(K_IDA_ORIGINAL)?.let { LocalDate.ofEpochDay(it) },
             voltaOriginal = salvo.get<Long>(K_VOLTA_ORIGINAL)?.let { LocalDate.ofEpochDay(it) },
+            moeda = MoedaNaTela.codigoValido(salvo.get<String>(K_MOEDA)),
         )
     }
 
@@ -303,5 +310,6 @@ class NovaViagemViewModel(
         private const val K_ULTIMO = "form_ultimo"
         private const val K_IDA_ORIGINAL = "form_ida_original"
         private const val K_VOLTA_ORIGINAL = "form_volta_original"
+        private const val K_MOEDA = "form_moeda"
     }
 }

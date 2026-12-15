@@ -56,12 +56,20 @@ internal class FakeRepositorioViagens : Repositorio {
     }
 
     /** Uma chamada de `criarViagem`/`editarViagem` que chegou a gravar (`cicloId` nulo = criar). */
-    data class ViagemGravada(val cicloId: UUID?, val destino: String, val ida: LocalDate, val volta: LocalDate, val total: BigDecimal)
+    data class ViagemGravada(
+        val cicloId: UUID?,
+        val destino: String,
+        val ida: LocalDate,
+        val volta: LocalDate,
+        val total: BigDecimal,
+        /** A moeda pedida; `null` = editar sem mexer na moeda. */
+        val moeda: String? = "BRL",
+    )
     val viagensGravadas = mutableListOf<ViagemGravada>()
 
     override suspend fun criarViagem(destino: String, ida: LocalDate, volta: LocalDate, total: BigDecimal, moeda: String) {
         falharSePreciso()
-        viagensGravadas += ViagemGravada(null, destino, ida, volta, total)
+        viagensGravadas += ViagemGravada(null, destino, ida, volta, total, moeda)
     }
     override suspend fun editarViagem(
         cicloId: UUID,
@@ -72,7 +80,7 @@ internal class FakeRepositorioViagens : Repositorio {
         moeda: String?,
     ) {
         falharSePreciso()
-        viagensGravadas += ViagemGravada(cicloId, destino, ida, volta, total)
+        viagensGravadas += ViagemGravada(cicloId, destino, ida, volta, total, moeda)
     }
     override suspend fun apagarViagem(cicloId: UUID) {
         falharSePreciso()
@@ -91,6 +99,9 @@ internal class FakeRepositorioViagens : Repositorio {
     val gastosGravados = mutableListOf<GastoGravado>()
     val gastosApagados = mutableListOf<UUID>()
 
+    /** A moeda de cada gasto gravado, na mesma ordem de [gastosGravados] (criar: `Reais` ou `Definir`). */
+    val moedasGravadas = mutableListOf<br.com.softspend.app.models.MoedaDoGasto>()
+
     /** Com valor, a próxima escrita de gasto espera ele completar (para testar o "salvando"/"apagando"). */
     var segurarEscrita: kotlinx.coroutines.CompletableDeferred<Unit>? = null
 
@@ -108,6 +119,11 @@ internal class FakeRepositorioViagens : Repositorio {
         segurarEscrita?.await()
         falharSePreciso()
         gastosGravados += GastoGravado(null, diaId, titulo, valor, categoria, criadoEm)
+        moedasGravadas += if (moedaOriginal != null && valorOriginal != null && cotacao != null) {
+            br.com.softspend.app.models.MoedaDoGasto.Definir(moedaOriginal, valorOriginal, cotacao)
+        } else {
+            br.com.softspend.app.models.MoedaDoGasto.Reais
+        }
         if (comprovante != null) comprovantesAnexados += gastosGravados.size.toString() to comprovante.mime
         if (refletirGastosCriados) {
             val novo = gastoDeTeste(titulo = titulo, valor = valor, diaId = diaId)
@@ -180,6 +196,7 @@ internal class FakeRepositorioViagens : Repositorio {
         segurarEscrita?.await()
         falharSePreciso()
         gastosGravados += GastoGravado(gastoId, diaId, titulo, valor, categoria)
+        moedasGravadas += moeda
     }
     override suspend fun apagarGasto(gastoId: UUID) {
         segurarEscrita?.await()

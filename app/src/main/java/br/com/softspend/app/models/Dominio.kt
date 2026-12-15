@@ -1,6 +1,7 @@
 package br.com.softspend.app.models
 
 import br.com.softspend.app.services.DiaDoCalendario
+import br.com.softspend.app.services.MoedaNaTela
 import br.com.softspend.app.services.SyncEngine
 import java.math.BigDecimal
 import java.time.Instant
@@ -34,6 +35,8 @@ data class Viagem(
     val syncError: String?,
     val podeTerSidoCriadoNoServidor: Boolean,
     val dias: List<Dia>,
+    /** A moeda que vem marcada ao lançar um gasto (ISO 4217; total e diária seguem em reais). */
+    val moeda: String = CicloSoftex.MOEDA_PADRAO,
 )
 
 /** Um dia da viagem com os gastos vivos. */
@@ -66,7 +69,15 @@ data class Gasto(
     val comprovanteUrl: String? = null,
     /** O ponteiro da nota cifrada no aparelho; no domínio só marca quando a nota mudou. */
     val ponteiroDoComprovante: ComprovanteCifrado? = null,
+    /** Gasto em outra moeda: o código ISO, o valor nela e a cotação usada (os três ou nenhum). */
+    val moedaOriginal: String? = null,
+    val valorOriginal: BigDecimal? = null,
+    val cotacao: BigDecimal? = null,
 ) {
+    /** "€ 12,50 a 6,21" do gasto em outra moeda; `null` no gasto em reais. */
+    val textoConversao: String?
+        get() = MoedaNaTela.textoConversao(moedaOriginal, valorOriginal, cotacao)
+
     /** `EstadoEnvio.de` do iOS, derivado só de leitura. */
     val estadoEnvio: EstadoEnvio
         get() = EstadoEnvio.de(syncStatus, syncError, syncErrorDaViagem)
