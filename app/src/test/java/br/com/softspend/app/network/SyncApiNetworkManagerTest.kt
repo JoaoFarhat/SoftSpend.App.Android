@@ -9,6 +9,7 @@ import java.math.BigDecimal
 import java.time.LocalDate
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
@@ -31,8 +32,11 @@ class SyncApiNetworkManagerTest {
 
     @After fun fechar() = servidor.close()
 
+    private val chavesMoeda = setOf("moeda_original", "valor_original", "cotacao")
+
+    /** Lê o corpo sem consumir o buffer (o teste pode reler o texto cru). */
     private fun corpoDoUltimo(): JsonObject =
-        jsonDaAPI.parseToJsonElement(servidor.pedidos.last().body.readUtf8()).jsonObject
+        jsonDaAPI.parseToJsonElement(servidor.pedidos.last().body.clone().readUtf8()).jsonObject
 
     @Test fun postCicloMandaOCorpoDoIOSELeDecimaisSemPerderCasas() = runBlocking {
         servidor.rota = {
@@ -51,7 +55,8 @@ class SyncApiNetworkManagerTest {
         assertEquals("POST", pedido.method)
         assertEquals("/ciclos", pedido.path)
         val corpo = jsonDaAPI.parseToJsonElement(pedido.body.readUtf8()).jsonObject
-        assertEquals(setOf("client_id", "titulo", "valor_total", "diaria", "periodo"), corpo.keys)
+        assertEquals(setOf("client_id", "titulo", "valor_total", "diaria", "periodo", "moeda"), corpo.keys)
+        assertEquals("BRL", corpo.getValue("moeda").jsonPrimitive.content) // o padrão vai no corpo
         // Decimal vai como número JSON (sem aspas), com as casas que tem.
         assertFalse(corpo.getValue("valor_total").jsonPrimitive.isString)
         assertEquals("300.10", corpo.getValue("valor_total").jsonPrimitive.content)
@@ -72,7 +77,8 @@ class SyncApiNetworkManagerTest {
         }
 
         api.putCiclo(7, CicloUpdateRequest("t", BigDecimal.ONE, BigDecimal.ONE, "p"))
-        assertEquals(setOf("titulo", "valor_total", "diaria", "periodo"), corpoDoUltimo().keys) // sem a lista de dias (T3)
+        // Sem a lista de dias (T3).
+        assertEquals(setOf("titulo", "valor_total", "diaria", "periodo", "moeda"), corpoDoUltimo().keys)
         api.deleteCiclo(7)
 
         assertEquals(listOf("PUT /ciclos/7", "DELETE /ciclos/7"), servidor.pedidos.map { "${it.method} ${it.path}" })
@@ -115,7 +121,7 @@ class SyncApiNetworkManagerTest {
         }
 
         val criado = api.postGasto(GastoCreateRequest("g1", "Almoço", BigDecimal("25.50"), "ALIMENTACAO", 20))
-        assertEquals(setOf("client_id", "titulo", "valor", "categoria", "dia_id"), corpoDoUltimo().keys)
+        assertEquals(setOf("client_id", "titulo", "valor", "categoria", "dia_id") + chavesMoeda, corpoDoUltimo().keys)
         api.putGasto(30, GastoUpdateRequest("Almoço", BigDecimal("25.50"), "ALIMENTACAO", 20))
         api.deleteGasto(30)
         api.deleteDia(20)
@@ -136,7 +142,65 @@ class SyncApiNetworkManagerTest {
 
         api.putGasto(30, GastoUpdateRequest("t", BigDecimal.ONE, "OUTROS", null))
 
-        assertEquals(setOf("titulo", "valor", "categoria"), corpoDoUltimo().keys)
+        // O `dia_id` nulo some; só as chaves de moeda vão com `null`.
+        assertEquals(setOf("titulo", "valor", "categoria") + chavesMoeda, corpoDoUltimo().keys)
+    }
+
+    /** Gasto em reais: as três chaves de moeda vão com `null` explícito no POST e no PUT. */
+    @Test fun gastoEmReaisMandaNuloNasTresChavesDeMoeda() = runBlocking {
+        servidor.rota = { resposta(200, """{"id":30,"valor":1,"titulo":"t","categoria":"OUTROS"}""") }
+
+        api.postGasto(GastoCreateRequest("g1", "t", BigDecimal.ONE, "OUTROS", 20))
+        val criacao = corpoDoUltimo()
+        api.putGasto(30, GastoUpdateRequest("t", BigDecimal.ONE, "OUTROS", 20))
+        val edicao = corpoDoUltimo()
+
+        for (corpo in listOf(criacao, edicao)) {
+            for (chave in chavesMoeda) assertEquals("$chave não foi null", JsonNull, corpo[chave])
+        }
+        // No texto cru também: `"cotacao":null`, não a chave ausente.
+        assertTrue(servidor.pedidos.all { it.body.clone().readUtf8().contains("\"cotacao\":null") })
+    }
+
+    /** Gasto em euros: os três campos vão como estão, decimais como número JSON sem `Double`. */
+    @Test fun gastoEmEuroMandaOsTresCampos() = runBlocking {
+        servidor.rota = {
+            resposta(
+                200,
+                """{"id":30,"valor":55,"titulo":"Almoço","categoria":"ALIMENTACAO",""" +
+                    """"moeda_original":"EUR","valor_original":"10.00","cotacao":"5.432100"}""",
+            )
+        }
+
+        val resposta = api.putGasto(
+            30,
+            GastoUpdateRequest(
+                "Almoço", BigDecimal("55"), "ALIMENTACAO", 20,
+                moedaOriginal = "EUR", valorOriginal = BigDecimal("10"), cotacao = BigDecimal("5.4321"),
+            ),
+        )
+
+        val texto = servidor.pedidos.single().body.readUtf8()
+        assertTrue(texto, texto.contains("\"moeda_original\":\"EUR\""))
+        assertTrue(texto, texto.contains("\"valor_original\":10"))
+        assertTrue(texto, texto.contains("\"cotacao\":5.4321"))
+        // A resposta em texto (o `Decimal` do Pydantic) é lida sem passar por `Double`.
+        assertEquals("EUR", resposta.moedaOriginal)
+        assertEquals(BigDecimal("10.00"), resposta.valorOriginal)
+        assertEquals(BigDecimal("5.432100"), resposta.cotacao)
+    }
+
+    /** A moeda da viagem vai no POST e no PUT como veio, e volta na resposta. */
+    @Test fun viagemMandaEDevolveAMoeda() = runBlocking {
+        servidor.rota = {
+            resposta(200, """{"id":7,"valor_total":1,"gasto_total":0,"periodo":"p","diaria":1,"titulo":"t","moeda":"EUR"}""")
+        }
+
+        val criada = api.postCiclo(CicloCreateRequest("c1", "t", BigDecimal.ONE, BigDecimal.ONE, "p", moeda = "EUR"))
+        assertEquals("EUR", corpoDoUltimo().getValue("moeda").jsonPrimitive.content)
+        api.putCiclo(7, CicloUpdateRequest("t", BigDecimal.ONE, BigDecimal.ONE, "p", moeda = "USD"))
+        assertEquals("USD", corpoDoUltimo().getValue("moeda").jsonPrimitive.content)
+        assertEquals("EUR", criada.moeda)
     }
 
     /** Os dois 404 que o motor separa: o da API traz `request_id`; o de rota inexistente vira `"-"`. */

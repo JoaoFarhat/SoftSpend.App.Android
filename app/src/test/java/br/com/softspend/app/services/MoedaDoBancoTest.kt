@@ -3,17 +3,12 @@ package br.com.softspend.app.services
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import br.com.softspend.app.models.BancoLocal
-import br.com.softspend.app.models.CicloResponse
-import br.com.softspend.app.models.DiaSoftexResponse
-import br.com.softspend.app.models.GastosDiaResponse
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.bancoEmMemoria
 import br.com.softspend.app.models.contar
 import br.com.softspend.app.models.lerTexto
 import br.com.softspend.app.models.semearViagem
 import br.com.softspend.app.network.CofreEmMemoria
-import br.com.softspend.app.network.FakeSyncApi
-import br.com.softspend.app.network.ListasAPI
 import java.math.BigDecimal
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -29,9 +24,9 @@ import org.robolectric.annotation.Config
  * `MigracaoV2Tests` do iOS: o Android nasceu com o formato V2 do SwiftData,
  * então não há migração V1→V2 para testar — o que os testes de lá protegem e
  * vale aqui é o formato: `ciclo.moeda` com padrão `'BRL'` e
- * `gasto.moedaOriginal`, `valorOriginal` e `cotacao` em TEXT, todos só
- * locais até a fase 9e (o servidor e as requisições ainda não conhecem esses
- * campos). O sexto caso, do esquema exportado, ficou no `MigracaoTest`.
+ * `gasto.moedaOriginal`, `valorOriginal` e `cotacao` em TEXT. O envio e a
+ * leitura desses campos pelo servidor estão no [MoedaSyncTest]. O sexto caso,
+ * do esquema exportado, ficou no `MigracaoTest`.
  */
 @RunWith(RobolectricTestRunner::class)
 // O build roda em Java 17; o SDK 36 do targetSdk pediria Java 21 no Robolectric.
@@ -76,13 +71,12 @@ class MoedaDoBancoTest {
     }
 
     /**
-     * O risco real da §6.2: o servidor ainda não conhece os campos de moeda,
-     * e uma leitura que recriasse a linha os zeraria. A viagem e o gasto com
-     * os campos preenchidos sobem de verdade pelo `SyncEngine` para a
-     * `FakeSyncApi` — que nem os tem, como o servidor — e depois recebem a
-     * leitura completa de volta: o resumo das viagens (`atualizar`) e os
-     * dias da viagem aberta (`abrirViagem`, que é onde a resposta toca os
-     * gastos).
+     * O risco da §6.2: uma leitura que recriasse a linha zeraria a moeda. A
+     * viagem e o gasto com os campos preenchidos sobem de verdade pelo
+     * `SyncEngine` para a `FakeSyncApi` e depois recebem a leitura completa
+     * de volta: o resumo das viagens (`atualizar`) e os dias da viagem aberta
+     * (`abrirViagem`, que é onde a resposta toca os gastos). Os casos de
+     * envio e leitura da moeda estão no [MoedaSyncTest].
      */
     @Test fun leituraDoServidorNaoApagaAMoedaLocal() = runTest {
         CenarioDeSync().use { s ->
@@ -147,42 +141,4 @@ class MoedaDoBancoTest {
         assertEquals(0, banco.contar("gasto"))
     }
 
-    /**
-     * A `ListasAPI` que o `RepositorioViagens` lê, servindo o que a
-     * [FakeSyncApi] gravou — que responde sem os campos de moeda, como o
-     * servidor de verdade hoje. O `gastoTotal` é o somado dos gastos do
-     * servidor, e a paginação segue o formato real: resumo por `antes_de`
-     * (menor `backendId` da página anterior), dias por `skip`.
-     */
-    private class ListasDoServidorFalso(private val api: FakeSyncApi) : ListasAPI {
-        override suspend fun getCiclosResumo(antesDe: Long?, skip: Int, limit: Int): List<CicloResponse> =
-            api.ciclos.sortedByDescending { it.id }
-                .filter { antesDe == null || it.id < antesDe }
-                .drop(skip).take(limit)
-                .map { c ->
-                    val idsDias = api.dias.filter { it.cicloId == c.id }.map { it.id }.toSet()
-                    CicloResponse(
-                        id = c.id, clientId = c.clientId, valorTotal = c.valorTotal,
-                        gastoTotal = api.gastos.filter { it.diaId in idsDias }
-                            .fold(BigDecimal.ZERO) { total, g -> total + g.valor },
-                        periodo = c.periodo, diaria = c.diaria, titulo = c.titulo,
-                    )
-                }
-
-        override suspend fun getDias(cicloId: Long, skip: Int, limit: Int): List<DiaSoftexResponse> =
-            api.dias.filter { it.cicloId == cicloId }.sortedBy { it.id }.drop(skip).take(limit)
-                .map { d ->
-                    DiaSoftexResponse(
-                        id = d.id, clientId = d.clientId, data = d.data,
-                        dataLocal = d.dataLocal, saldo = d.saldo,
-                        gastos = api.gastos.filter { it.diaId == d.id }.sortedBy { it.id }.map { g ->
-                            GastosDiaResponse(
-                                id = g.id, clientId = g.clientId, diaId = g.diaId,
-                                valor = g.valor, titulo = g.titulo, categoria = g.categoria,
-                                comprovanteUrl = api.comprovanteUrl(g.id),
-                            )
-                        },
-                    )
-                }
-    }
 }

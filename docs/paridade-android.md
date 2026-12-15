@@ -292,6 +292,20 @@ telas). Aí o Claude escreve a especificação do Android com o que o iOS realme
 - Pergunta do `docs/sync-android.md` §2.4 item 2 ("se o servidor já tiver esses campos…"): **resposta desta fase:** o Android continua
   **não enviando** nada de moeda até a 9e; confirmar no servidor quando ele estiver disponível.
 
+**Feito em 14/12 (sem tela, gêmea do PR #304 do iPhone):** envio e leitura dos campos.
+
+- Pedidos: o gasto manda `moeda_original`, `valor_original` e `cotacao` no POST e no PUT, **sempre** as três chaves
+  (`null` explícito no gasto em reais, pelo `ComChavesNulas` de `network/DecimalDaAPI.kt`); a viagem manda `moeda` (padrão "BRL",
+  com `@EncodeDefault`).
+- Resposta: os três campos do gasto são lidos como opcionais e tolerantes (`DecimalOuNuloDaAPI`, `TextoOuNuloDaAPI`): ausente,
+  nulo ou ilegível vira `null` sem derrubar a lista; `moeda` ausente da viagem vira "BRL".
+- A "foto" do envio (`FotoGasto`, `FotoCiclo`) inclui os campos: trocar a cotação ou a moeda durante o envio deixa o item pendente.
+- Leitura do servidor só troca os campos de item sem alteração local (como o resto do item).
+- Repositório: `criarGasto` recebe os três (padrão `null`), `editarGasto` recebe `MoedaDoGasto` (`Manter`, o padrão; `Reais`;
+  `Definir`), `criarViagem` recebe `moeda` (padrão "BRL") e `editarViagem` recebe `moeda` (`null` mantém).
+- Testes: `MoedaSyncTest` (os casos do `MoedaSyncTests` do iOS) e os corpos reais em `SyncApiNetworkManagerTest`.
+- Falta a parte de tela e cotação (o resto da 9e).
+
 ---
 
 ## 7. Testes: tabela iOS → Android
@@ -357,7 +371,7 @@ data do emulador) e ver o dia seguinte com gasto 0, (6) fonte grande e modo escu
 data da §3.4. Aviso: o PR **não** cria o desenho do widget do iOS; qualquer divergência de texto com o iPhone fica para o usuário
 decidir.
 
-**9e (bloqueada) — moeda da viagem.** Sem tarefa até a §6.4 destravar.
+**9e — moeda da viagem.** Envio e leitura feitos em 14/12, sem tela (fim da §6.4); as telas e a cotação continuam por fazer.
 
 ---
 

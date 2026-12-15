@@ -417,6 +417,7 @@ class SyncEngine(
                 valorTotal = ciclo.valorTotal,
                 diaria = ciclo.diaria,
                 periodo = ciclo.periodo,
+                moeda = ciclo.moeda,
             )
             if (!mesmoUsuario()) return
             when (val resultado = chamar { api.putCiclo(backendId, pedido) }) {
@@ -595,6 +596,10 @@ class SyncEngine(
                                 valor = gasto.valor,
                                 categoria = gasto.categoria.valorServidor,
                                 diaId = diaBackendId,
+                                // Sempre os três, mesmo nulos (gasto em reais): o corpo leva `null`.
+                                moedaOriginal = gasto.moedaOriginal,
+                                valorOriginal = gasto.valorOriginal,
+                                cotacao = gasto.cotacao,
                             ),
                         )
                     } else {
@@ -940,6 +945,7 @@ class SyncEngine(
             valorTotal = ciclo.valorTotal,
             diaria = ciclo.diaria,
             periodo = ciclo.periodo,
+            moeda = ciclo.moeda,
         )
 
         /** O POST de criação do gasto no dia [diaBackendId], o mesmo no envio e na recuperação do id. */
@@ -949,6 +955,9 @@ class SyncEngine(
             valor = gasto.valor,
             categoria = gasto.categoria.valorServidor,
             diaId = diaBackendId,
+            moedaOriginal = gasto.moedaOriginal,
+            valorOriginal = gasto.valorOriginal,
+            cotacao = gasto.cotacao,
         )
 
         /** Nota a enviar ou a apagar segura o gasto até o `syncComprovantes` (olha só o campo, sem decifrar). */
