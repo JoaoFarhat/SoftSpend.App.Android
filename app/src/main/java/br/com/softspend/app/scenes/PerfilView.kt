@@ -155,7 +155,11 @@ fun PerfilView(vm: PerfilViewModel, aoVoltar: () -> Unit, aoAbrirAtalho: () -> U
                         )
                     }
                     Text(
-                        text = if (estado.semTravaNoCelular) TextosPerfil.BLOQUEAR_APP_SEM_TRAVA else TextosPerfil.BLOQUEAR_APP_APOIO,
+                        text = when {
+                            estado.semTravaNoCelular && estado.bloqueioAtivo -> TextosPerfil.BLOQUEAR_APP_SEM_TRAVA_LIGADO
+                            estado.semTravaNoCelular -> TextosPerfil.BLOQUEAR_APP_SEM_TRAVA
+                            else -> TextosPerfil.BLOQUEAR_APP_APOIO
+                        },
                         fontSize = 13.sp,
                         color = coresTema.textoFraco,
                         modifier = Modifier.padding(horizontal = Espaco.p).padding(top = Espaco.p),
@@ -254,8 +258,12 @@ fun PerfilView(vm: PerfilViewModel, aoVoltar: () -> Unit, aoAbrirAtalho: () -> U
 object TextosPerfil {
     const val BLOQUEAR_APP = "Bloquear o app"
     const val BLOQUEAR_APP_APOIO = "Pede a digital, o rosto ou a senha do celular ao abrir o SoftSpend."
-    /** Regra 2: o celular sem bloqueio de tela (a chave fica apagada). */
+    /** Regra 2: o celular sem bloqueio de tela e a chave desligada (a chave fica apagada). */
     const val BLOQUEAR_APP_SEM_TRAVA = "Ligue o bloqueio de tela do celular para usar esta opção."
+
+    /** Regra 2: a chave ligada continua ligada, mas o app abre sem pedir enquanto o celular não tem trava. */
+    const val BLOQUEAR_APP_SEM_TRAVA_LIGADO =
+        "O celular está sem bloqueio de tela: o SoftSpend abre sem pedir até você ligar de novo."
 }
 
 // MARK: Partes (mesmo desenho do PerfilView.swift)

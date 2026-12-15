@@ -42,7 +42,7 @@ data class EstadoPerfil(
     val temBloqueio: Boolean = false,
     /** A chave "Bloquear o app" (padrão desligada). */
     val bloqueioAtivo: Boolean = false,
-    /** O celular não tem bloqueio de tela: a chave não liga e o apoio explica. */
+    /** O celular não tem bloqueio de tela: desligado não liga; ligado abre sem pedir até desligar. */
     val semTravaNoCelular: Boolean = false,
 )
 
@@ -110,7 +110,8 @@ class PerfilViewModel(
     /**
      * "Bloquear o app" (regra 1): ligar e desligar pedem antes a digital, o
      * rosto ou a senha; cancelou, fica como estava. Sem bloqueio de tela no
-     * celular não liga (o apoio explica, regra 2); ligado, desliga direto.
+     * celular não liga (o apoio explica, regra 2); já ligado, a chave continua
+     * ligada e desligar não pede nada — não há o que conferir.
      */
     fun mudarBloqueio(ligar: Boolean) {
         val b = bloqueio ?: return
@@ -203,8 +204,7 @@ class PerfilViewModel(
         notificacoesDesligadas = avisos != null && p.avisosAtivos && !p.notificacoesPermitidas,
         temBloqueio = bloqueio != null,
         bloqueioAtivo = p.bloqueioAtivo,
-        // Ligado, a chave continua desligável mesmo se o bloqueio de tela sumiu.
-        semTravaNoCelular = bloqueio != null && !p.bloqueioAtivo && !p.celularTemTrava,
+        semTravaNoCelular = bloqueio != null && !p.celularTemTrava,
     )
 
     companion object {

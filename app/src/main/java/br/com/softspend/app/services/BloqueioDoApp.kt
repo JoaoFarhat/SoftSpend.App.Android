@@ -92,18 +92,22 @@ typealias PedidorDeDesbloqueio = suspend (SondaDeAberturaDoPedido) -> ResultadoB
  *   celular abre outra tela) não conta: a volta dele não tranca de novo;
  * - cancelar o pedido mantém trancado (sem pedir de novo sozinho: a pessoa toca
  *   em "Desbloquear");
- * - sair da conta desliga ([desligar]); o celular sem bloqueio de tela também
- *   (o pedido responde [ResultadoBiometria.SemTrava]).
+ * - sair da conta desliga ([desligar]); o celular sem bloqueio de tela não apaga
+ *   a escolha: [ResultadoBiometria.SemTrava] destranca só desta vez e, enquanto
+ *   [celularTemTrava] der `false`, a máquina não tranca.
  *
  * [agora] é o relógio que não volta para trás (`SystemClock.elapsedRealtime`):
  * mudar a hora do celular não abre nem fecha o app. [registrar] recebe o erro
  * de um pedido (só o nome da exceção), que não se confunde com o cancelamento.
+ * [celularTemTrava] é relido a cada decisão de trancar: o PIN de volta faz a
+ * próxima partida a frio ou volta depois de 30 s trancar como antes.
  */
 class BloqueioDoApp(
     private val guarda: GuardaBloqueio,
     private val agora: () -> Long,
     private val temSessao: () -> Boolean,
     private val registrar: (String) -> Unit = { Log.w(TAG, it) },
+    private val celularTemTrava: () -> Boolean = { true },
 ) {
     private val _ativo = MutableStateFlow(guarda.ler())
 
@@ -136,7 +140,7 @@ class BloqueioDoApp(
     private var pedidor: (PedidorDeDesbloqueio)? = null
 
     private fun aplicar(evento: EventoDoBloqueio) {
-        estado = transicao(estado, evento) { _ativo.value && temSessao() }
+        estado = transicao(estado, evento) { _ativo.value && temSessao() && celularTemTrava() }
         _trancado.value = estado.trancado
     }
 
@@ -193,8 +197,9 @@ class BloqueioDoApp(
 
     /**
      * Desligar no Perfil: também confere a digital, o rosto ou a senha (regra 1).
-     * Só desliga com [ResultadoBiometria.Desbloqueou]; "sem bloqueio de tela"
-     * desliga direto (o [pedir] já chama [desligar]); cancelou, fica ligado.
+     * Só desliga com [ResultadoBiometria.Desbloqueou]; cancelou, fica ligado.
+     * "Sem bloqueio de tela" não grava nada — com o celular já sem trava, o
+     * Perfil desliga direto por [desligar], sem abrir pedido.
      */
     suspend fun desligarComConfirmacao(): ResultadoBiometria? {
         val resultado = pedir()
@@ -202,7 +207,7 @@ class BloqueioDoApp(
         return resultado
     }
 
-    /** Desliga e destranca (sair da conta, apagar a conta, celular sem bloqueio de tela). */
+    /** Desliga e destranca (sair da conta, apagar a conta, desligar no Perfil). */
     fun desligar() {
         guarda.gravar(false)
         _ativo.value = false
@@ -258,7 +263,6 @@ class BloqueioDoApp(
             aplicar(EventoDoBloqueio.PedidoTerminou(id, fim, agora()))
         }
         if (!vigente) return null
-        if (fim == FimDoPedido.SemTrava) desligar()
         return resultado
     }
 
