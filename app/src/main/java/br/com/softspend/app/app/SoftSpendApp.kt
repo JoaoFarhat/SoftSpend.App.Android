@@ -14,6 +14,7 @@ import br.com.softspend.app.services.AuthService
 import br.com.softspend.app.services.AvisosDeDiaria
 import br.com.softspend.app.services.AvisosSalvos
 import br.com.softspend.app.services.AvisadorDoWidget
+import br.com.softspend.app.services.Biometria
 import br.com.softspend.app.services.BloqueioDoApp
 import br.com.softspend.app.services.BloqueioSalvo
 import br.com.softspend.app.services.ComprasAguardandoViagem
@@ -60,6 +61,7 @@ class SoftSpendApp : Application() {
             guarda = BloqueioSalvo(this),
             agora = SystemClock::elapsedRealtime,
             temSessao = { authService.autenticado },
+            celularTemTrava = { Biometria.celularTemTrava(this) },
         )
     }
 

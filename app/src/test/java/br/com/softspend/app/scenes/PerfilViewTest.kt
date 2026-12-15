@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -236,9 +237,10 @@ class PerfilViewTest {
 
     // region "Bloquear o app"
 
-    private fun bloqueio() = BloqueioDoApp(BloqueioEmMemoria(), agora = { 0L }, temSessao = { true }).apply {
-        ligarPedido { ResultadoBiometria.Desbloqueou }
-    }
+    private fun bloqueio(ativo: Boolean = false) =
+        BloqueioDoApp(BloqueioEmMemoria(ativo), agora = { 0L }, temSessao = { true }).apply {
+            ligarPedido { ResultadoBiometria.Desbloqueou }
+        }
 
     @Test fun linhaBloquearOAppLigaComConfirmacao() {
         val bloqueio = bloqueio()
@@ -265,6 +267,16 @@ class PerfilViewTest {
 
         regra.onNode(hasText(TextosPerfil.BLOQUEAR_APP) and isToggleable()).performScrollTo().assertIsNotEnabled()
         regra.onNodeWithText(TextosPerfil.BLOQUEAR_APP_SEM_TRAVA).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun celularSemBloqueioDeTelaComBloqueioLigadoMostraApoioNovo() {
+        desenhar(logado(), bloqueio = bloqueio(ativo = true), celularTemTrava = { false })
+
+        regra.onNode(hasText(TextosPerfil.BLOQUEAR_APP) and isToggleable())
+            .performScrollTo()
+            .assertIsEnabled()
+            .assertIsOn()
+        regra.onNodeWithText(TextosPerfil.BLOQUEAR_APP_SEM_TRAVA_LIGADO).performScrollTo().assertIsDisplayed()
     }
 
     @Test fun semBloqueioNaoHaLinhaBloquear() {

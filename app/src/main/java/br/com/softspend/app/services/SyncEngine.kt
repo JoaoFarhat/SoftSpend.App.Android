@@ -17,6 +17,7 @@ import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.copiarOpenFinance
 import br.com.softspend.app.network.APIError
 import br.com.softspend.app.network.SyncApi
+import java.io.IOException
 import java.math.BigDecimal
 import java.time.Clock
 import java.time.Instant
@@ -79,8 +80,8 @@ class SyncEngine(
      * quantas alterações ficaram aguardando envio ([contarPendentes]).
      *
      * [forcar] ignora o backoff (`proximaTentativaEm`): ação explícita do
-     * usuário, a rede voltar, o app abrir. Não ignora o freio do 429 nem a
-     * espera da assinatura neste `sync`.
+     * usuário, a rede voltar, o app abrir. Não ignora os freios do 429 e de
+     * servidor fora, nem a espera da assinatura neste `sync`.
      */
     suspend fun sync(userId: String, forcar: Boolean = false): Int = trava.withLock {
         val rodada = Rodada(userId, agoraDoRelogio(), forcar)
@@ -106,6 +107,10 @@ class SyncEngine(
             }
             if (rodada.usuarioTrocou) {
                 registrar("sync: o usuário trocou, passadas restantes canceladas")
+                break
+            }
+            if (rodada.servidorFora) {
+                registrar("sync: servidor fora (3 falhas seguidas), passadas restantes canceladas")
                 break
             }
             if (rodada.mudouDuranteEnvio) continue
@@ -136,6 +141,13 @@ class SyncEngine(
         var limiteAtingido = false
             private set
 
+        /** Falhas seguidas de transporte ou 5xx neste `sync`; qualquer sucesso zera. */
+        private var falhasSeguidasDeServidor = 0
+
+        /** Servidor fora neste `sync`: nenhuma chamada à API depois da 3ª falha seguida. */
+        var servidorFora = false
+            private set
+
         /** O logado deixou de ser [userId]: nada mais é chamado nem marcado. */
         var usuarioTrocou = false
             private set
@@ -151,7 +163,7 @@ class SyncEngine(
          */
         private val esperandoComprovante = mutableSetOf<UUID>()
 
-        private val deveParar: Boolean get() = limiteAtingido || usuarioTrocou
+        private val deveParar: Boolean get() = limiteAtingido || servidorFora || usuarioTrocou
 
         // region Usuário, tempo e classificação de erros
 
@@ -174,6 +186,22 @@ class SyncEngine(
             if (!ehLimitePorMinuto(erro)) return false
             limiteAtingido = true
             return true
+        }
+
+        /**
+         * Faz a chamada contando a sequência de servidor fora. Um pedido é uma
+         * contagem só, mesmo o lote de dias com vários itens.
+         */
+        private suspend fun <T> chamar(chamada: suspend () -> T): Resultado<T> {
+            val resultado = executarChamada(chamada)
+            when (resultado) {
+                is Resultado.Ok -> falhasSeguidasDeServidor = 0
+                is Resultado.Erro -> if (ehFalhaDeTransporteOuServidor(resultado.erro)) {
+                    falhasSeguidasDeServidor++
+                    if (falhasSeguidasDeServidor >= 3) servidorFora = true
+                }
+            }
+            return resultado
         }
 
         fun falha(atual: EstadoSync, erro: String) = EstadoSync.falha(atual, erro, agoraDoRelogio(), sorteio)
@@ -856,7 +884,7 @@ class SyncEngine(
     private class RespostaSemId(mensagem: String) : Exception(mensagem)
 
     /** Faz a chamada e devolve o resultado ou o erro; cancelamento sobe. */
-    private suspend fun <T> chamar(chamada: suspend () -> T): Resultado<T> = try {
+    private suspend fun <T> executarChamada(chamada: suspend () -> T): Resultado<T> = try {
         Resultado.Ok(chamada())
     } catch (e: CancellationException) {
         throw e
@@ -893,6 +921,10 @@ class SyncEngine(
         /** 429 do limite por minuto; o `daily_ai_limit` fica de fora (segue como falha). */
         fun ehLimitePorMinuto(erro: Throwable): Boolean =
             erro is APIError.ServerError && erro.statusCode == 429 && !erro.limiteDiarioIA
+
+        /** Falha de transporte (`IOException`, inclusive timeout) ou 5xx: conta no freio do servidor fora. */
+        private fun ehFalhaDeTransporteOuServidor(erro: Throwable): Boolean =
+            erro is IOException || (erro is APIError.ServerError && erro.statusCode in 500..599)
 
         /** 403 `subscription_required` no erro tipado (só o POST da viagem trata como espera). */
         private fun ehAssinaturaNecessaria(erro: Throwable): Boolean = erro is APIError && erro.assinaturaNecessaria

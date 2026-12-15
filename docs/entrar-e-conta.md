@@ -21,7 +21,7 @@ muda no Android.
 - `network/RedefinicaoSenhaAPI.kt`: as duas rotas `POST /auth/senha/esqueci` e
   `POST /auth/senha/redefinir`; o `NetworkManager` implementa.
 - `viewmodels/RedefinirSenhaViewModel.kt`: e-mail → código + senha nova, com a
-  contagem de recusas por e-mail (5 → bloqueio de 24 h, como o servidor).
+  contagem de recusas por e-mail (5 → bloqueio de 1 h, como o servidor).
 - `scenes/LoginView.kt`, `RegisterView.kt`, `RedefinirSenhaView.kt`: mesmos textos,
   campos e ordem do iOS, em Compose.
 - `app/Navegacao.kt`: rotas `entrar`, `cadastro`, `redefinir` e `inicio`. O

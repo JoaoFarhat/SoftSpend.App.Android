@@ -333,6 +333,35 @@ abstract class DiaDao {
     )
     abstract suspend fun listarPorClientId(clientId: String, userId: String): List<DiaSoftex>
 
+    open suspend fun listarPorBackendIds(backendIds: Collection<Long>, userId: String): List<DiaSoftex> =
+        emLotes(backendIds) { listarPorBackendIdsTrecho(it, userId) }
+
+    open suspend fun listarPorClientIds(clientIds: Collection<String>, userId: String): List<DiaSoftex> =
+        emLotes(clientIds) { listarPorClientIdsTrecho(it, userId) }
+
+    @Query(
+        """
+        SELECT dia.* FROM dia JOIN ciclo ON ciclo.id = dia.cicloId
+        WHERE dia.backendId IN (:backendIds) AND ciclo.userId = :userId
+        ORDER BY dia.criadoEm, dia.id
+        """,
+    )
+    protected abstract suspend fun listarPorBackendIdsTrecho(backendIds: List<Long>, userId: String): List<DiaSoftex>
+
+    @Query(
+        """
+        SELECT dia.* FROM dia JOIN ciclo ON ciclo.id = dia.cicloId
+        WHERE dia.clientId IN (:clientIds) AND ciclo.userId = :userId
+        ORDER BY (dia.deletadoEm IS NULL) DESC, dia.criadoEm, dia.id
+        """,
+    )
+    protected abstract suspend fun listarPorClientIdsTrecho(clientIds: List<String>, userId: String): List<DiaSoftex>
+
+    private suspend fun <T> emLotes(valores: Collection<T>, consulta: suspend (List<T>) -> List<DiaSoftex>): List<DiaSoftex> {
+        if (valores.isEmpty()) return emptyList()
+        return valores.distinct().chunked(900).flatMap { consulta(it) }
+    }
+
     // endregion
 
     // region Limpeza de mortos (fase 3c, docs/sync-android.md §5).
@@ -386,6 +415,17 @@ abstract class GastoDao {
         """,
     )
     abstract suspend fun listarDoDia(diaId: UUID, userId: String): List<GastosDia>
+
+    @Query(
+        """
+        SELECT gasto.* FROM gasto
+        JOIN dia ON dia.id = gasto.diaId
+        JOIN ciclo ON ciclo.id = dia.cicloId
+        WHERE dia.cicloId = :cicloId AND ciclo.userId = :userId
+        ORDER BY dia.data, dia.id, gasto.criadoEm, gasto.id
+        """,
+    )
+    abstract suspend fun listarDaViagem(cicloId: UUID, userId: String): List<GastosDia>
 
     /** Grava um gasto novo; `false` se o dia dele não existe para [userId]. */
     @Transaction
@@ -515,6 +555,53 @@ abstract class GastoDao {
         """,
     )
     abstract suspend fun listarPorClientId(clientId: String, diaId: UUID, userId: String): List<GastosDia>
+
+    open suspend fun listarPorBackendIds(backendIds: Collection<Long>, userId: String): List<GastosDia> =
+        emLotes(backendIds) { listarPorBackendIdsTrecho(it, userId) }
+
+    open suspend fun listarPorClientIds(clientIds: Collection<String>, userId: String): List<GastosDia> =
+        emLotes(clientIds) { listarPorClientIdsTrecho(it, userId) }
+
+    open suspend fun listarDosDias(diaIds: Collection<UUID>, userId: String): List<GastosDia> =
+        emLotes(diaIds) { listarDosDiasTrecho(it, userId) }
+
+    @Query(
+        """
+        SELECT gasto.* FROM gasto
+        JOIN dia ON dia.id = gasto.diaId
+        JOIN ciclo ON ciclo.id = dia.cicloId
+        WHERE gasto.backendId IN (:backendIds) AND ciclo.userId = :userId
+        ORDER BY gasto.criadoEm, gasto.id
+        """,
+    )
+    protected abstract suspend fun listarPorBackendIdsTrecho(backendIds: List<Long>, userId: String): List<GastosDia>
+
+    @Query(
+        """
+        SELECT gasto.* FROM gasto
+        JOIN dia ON dia.id = gasto.diaId
+        JOIN ciclo ON ciclo.id = dia.cicloId
+        WHERE gasto.clientId IN (:clientIds) AND ciclo.userId = :userId
+        ORDER BY (gasto.deletadoEm IS NULL) DESC, gasto.criadoEm, gasto.id
+        """,
+    )
+    protected abstract suspend fun listarPorClientIdsTrecho(clientIds: List<String>, userId: String): List<GastosDia>
+
+    @Query(
+        """
+        SELECT gasto.* FROM gasto
+        JOIN dia ON dia.id = gasto.diaId
+        JOIN ciclo ON ciclo.id = dia.cicloId
+        WHERE gasto.diaId IN (:diaIds) AND ciclo.userId = :userId
+        ORDER BY gasto.criadoEm, gasto.id
+        """,
+    )
+    protected abstract suspend fun listarDosDiasTrecho(diaIds: List<UUID>, userId: String): List<GastosDia>
+
+    private suspend fun <T> emLotes(valores: Collection<T>, consulta: suspend (List<T>) -> List<GastosDia>): List<GastosDia> {
+        if (valores.isEmpty()) return emptyList()
+        return valores.distinct().chunked(900).flatMap { consulta(it) }
+    }
 
     // endregion
 
