@@ -8,12 +8,14 @@ import br.com.softspend.app.models.CicloResponse
 import br.com.softspend.app.models.CicloSoftex
 import br.com.softspend.app.models.ComprovanteCifrado
 import br.com.softspend.app.models.Dia
+import br.com.softspend.app.models.DiaDao
 import br.com.softspend.app.models.DiaSoftex
 import br.com.softspend.app.models.DiaSoftexResponse
 import br.com.softspend.app.models.EstadoDaLeitura
 import br.com.softspend.app.models.ExpenseTransactionMatchResponse
 import br.com.softspend.app.models.Gasto
 import br.com.softspend.app.models.GastoComViagem
+import br.com.softspend.app.models.GastoDao
 import br.com.softspend.app.models.GastosDia
 import br.com.softspend.app.models.GastosDiaResponse
 import br.com.softspend.app.models.IntervaloDeViagem
@@ -196,10 +198,12 @@ class RepositorioViagens(
     private val notas: NotasCifradas? = null,
     /** Chamado a cada `Viagem` montada para as telas (o teste de releitura conta por viagem). */
     private val aoMapearViagem: (UUID) -> Unit = {},
+    private val diaDaoParaTeste: DiaDao? = null,
+    private val gastoDaoParaTeste: GastoDao? = null,
 ) : Repositorio {
     private val cicloDao get() = banco.cicloDao()
-    private val diaDao get() = banco.diaDao()
-    private val gastoDao get() = banco.gastoDao()
+    private val diaDao get() = diaDaoParaTeste ?: banco.diaDao()
+    private val gastoDao get() = gastoDaoParaTeste ?: banco.gastoDao()
 
     private val _estadoDaLeitura = MutableStateFlow(EstadoDaLeitura())
     override val estadoDaLeitura: StateFlow<EstadoDaLeitura> = _estadoDaLeitura.asStateFlow()
@@ -423,7 +427,7 @@ class RepositorioViagens(
         val cicloBackendId = ciclo.backendId ?: return
         val diasAntes = diaDao.listarDaViagem(cicloId, userId)
         val diasSincronizadosAntes = diasAntes.filter { it.syncStatus == SyncStatus.SYNCED }.mapNotNull { it.backendId }.toSet()
-        val gastosSincronizadosAntes = diasAntes.flatMap { gastoDao.listarDoDia(it.id, userId) }
+        val gastosSincronizadosAntes = gastoDao.listarDaViagem(cicloId, userId)
             .filter { it.syncStatus == SyncStatus.SYNCED && it.deletadoEm == null }
             .mapNotNull { it.backendId }.toSet()
 
@@ -435,11 +439,14 @@ class RepositorioViagens(
             // Teto de páginas: protege contra um servidor que ignore o `skip`.
             for (paginas in 0 until 100) {
                 val pagina = api.getDias(cicloBackendId, skip = skip, limit = LIMITE_DIAS)
-                banco.withTransaction {
-                    for (resp in pagina) {
-                        resp.id?.let { diasNoServidor.add(it) }
-                        resp.gastos?.mapNotNull { it.id }?.let { gastosNoServidor.addAll(it) }
-                        salvarOuAtualizarDia(resp, ciclo, userId)
+                if (pagina.isNotEmpty()) {
+                    banco.withTransaction {
+                        val contexto = carregarContextoDaViagem(ciclo, userId, pagina)
+                        for (resp in pagina) {
+                            resp.id?.let { diasNoServidor.add(it) }
+                            resp.gastos?.mapNotNull { it.id }?.let { gastosNoServidor.addAll(it) }
+                            salvarOuAtualizarDia(resp, ciclo, userId, contexto)
+                        }
                     }
                 }
                 skip += pagina.size
@@ -470,7 +477,7 @@ class RepositorioViagens(
         gastosAntes: Set<Long>, gastosNoServidor: Set<Long>,
     ) {
         val dias = diaDao.listarDaViagem(ciclo.id, userId)
-        val todosGastos = dias.flatMap { gastoDao.listarDoDia(it.id, userId) }
+        val todosGastos = gastoDao.listarDaViagem(ciclo.id, userId)
         fun sumiu(backendId: Long?, antes: Set<Long>, noServidor: Set<Long>, status: SyncStatus, deletadoEm: Instant?) =
             backendId != null && backendId in antes && backendId !in noServidor && !temAlteracaoLocal(status, deletadoEm)
 
@@ -485,6 +492,120 @@ class RepositorioViagens(
         val idsDiasSumidos = diasSumidos.map { it.id }.toSet()
         for (g in gastosSumidos) if (g.diaId !in idsDiasSumidos) gastoDao.apagar(g.id, userId)
         for (d in diasSumidos) diaDao.apagar(d.id, userId)
+    }
+
+    private class ContextoReconciliacao(dias: List<DiaSoftex>, gastos: List<GastosDia>) {
+        private val diasPorId = dias.associateBy { it.id }.toMutableMap()
+        private val gastosPorId = gastos.associateBy { it.id }.toMutableMap()
+        private val idsDiaPorBackendId = HashMap<Long, MutableSet<UUID>>()
+        private val idsDiaPorClientId = HashMap<String, MutableSet<UUID>>()
+        private val idsGastoPorDiaId = HashMap<UUID, MutableSet<UUID>>()
+        private val idsGastoPorBackendId = HashMap<Long, MutableSet<UUID>>()
+        private val idsGastoPorClientId = HashMap<String, MutableSet<UUID>>()
+
+        init {
+            diasPorId.values.forEach(::indexarDia)
+            gastosPorId.values.forEach(::indexarGasto)
+        }
+
+        fun diaPorBackendId(backendId: Long): DiaSoftex? =
+            idsDiaPorBackendId[backendId].orEmpty().mapNotNull { diasPorId[it] }.firstOrNull()
+
+        fun diasPorClientId(clientId: String): List<DiaSoftex> =
+            idsDiaPorClientId[clientId].orEmpty().mapNotNull { diasPorId[it] }
+                .sortedWith(compareBy({ it.deletadoEm != null }, { it.criadoEm }, { it.id }))
+
+        fun gastosDoDia(diaId: UUID): List<GastosDia> =
+            idsGastoPorDiaId[diaId].orEmpty().mapNotNull { gastosPorId[it] }
+                .sortedWith(compareBy({ it.criadoEm }, { it.id }))
+
+        fun gastoPorBackendId(backendId: Long): GastosDia? = gastosPorBackendId(backendId).firstOrNull()
+
+        fun gastosPorBackendId(backendId: Long): List<GastosDia> =
+            idsGastoPorBackendId[backendId].orEmpty().mapNotNull { gastosPorId[it] }
+                .sortedWith(compareBy({ it.criadoEm }, { it.id }))
+
+        fun gastosPorClientIdNoDia(clientId: String, diaId: UUID): List<GastosDia> =
+            idsGastoPorClientId[clientId].orEmpty().mapNotNull { gastosPorId[it] }
+                .filter { it.diaId == diaId }
+                .sortedWith(compareBy({ it.deletadoEm != null }, { it.criadoEm }, { it.id }))
+
+        fun gravarDia(dia: DiaSoftex) {
+            diasPorId.put(dia.id, dia)?.let(::desindexarDia)
+            indexarDia(dia)
+        }
+
+        fun removerDia(id: UUID) {
+            val removido = diasPorId.remove(id) ?: return
+            desindexarDia(removido)
+            idsGastoPorDiaId[id].orEmpty().toList().forEach(::removerGasto)
+        }
+
+        fun gravarGasto(gasto: GastosDia) {
+            gastosPorId.put(gasto.id, gasto)?.let(::desindexarGasto)
+            indexarGasto(gasto)
+        }
+
+        fun removerGasto(id: UUID) {
+            gastosPorId.remove(id)?.let(::desindexarGasto)
+        }
+
+        private fun indexarDia(dia: DiaSoftex) {
+            adicionar(idsDiaPorBackendId, dia.backendId, dia.id)
+            adicionar(idsDiaPorClientId, dia.clientId, dia.id)
+        }
+
+        private fun desindexarDia(dia: DiaSoftex) {
+            remover(idsDiaPorBackendId, dia.backendId, dia.id)
+            remover(idsDiaPorClientId, dia.clientId, dia.id)
+        }
+
+        private fun indexarGasto(gasto: GastosDia) {
+            adicionar(idsGastoPorDiaId, gasto.diaId, gasto.id)
+            adicionar(idsGastoPorBackendId, gasto.backendId, gasto.id)
+            adicionar(idsGastoPorClientId, gasto.clientId, gasto.id)
+        }
+
+        private fun desindexarGasto(gasto: GastosDia) {
+            remover(idsGastoPorDiaId, gasto.diaId, gasto.id)
+            remover(idsGastoPorBackendId, gasto.backendId, gasto.id)
+            remover(idsGastoPorClientId, gasto.clientId, gasto.id)
+        }
+
+        private fun <K> adicionar(indice: MutableMap<K, MutableSet<UUID>>, chave: K?, id: UUID) {
+            if (chave != null) indice.getOrPut(chave) { mutableSetOf() }.add(id)
+        }
+
+        private fun <K> remover(indice: MutableMap<K, MutableSet<UUID>>, chave: K?, id: UUID) {
+            if (chave == null) return
+            val ids = indice[chave] ?: return
+            ids.remove(id)
+            if (ids.isEmpty()) indice.remove(chave)
+        }
+    }
+
+    private suspend fun carregarContextoDaViagem(
+        ciclo: CicloSoftex,
+        userId: String,
+        pagina: List<DiaSoftexResponse>,
+    ): ContextoReconciliacao {
+        val diasDaViagem = diaDao.listarDaViagem(ciclo.id, userId)
+        val diasPorBackend = diaDao.listarPorBackendIds(pagina.mapNotNull { it.id }, userId)
+        val clientIds = pagina.mapNotNull { it.clientId } + diasDaViagem.map { it.clientId } + diasPorBackend.map { it.clientId }
+        val diasCasados = diasPorBackend + diaDao.listarPorClientIds(clientIds, userId)
+        val dias = (diasDaViagem + diasCasados).distinctBy { it.id }
+        val idsDaViagem = diasDaViagem.map { it.id }.toSet()
+        val idsDiasFora = dias.filter { it.id !in idsDaViagem }.map { it.id }
+
+        val gastosDaViagem = gastoDao.listarDaViagem(ciclo.id, userId)
+        val gastosBase = gastosDaViagem + gastoDao.listarDosDias(idsDiasFora, userId)
+        val respostasGastos = pagina.flatMap { it.gastos.orEmpty() }
+        val gastosCasados = gastoDao.listarPorBackendIds(
+            respostasGastos.mapNotNull { it.id } + gastosBase.mapNotNull { it.backendId },
+            userId,
+        ) + gastoDao.listarPorClientIds(respostasGastos.mapNotNull { it.clientId }, userId)
+        val gastos = (gastosBase + gastosCasados).distinctBy { it.id }
+        return ContextoReconciliacao(dias, gastos)
     }
 
     // MARK: Leitura de páginas e exclusão no servidor (T5)
@@ -577,32 +698,41 @@ class RepositorioViagens(
         return novo
     }
 
-    private suspend fun salvarOuAtualizarDia(resp: DiaSoftexResponse, ciclo: CicloSoftex, userId: String) {
-        val existente = resp.id?.let { diaDao.buscarPorBackendId(it, userId) }
-            ?: resp.clientId?.let { diaDao.listarPorClientId(it, userId).firstOrNull() }
+    private suspend fun salvarOuAtualizarDia(
+        resp: DiaSoftexResponse,
+        ciclo: CicloSoftex,
+        userId: String,
+        contexto: ContextoReconciliacao,
+    ) {
+        val existente = resp.id?.let { contexto.diaPorBackendId(it) }
+            ?: resp.clientId?.let { contexto.diasPorClientId(it).firstOrNull() }
         if (existente != null) {
             if (temAlteracaoLocal(existente.syncStatus, existente.deletadoEm)) {
-                if (existente.backendId == null && resp.id != null) {
-                    diaDao.atualizar(existente.copy(backendId = resp.id), userId)
+                val atualizado = if (existente.backendId == null && resp.id != null) {
+                    atualizarDiaSeMudou(existente, existente.copy(backendId = resp.id), userId, contexto)
+                } else {
+                    existente
                 }
                 // Dia com exclusão pendente: nada do servidor entra nele (não revive).
-                if (existente.deletadoEm == null) {
-                    for (g in resp.gastos.orEmpty()) salvarOuAtualizarGasto(g, existente, userId)
-                    absorverDuplicatasDeGasto(existente, userId)
+                if (atualizado.deletadoEm == null) {
+                    for (g in resp.gastos.orEmpty()) salvarOuAtualizarGasto(g, atualizado, userId, contexto)
+                    absorverDuplicatasDeGasto(atualizado, userId, contexto)
                 }
                 return
             }
-            diaDao.atualizar(
+            val atualizado = atualizarDiaSeMudou(
+                existente,
                 existente.copy(
                     backendId = resp.id ?: existente.backendId,
                     data = resp.dataDoDia(), saldo = resp.saldo,
                     cicloId = ciclo.id, syncStatusRaw = SyncStatus.SYNCED.valor, syncError = null,
                 ),
                 userId,
+                contexto,
             )
-            for (g in resp.gastos.orEmpty()) salvarOuAtualizarGasto(g, existente, userId)
-            absorverDuplicatasDeDia(existente, userId)
-            absorverDuplicatasDeGasto(existente, userId)
+            for (g in resp.gastos.orEmpty()) salvarOuAtualizarGasto(g, atualizado, userId, contexto)
+            absorverDuplicatasDeDia(atualizado, userId, contexto)
+            absorverDuplicatasDeGasto(atualizado, userId, contexto)
             return
         }
         val dia = DiaSoftex(
@@ -610,16 +740,32 @@ class RepositorioViagens(
             backendId = resp.id, data = resp.dataDoDia(), saldo = resp.saldo,
             syncStatusRaw = SyncStatus.SYNCED.valor,
         )
-        diaDao.inserir(dia, userId)
-        for (g in resp.gastos.orEmpty()) salvarOuAtualizarGasto(g, dia, userId)
+        if (diaDao.inserir(dia, userId)) contexto.gravarDia(dia)
+        for (g in resp.gastos.orEmpty()) salvarOuAtualizarGasto(g, dia, userId, contexto)
+    }
+
+    private suspend fun atualizarDiaSeMudou(
+        existente: DiaSoftex,
+        atualizado: DiaSoftex,
+        userId: String,
+        contexto: ContextoReconciliacao,
+    ): DiaSoftex {
+        if (atualizado == existente) return existente
+        if (!diaDao.atualizar(atualizado, userId)) return existente
+        contexto.gravarDia(atualizado)
+        return atualizado
     }
 
     /** Duplicatas de dia que ficaram (mesmo `clientId`, outro registro): os gastos migram e elas saem. */
-    private suspend fun absorverDuplicatasDeDia(dia: DiaSoftex, userId: String) {
-        for (outro in diaDao.listarPorClientId(dia.clientId, userId)) {
+    private suspend fun absorverDuplicatasDeDia(dia: DiaSoftex, userId: String, contexto: ContextoReconciliacao) {
+        for (outro in contexto.diasPorClientId(dia.clientId)) {
             if (outro.id == dia.id) continue
-            for (g in gastoDao.listarDoDia(outro.id, userId)) gastoDao.atualizar(g.copy(diaId = dia.id), userId)
+            for (g in contexto.gastosDoDia(outro.id)) {
+                val movido = g.copy(diaId = dia.id)
+                if (gastoDao.atualizar(movido, userId)) contexto.gravarGasto(movido)
+            }
             diaDao.apagar(outro.id, userId)
+            contexto.removerDia(outro.id)
         }
     }
 
@@ -633,9 +779,9 @@ class RepositorioViagens(
      * nunca fica dividido entre duas linhas. Os arquivos das que saem ficam
      * para a varredura de órfãos.
      */
-    private suspend fun absorverDuplicatasDeGasto(dia: DiaSoftex, userId: String) {
-        for (backendId in gastoDao.listarDoDia(dia.id, userId).mapNotNull { it.backendId }.toSet()) {
-            val iguais = gastoDao.listarPorBackendId(backendId, userId)
+    private suspend fun absorverDuplicatasDeGasto(dia: DiaSoftex, userId: String, contexto: ContextoReconciliacao) {
+        for (backendId in contexto.gastosDoDia(dia.id).mapNotNull { it.backendId }.toSet()) {
+            val iguais = contexto.gastosPorBackendId(backendId)
             if (iguais.size <= 1) continue
             val comAlteracao = iguais.filter { temAlteracaoLocal(it.syncStatus, it.deletadoEm) }
             val candidatos = comAlteracao.ifEmpty { iguais }
@@ -647,24 +793,34 @@ class RepositorioViagens(
                     val ponteiroDoador = checkNotNull(doadora.comprovanteDataCriptografado)
                     val herdado = notas?.copiar(userId, ponteiroDoador) ?: ponteiroDoador
                     ficaFinal = fica.copy(comprovanteDataCriptografado = herdado, comprovanteMime = doadora.comprovanteMime)
-                    gastoDao.atualizar(ficaFinal, userId)
+                    if (gastoDao.atualizar(ficaFinal, userId)) contexto.gravarGasto(ficaFinal)
                 }
             }
-            for (outro in iguais) if (outro.id != ficaFinal.id) gastoDao.apagar(outro.id, userId)
+            for (outro in iguais) {
+                if (outro.id == ficaFinal.id) continue
+                gastoDao.apagar(outro.id, userId)
+                contexto.removerGasto(outro.id)
+            }
         }
     }
 
-    private suspend fun salvarOuAtualizarGasto(resp: GastosDiaResponse, dia: DiaSoftex, userId: String) {
-        val existente = resp.id?.let { gastoDao.listarPorBackendId(it, userId).firstOrNull() }
-            ?: resp.clientId?.let { gastoDao.listarPorClientId(it, dia.id, userId).firstOrNull() }
+    private suspend fun salvarOuAtualizarGasto(
+        resp: GastosDiaResponse,
+        dia: DiaSoftex,
+        userId: String,
+        contexto: ContextoReconciliacao,
+    ) {
+        val existente = resp.id?.let { contexto.gastoPorBackendId(it) }
+            ?: resp.clientId?.let { contexto.gastosPorClientIdNoDia(it, dia.id).firstOrNull() }
         if (existente != null) {
             if (temAlteracaoLocal(existente.syncStatus, existente.deletadoEm)) {
                 if (existente.backendId == null && resp.id != null) {
-                    gastoDao.atualizar(existente.copy(backendId = resp.id), userId)
+                    atualizarGastoSeMudou(existente, existente.copy(backendId = resp.id), userId, contexto)
                 }
                 return
             }
-            gastoDao.atualizar(
+            atualizarGastoSeMudou(
+                existente,
                 existente.copy(
                     backendId = resp.id ?: existente.backendId,
                     titulo = resp.titulo, valor = resp.valor, categoriaRaw = resp.categoria,
@@ -672,18 +828,29 @@ class RepositorioViagens(
                     syncStatusRaw = SyncStatus.SYNCED.valor, syncError = null,
                 ).copiarOpenFinance(resp),
                 userId,
+                contexto,
             )
             return
         }
-        gastoDao.inserir(
-            GastosDia(
-                diaId = dia.id, clientId = resp.clientId ?: UUID.randomUUID().toString(),
-                backendId = resp.id, valor = resp.valor, titulo = resp.titulo,
-                categoriaRaw = resp.categoria, comprovanteUrl = resp.comprovanteUrl,
-                syncStatusRaw = SyncStatus.SYNCED.valor,
-            ).copiarOpenFinance(resp),
-            userId,
-        )
+        val novo = GastosDia(
+            diaId = dia.id, clientId = resp.clientId ?: UUID.randomUUID().toString(),
+            backendId = resp.id, valor = resp.valor, titulo = resp.titulo,
+            categoriaRaw = resp.categoria, comprovanteUrl = resp.comprovanteUrl,
+            syncStatusRaw = SyncStatus.SYNCED.valor,
+        ).copiarOpenFinance(resp)
+        if (gastoDao.inserir(novo, userId)) contexto.gravarGasto(novo)
+    }
+
+    private suspend fun atualizarGastoSeMudou(
+        existente: GastosDia,
+        atualizado: GastosDia,
+        userId: String,
+        contexto: ContextoReconciliacao,
+    ): GastosDia {
+        if (atualizado == existente) return existente
+        if (!gastoDao.atualizar(atualizado, userId)) return existente
+        contexto.gravarGasto(atualizado)
+        return atualizado
     }
 
     // MARK: Escritas locais
