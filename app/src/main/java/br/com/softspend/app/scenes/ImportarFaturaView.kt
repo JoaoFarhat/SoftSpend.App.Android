@@ -641,11 +641,21 @@ private fun LinhaJaLancada(item: CompraConferencia, vm: ImportarFaturaViewModel)
         if (!item.confirmada) {
             Row(horizontalArrangement = Arrangement.spacedBy(Espaco.p), modifier = Modifier.padding(start = 34.dp)) {
                 if (item.compra.match?.matchStatus == OpenFinanceMatchStatus.REVIEW) {
-                    TextButton(onClick = { vm.confirmar(item.id) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    TextButton(
+                        onClick = { vm.confirmar(item.id) },
+                        modifier = Modifier.heightIn(min = 48.dp).semantics {
+                            contentDescription = RotulosFatura.confirmar(item.compra.descricao, item.compra.valor)
+                        },
+                    ) {
                         Text("Confirmar", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = coresTema.marcaTexto)
                     }
                 }
-                TextButton(onClick = { vm.desvincular(item.id) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                TextButton(
+                    onClick = { vm.desvincular(item.id) },
+                    modifier = Modifier.heightIn(min = 48.dp).semantics {
+                        contentDescription = RotulosFatura.desvincular(item.compra.descricao, item.compra.valor)
+                    },
+                ) {
                     Text("Desvincular", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = coresTema.textoFraco)
                 }
             }
@@ -668,7 +678,7 @@ private fun LinhaFaltam(item: CompraConferencia, vm: ImportarFaturaViewModel) {
                 IconButton(
                     onClick = { vm.alternarMarcada(item.id) },
                     modifier = Modifier.size(48.dp).semantics {
-                        contentDescription = if (item.marcada) "Desmarcar compra" else "Marcar compra"
+                        contentDescription = RotulosFatura.marcar(item.compra.descricao, item.compra.valor, item.marcada)
                     },
                 ) {
                     Icon(
@@ -683,7 +693,9 @@ private fun LinhaFaltam(item: CompraConferencia, vm: ImportarFaturaViewModel) {
         if (item.desvinculada) {
             TextButton(
                 onClick = { vm.revincular(item.id) },
-                modifier = Modifier.padding(start = 34.dp).heightIn(min = 48.dp),
+                modifier = Modifier.padding(start = 34.dp).heightIn(min = 48.dp).semantics {
+                    contentDescription = RotulosFatura.vincularDeNovo(item.compra.descricao, item.compra.valor)
+                },
             ) {
                 Text("Vincular de novo", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = coresTema.marcaTexto)
             }
