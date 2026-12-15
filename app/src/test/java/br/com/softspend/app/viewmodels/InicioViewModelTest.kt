@@ -3,15 +3,18 @@ package br.com.softspend.app.viewmodels
 import android.os.Looper
 import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.EstadoViagem
+import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.network.APIError
 import br.com.softspend.app.services.CompraAguardandoViagem
 import br.com.softspend.app.services.ComprasAguardandoViagem
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.FilaDeComprasAguardandoViagem
 import br.com.softspend.app.services.RelogioDoDia
+import br.com.softspend.app.services.Repositorio
 import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
 import java.io.File
+import java.io.IOException
 import java.math.BigDecimal
 import java.nio.file.Files
 import java.time.Clock
@@ -23,10 +26,13 @@ import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.resetMain
@@ -128,6 +134,14 @@ class InicioViewModelTest {
         fun quantidade(): Int = synchronized(trava) { compras.size }
     }
 
+    /** Repassa tudo ao fake, menos o `observarViagens` — que o teste controla. */
+    private class RepositorioComViagensControladas(
+        base: Repositorio,
+        private val leitura: () -> Flow<List<Viagem>>,
+    ) : Repositorio by base {
+        override fun observarViagens(): Flow<List<Viagem>> = leitura()
+    }
+
     /** IO de verdade numa thread de fundo; o `StandardTestDispatcher` da tela rodaria na própria thread do teste. */
     private fun despachanteDeFundo() = Executors.newSingleThreadExecutor { tarefa ->
         Thread(tarefa, "fila-teste").apply { isDaemon = true }
@@ -147,9 +161,10 @@ class InicioViewModelTest {
     private fun vmComFilaFalsa(
         fila: FilaFalsa,
         io: CoroutineDispatcher,
+        repositorio: Repositorio = repo,
     ): InicioViewModel {
         val vm = InicioViewModel(
-            repo,
+            repositorio,
             relogio,
             fila = fila,
             usuarioId = { "u1" },
@@ -292,6 +307,40 @@ class InicioViewModelTest {
         } finally {
             pasta.deleteRecursively()
         }
+    }
+
+    /** A leitura das viagens falhou: a folha não abre com destinos errados; o diálogo avisa para tentar de novo. */
+    @Test fun abrirFilaSemConseguirLerViagensNaoAbreEMostraErro() {
+        val fila = FilaFalsa(listOf(compraDaFila()))
+        val repositorioQuebrado = RepositorioComViagensControladas(repo) { throw IOException("falha no banco") }
+        val vm = vmComFilaFalsa(fila, dispatcher, repositorioQuebrado)
+
+        vm.abrirFila()
+        scheduler.advanceUntilIdle()
+
+        val estado = vm.estado.value
+        assertFalse(estado.filaAberta)
+        assertTrue(estado.destinosCompras.isEmpty())
+        assertEquals(InicioViewModel.ERRO_AO_LER_VIAGENS, estado.erro)
+        assertEquals("Não deu certo", estado.erro?.titulo)
+        assertEquals("Não foi possível ler suas viagens agora. Tente de novo.", estado.erro?.mensagem)
+    }
+
+    /** Cancelar a leitura (sair da tela, por exemplo) não é falha do banco: não abre a folha nem vira diálogo. */
+    @Test fun cancelamentoAoLerViagensNaoAbreNemViraErro() {
+        val fila = FilaFalsa(listOf(compraDaFila()))
+        val repositorioCancelado = RepositorioComViagensControladas(repo) {
+            flow<List<Viagem>> { throw CancellationException("saiu da tela") }
+        }
+        val vm = vmComFilaFalsa(fila, dispatcher, repositorioCancelado)
+
+        vm.abrirFila()
+        scheduler.advanceUntilIdle()
+
+        val estado = vm.estado.value
+        assertFalse(estado.filaAberta)
+        assertTrue(estado.destinosCompras.isEmpty())
+        assertNull(estado.erro)
     }
 
     /** `recarregarFila` lê no IO injetado e segue da mais recente para a mais antiga. */

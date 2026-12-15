@@ -229,12 +229,14 @@ class AvisoDiariaTest {
         }
     }
 
-    @Test fun mesmoAvisoNaoSaiDuasVezes() = runTest {
-        val b = bancada()
+    @Test fun permissaoDadaNotificaUmaVezEAChaveFica() = runTest {
+        val b = bancada(PermissaoFalsa(permitidaAgora = true, versaoSdk = 33))
         b.avisos.verificar(viagem("360"), hoje)
         b.avisos.verificar(viagem("400"), hoje)
         advanceUntilIdle()
+
         assertEquals(1, b.notificador.enviadas.size)
+        assertEquals(setOf(chave("80", cicloA, "2025-07-21")), b.guarda.chaves)
     }
 
     // endregion
@@ -258,17 +260,20 @@ class AvisoDiariaTest {
     }
 
     @Test fun negouESalvouDeNovoNaoPede() = runTest {
-        val permissao = PermissaoFalsa(permitidaAgora = false, resposta = false)
+        val permissao = PermissaoFalsa(permitidaAgora = false, versaoSdk = 33, resposta = false)
         val b = bancada(permissao)
         b.avisos.verificar(viagem("360"), hoje)
         advanceUntilIdle()
-        b.avisos.verificar(viagem("488"), hoje)
+        b.avisos.verificar(viagem("488"), hoje, podePedirPermissao = false)
         advanceUntilIdle()
 
         assertEquals(1, permissao.pedidos)
         assertTrue(b.notificador.enviadas.isEmpty())
         // As duas chaves ficaram gravadas mesmo sem notificação.
-        assertEquals(2, b.guarda.chaves.size)
+        assertEquals(
+            setOf(chave("80", cicloA, "2025-07-21"), chave("passou", cicloA, "2025-07-21")),
+            b.guarda.chaves,
+        )
     }
 
     @Test fun api32NaoPede() = runTest {
@@ -279,6 +284,11 @@ class AvisoDiariaTest {
 
         assertEquals(0, permissao.pedidos)
         assertTrue(b.notificador.enviadas.isEmpty())
+        assertEquals(
+            "notificações desligadas pela pessoa: a chave fica",
+            setOf(chave("80", cicloA, "2025-07-21")),
+            b.guarda.chaves,
+        )
     }
 
     @Test fun api32ComNotificacoesLigadasNotificaSemPedir() = runTest {
@@ -291,8 +301,8 @@ class AvisoDiariaTest {
         assertEquals(1, b.notificador.enviadas.size)
     }
 
-    @Test fun semTelaParaPerguntarNaoMarcaComoPedida() = runTest {
-        val permissao = PermissaoFalsa(permitidaAgora = false, resposta = null)
+    @Test fun pedidoSemTelaNaoDeixaChaveNemMarcaComoPedida() = runTest {
+        val permissao = PermissaoFalsa(permitidaAgora = false, versaoSdk = 33, resposta = null)
         val b = bancada(permissao)
         b.avisos.verificar(viagem("360"), hoje)
         advanceUntilIdle()
@@ -300,10 +310,11 @@ class AvisoDiariaTest {
         assertEquals(1, permissao.pedidos)
         assertTrue("o próximo aviso ainda pode pedir", !b.guarda.permissaoPedida)
         assertTrue(b.notificador.enviadas.isEmpty())
+        assertTrue("o aviso que não saiu não fica marcado como dado", b.guarda.chaves.isEmpty())
     }
 
-    @Test fun registroRapidoNuncaPede() = runTest {
-        val permissao = PermissaoFalsa(permitidaAgora = false, resposta = true)
+    @Test fun registroRapidoSemPermissaoPerguntadaNaoDeixaChave() = runTest {
+        val permissao = PermissaoFalsa(permitidaAgora = false, versaoSdk = 33, resposta = true)
         val b = bancada(permissao)
         b.avisos.verificar(viagem("360"), hoje, podePedirPermissao = false)
         advanceUntilIdle()
@@ -311,6 +322,27 @@ class AvisoDiariaTest {
         assertEquals(0, permissao.pedidos)
         assertTrue(b.notificador.enviadas.isEmpty())
         assertTrue(!b.guarda.permissaoPedida)
+        assertTrue("o aviso que não saiu não fica marcado como dado", b.guarda.chaves.isEmpty())
+
+        b.avisos.verificar(viagem("400"), hoje)
+        advanceUntilIdle()
+
+        assertEquals("pela tela, o próximo aviso pede a permissão", 1, permissao.pedidos)
+        assertTrue(b.guarda.permissaoPedida)
+        val (enviada, conteudo) = b.notificador.enviadas.single()
+        assertEquals(chave("80", cicloA, "2025-07-21"), enviada)
+        assertEquals("Ainda dá para gastar R$ 50,00 em Cuiabá.", conteudo.corpo)
+        assertEquals(setOf(chave("80", cicloA, "2025-07-21")), b.guarda.chaves)
+    }
+
+    @Test fun registroRapidoAcimaDaDiariaNaoDeixaNenhumaDasChaves() = runTest {
+        val permissao = PermissaoFalsa(permitidaAgora = false, versaoSdk = 33, resposta = true)
+        val b = bancada(permissao)
+        b.avisos.verificar(viagem("488"), hoje, podePedirPermissao = false)
+        advanceUntilIdle()
+
+        assertTrue(b.notificador.enviadas.isEmpty())
+        assertTrue(b.guarda.chaves.isEmpty())
     }
 
     // endregion

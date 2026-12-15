@@ -112,22 +112,24 @@ val GastosDia.podeTerSidoCriadoNoServidor: Boolean get() = estadoSync.podeTerSid
 private fun mesmoValor(a: BigDecimal?, b: BigDecimal?): Boolean =
     if (a == null || b == null) a == b else a.compareTo(b) == 0
 
-/** O que o servidor recebeu de uma viagem; comparada com a releitura depois da resposta. */
+/** O que o servidor recebeu de uma viagem (inclusive a [moeda]); comparada com a releitura depois da resposta. */
 class FotoCiclo(
     val titulo: String,
     val valorTotal: BigDecimal,
     val diaria: BigDecimal,
     val periodo: String,
+    val moeda: String,
     val deletadoEm: Instant?,
 ) {
-    constructor(ciclo: CicloSoftex) : this(ciclo.titulo, ciclo.valorTotal, ciclo.diaria, ciclo.periodo, ciclo.deletadoEm)
+    constructor(ciclo: CicloSoftex) :
+        this(ciclo.titulo, ciclo.valorTotal, ciclo.diaria, ciclo.periodo, ciclo.moeda, ciclo.deletadoEm)
 
     override fun equals(other: Any?): Boolean = other is FotoCiclo &&
         titulo == other.titulo && mesmoValor(valorTotal, other.valorTotal) && mesmoValor(diaria, other.diaria) &&
-        periodo == other.periodo && deletadoEm == other.deletadoEm
+        periodo == other.periodo && moeda == other.moeda && deletadoEm == other.deletadoEm
 
     // Os decimais ficam fora: `1.0` e `1.00` são iguais e teriam hash diferente.
-    override fun hashCode(): Int = Objects.hash(titulo, periodo, deletadoEm)
+    override fun hashCode(): Int = Objects.hash(titulo, periodo, moeda, deletadoEm)
 }
 
 /** O que o servidor recebeu de um dia. */
@@ -136,9 +138,10 @@ data class FotoDia(val data: LocalDate, val cicloId: UUID, val deletadoEm: Insta
 }
 
 /**
- * O que o servidor recebeu de um gasto, inclusive o comprovante: bytes
- * cifrados comparados pelo conteúdo (um anexo novo, mesmo da mesma imagem,
- * sai com outro nonce e conta como mudança).
+ * O que o servidor recebeu de um gasto, inclusive o comprovante (bytes
+ * cifrados comparados pelo conteúdo: um anexo novo, mesmo da mesma imagem,
+ * sai com outro nonce e conta como mudança) e a moeda: trocar a cotação
+ * durante o envio deixa o gasto pendente.
  */
 class FotoGasto(
     val titulo: String,
@@ -148,6 +151,9 @@ class FotoGasto(
     val deletadoEm: Instant?,
     val comprovanteDataCriptografado: ComprovanteCifrado?,
     val comprovanteParaRemover: Boolean,
+    val moedaOriginal: String?,
+    val valorOriginal: BigDecimal?,
+    val cotacao: BigDecimal?,
 ) {
     constructor(gasto: GastosDia) : this(
         gasto.titulo,
@@ -157,14 +163,19 @@ class FotoGasto(
         gasto.deletadoEm,
         gasto.comprovanteDataCriptografado,
         gasto.comprovanteParaRemover,
+        gasto.moedaOriginal,
+        gasto.valorOriginal,
+        gasto.cotacao,
     )
 
     override fun equals(other: Any?): Boolean = other is FotoGasto &&
         titulo == other.titulo && mesmoValor(valor, other.valor) && categoria == other.categoria &&
         diaId == other.diaId && deletadoEm == other.deletadoEm &&
         comprovanteDataCriptografado == other.comprovanteDataCriptografado &&
-        comprovanteParaRemover == other.comprovanteParaRemover
+        comprovanteParaRemover == other.comprovanteParaRemover &&
+        moedaOriginal == other.moedaOriginal &&
+        mesmoValor(valorOriginal, other.valorOriginal) && mesmoValor(cotacao, other.cotacao)
 
     override fun hashCode(): Int =
-        Objects.hash(titulo, categoria, diaId, deletadoEm, comprovanteDataCriptografado, comprovanteParaRemover)
+        Objects.hash(titulo, categoria, diaId, deletadoEm, comprovanteDataCriptografado, comprovanteParaRemover, moedaOriginal)
 }

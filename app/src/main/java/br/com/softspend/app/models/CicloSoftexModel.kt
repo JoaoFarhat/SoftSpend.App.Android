@@ -18,7 +18,8 @@ import java.util.UUID
  *   com `equals` (`1.0` e `1.00` são iguais no iOS).
  * - [deletadoEm]: exclusão suave — apagar é marcar; a linha só sai do banco
  *   depois de sincronizada (limpeza da fase 3c) ou no `apagarDadosLocais`.
- * - [moeda]: só local por enquanto (as requisições do iOS não a enviam).
+ * - [moeda]: ISO 4217, padrão "BRL". Vai no POST/PUT da viagem e volta na
+ *   leitura do servidor ("BRL" quando a resposta não a traz).
  */
 @Entity(
     tableName = "ciclo",

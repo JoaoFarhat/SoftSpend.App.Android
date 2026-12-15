@@ -53,6 +53,7 @@ class FakeSyncApi : SyncApi {
         val valorTotal: BigDecimal,
         val diaria: BigDecimal,
         val periodo: String,
+        val moeda: String = "BRL",
     )
 
     /** [dataLocal] é o `data_local` recebido: o servidor o grava e devolve. */
@@ -65,6 +66,7 @@ class FakeSyncApi : SyncApi {
         val saldo: BigDecimal,
     )
 
+    /** Os campos de moeda seguem o servidor: o PUT grava o que vier, inclusive `null`. */
     data class GastoRemoto(
         val id: Long,
         val clientId: String?,
@@ -72,11 +74,21 @@ class FakeSyncApi : SyncApi {
         val titulo: String,
         val valor: BigDecimal,
         val categoria: String,
+        val moedaOriginal: String? = null,
+        val valorOriginal: BigDecimal? = null,
+        val cotacao: BigDecimal? = null,
     )
+
+    /** Um pedido de gasto recebido (POST ou PUT), para conferir o que subiu. */
+    sealed interface PedidoDeGasto {
+        data class Criar(val pedido: GastoCreateRequest) : PedidoDeGasto
+        data class Editar(val gastoId: Long, val pedido: GastoUpdateRequest) : PedidoDeGasto
+    }
 
     private val trava = Any()
     private val _chamadas = mutableListOf<Endpoint>()
     private val _lotesDias = mutableListOf<List<DiaLoteRequest>>()
+    private val _pedidosGasto = mutableListOf<PedidoDeGasto>()
     private val _ciclos = mutableListOf<CicloRemoto>()
     private val _dias = mutableListOf<DiaRemoto>()
     private val _gastos = mutableListOf<GastoRemoto>()
@@ -100,6 +112,9 @@ class FakeSyncApi : SyncApi {
 
     /** O que cada `postDiasLote` recebeu, na ordem (inclusive os que falharam ou ficaram no portão). */
     val lotesDias: List<List<DiaLoteRequest>> get() = synchronized(trava) { _lotesDias.toList() }
+
+    /** O que cada `postGasto`/`putGasto` recebeu, na ordem (inclusive os que falharam ou ficaram no portão). */
+    val pedidosGasto: List<PedidoDeGasto> get() = synchronized(trava) { _pedidosGasto.toList() }
     val ciclos: List<CicloRemoto> get() = synchronized(trava) { _ciclos.toList() }
     val dias: List<DiaRemoto> get() = synchronized(trava) { _dias.toList() }
     val gastos: List<GastoRemoto> get() = synchronized(trava) { _gastos.toList() }
@@ -136,6 +151,7 @@ class FakeSyncApi : SyncApi {
         synchronized(trava) {
             _chamadas.clear()
             _lotesDias.clear()
+            _pedidosGasto.clear()
         }
     }
 
@@ -179,7 +195,7 @@ class FakeSyncApi : SyncApi {
         val gastoTotal = _gastos.filter { it.diaId in idsDias }.fold(BigDecimal.ZERO) { total, g -> total + g.valor }
         return CicloResponse(
             id = c.id, clientId = c.clientId, valorTotal = c.valorTotal, gastoTotal = gastoTotal,
-            periodo = c.periodo, diaria = c.diaria, titulo = c.titulo,
+            periodo = c.periodo, diaria = c.diaria, titulo = c.titulo, moeda = c.moeda,
         )
     }
 
@@ -189,6 +205,7 @@ class FakeSyncApi : SyncApi {
     private fun respostaGasto(g: GastoRemoto) = GastosDiaResponse(
         id = g.id, clientId = g.clientId, diaId = g.diaId, valor = g.valor, titulo = g.titulo, categoria = g.categoria,
         comprovanteUrl = comprovantes[g.id],
+        moedaOriginal = g.moedaOriginal, valorOriginal = g.valorOriginal, cotacao = g.cotacao,
     )
 
     /** Cria o dia se não existe um com o mesmo `client_id` na viagem. Chamar com a trava. */
@@ -217,7 +234,9 @@ class FakeSyncApi : SyncApi {
             if (existente != null) {
                 respostaCiclo(existente)
             } else {
-                val ciclo = CicloRemoto(novoId(), pedido.clientId, pedido.titulo, pedido.valorTotal, pedido.diaria, pedido.periodo)
+                val ciclo = CicloRemoto(
+                    novoId(), pedido.clientId, pedido.titulo, pedido.valorTotal, pedido.diaria, pedido.periodo, pedido.moeda,
+                )
                 _ciclos += ciclo
                 respostaCiclo(ciclo)
             }
@@ -232,6 +251,7 @@ class FakeSyncApi : SyncApi {
             if (i < 0) throw naoEncontrado()
             _ciclos[i] = _ciclos[i].copy(
                 titulo = pedido.titulo, valorTotal = pedido.valorTotal, diaria = pedido.diaria, periodo = pedido.periodo,
+                moeda = pedido.moeda,
             )
             respostaCiclo(_ciclos[i])
         }
@@ -275,6 +295,7 @@ class FakeSyncApi : SyncApi {
     // region SyncApi — gastos
 
     override suspend fun postGasto(pedido: GastoCreateRequest): GastosDiaResponse {
+        synchronized(trava) { _pedidosGasto += PedidoDeGasto.Criar(pedido) }
         entrar(Endpoint.POST_GASTO)
         val resposta = synchronized(trava) {
             if (_dias.none { it.id == pedido.diaId }) throw naoEncontrado()
@@ -284,7 +305,10 @@ class FakeSyncApi : SyncApi {
             if (existente != null) {
                 respostaGasto(existente)
             } else {
-                val gasto = GastoRemoto(novoId(), pedido.clientId, pedido.diaId, pedido.titulo, pedido.valor, pedido.categoria)
+                val gasto = GastoRemoto(
+                    novoId(), pedido.clientId, pedido.diaId, pedido.titulo, pedido.valor, pedido.categoria,
+                    pedido.moedaOriginal, pedido.valorOriginal, pedido.cotacao,
+                )
                 _gastos += gasto
                 respostaGasto(gasto)
             }
@@ -293,6 +317,7 @@ class FakeSyncApi : SyncApi {
     }
 
     override suspend fun putGasto(gastoId: Long, pedido: GastoUpdateRequest): GastosDiaResponse {
+        synchronized(trava) { _pedidosGasto += PedidoDeGasto.Editar(gastoId, pedido) }
         entrar(Endpoint.PUT_GASTO)
         return synchronized(trava) {
             val i = _gastos.indexOfFirst { it.id == gastoId }
@@ -302,6 +327,10 @@ class FakeSyncApi : SyncApi {
                 valor = pedido.valor,
                 categoria = pedido.categoria,
                 diaId = pedido.diaId ?: _gastos[i].diaId,
+                // O corpo real leva as três chaves sempre: `null` limpa no servidor.
+                moedaOriginal = pedido.moedaOriginal,
+                valorOriginal = pedido.valorOriginal,
+                cotacao = pedido.cotacao,
             )
             respostaGasto(_gastos[i])
         }

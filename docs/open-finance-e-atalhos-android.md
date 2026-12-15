@@ -93,9 +93,13 @@ Todas atrás de `OPEN_FINANCE_ENABLED`; a de sincronizar usa o cliente de upload
 - **Preferência** "Avisos de diária": `SharedPreferences("avisos")`, chave `avisosDiariaAtivos` (ausente = ligada).
   Chaves já enviadas: `avisosDiariaEnviados` (`StringSet`), guardando só as **120 mais recentes** (ordem pela data do fim da chave).
   A gravação usa `apply()` num ponto só, com a escrita do conjunto **inteiro** (nunca `getStringSet` mutável: a API manda copiar).
-- `AvisoDiaria.verificar(viagem, hoje)`: só roda com a preferência ligada e com a viagem em `EstadoViagem.Durante`; calcula
-  `ResumoViagem(viagem, hoje)`, avalia, **grava as chaves antes de notificar** (como o iOS: a chave fica gravada mesmo se a
-  permissão estiver negada) e chama o `NotificadorDeAvisos`.
+- `AvisosDeDiaria.verificar(viagem, hoje)`: só roda com a preferência ligada e com a viagem em `EstadoViagem.Durante`; calcula
+  `ResumoViagem(viagem, hoje)`, avalia, **grava as chaves antes de notificar** (a espera pela permissão não abre espaço para
+  aviso dobrado) e chama o `NotificadorDeAvisos`.
+  - Permissão negada ou notificações desligadas pela pessoa: a chave fica gravada; o aviso não sai de novo.
+  - As duas saídas "ainda não perguntado" **não** marcam o aviso como dado: Android 13+ com a permissão nunca pedida e sem
+    poder pedir (o registro rápido), ou `pedir()` devolvendo `null` por não haver tela. Nesses dois casos
+    `GuardaAvisos.esquecer(chaves)` tira só as chaves gravadas por essa verificação, e o próximo gasto volta a tentar avisar.
 
 ### 3.2 Quando dispara
 

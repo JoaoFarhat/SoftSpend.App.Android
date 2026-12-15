@@ -57,7 +57,7 @@ Todo `data class` com `ByteArray` precisa de `equals` próprio (`contentEquals`)
 | `userId` | TEXT | dono; todo acesso filtra por ele; índice |
 | `valorTotal`, `gastoTotal`, `diaria` | TEXT | decimais (`valor_total`, `gasto_total` no JSON) |
 | `periodo`, `titulo` | TEXT | `periodo` é o texto do iOS (ex.: `"10/03 - 17/03"`) |
-| `moeda` | TEXT, padrão `'BRL'` | só local hoje: as requisições do iOS não enviam `moeda` |
+| `moeda` | TEXT, padrão `'BRL'` | vai no POST/PUT da viagem; resposta sem o campo vira `'BRL'` (14/12, docs/paridade-android.md §6.4) |
 | `syncStatusRaw` | TEXT, padrão `'pending'` | |
 | `syncError` | TEXT NULL | |
 | `tentativas` | INTEGER, padrão 0 | |
@@ -88,7 +88,8 @@ não existe dia sem viagem. Os filtros "dia de viagem apagada" viram `JOIN` em v
   (valores `PENDENTE`, `AUTO_MATCHED`, `REVIEW`, `CONFIRMED`), `openFinanceMatchBackendId`, `openFinanceTransactionBackendId`,
   `openFinanceProviderTransactionId`, `openFinanceTransactionDescription`, `openFinanceTransactionAmount`,
   `openFinanceTransactionDate`, `openFinanceMatchScore`, `openFinanceMatchConfirmed` (padrão 0).
-- Moeda (V2 do iOS, só local por enquanto): `moedaOriginal` TEXT NULL, `valorOriginal` TEXT NULL, `cotacao` TEXT NULL.
+- Moeda (V2 do iOS): `moedaOriginal` TEXT NULL, `valorOriginal` TEXT NULL, `cotacao` TEXT NULL. Vão no POST/PUT do gasto
+  (sempre as três chaves, `null` no gasto em reais) e voltam na leitura (14/12, docs/paridade-android.md §6.4).
 
 ### 2.5 `usuario`
 
@@ -471,6 +472,6 @@ forma equivalente. **Cada caso abaixo é obrigatório**; o Devin pode acrescenta
 ## 9. Perguntas em aberto (não bloqueiam o início da 3a)
 
 1. **Enviar com o app fechado (WorkManager)?** O iOS não faz; o Android poderia. Recomendação: não na fase 3 (paridade), e decidir depois se vale (decisão de produto, do usuário).
-2. **`moeda`, `moedaOriginal`, `valorOriginal`, `cotacao` não vão nas requisições do iOS hoje** (`CicloCreateRequest` e `GastoCreateRequest` não têm esses campos). O Android guarda as colunas e **não** as envia, igual. Se o servidor já tiver esses campos, é preciso uma tarefa para o iOS e o Android juntos; ver `SoftSpend — Outra moeda (plano)`. Pergunta para o Claude no começo da fase 9, não para a 3.
+2. **`moeda`, `moedaOriginal`, `valorOriginal`, `cotacao` não vão nas requisições do iOS hoje** (`CicloCreateRequest` e `GastoCreateRequest` não têm esses campos). O Android guarda as colunas e **não** as envia, igual. Se o servidor já tiver esses campos, é preciso uma tarefa para o iOS e o Android juntos; ver `SoftSpend — Outra moeda (plano)`. Pergunta para o Claude no começo da fase 9, não para a 3. **Resolvida em 14/12:** os quatro campos vão e voltam, como no PR #304 do iOS (docs/paridade-android.md §6.4).
 3. **Teste de migração com Robolectric ou instrumentado?** `MigrationTestHelper` pode exigir teste instrumentado, que o job do GitHub (`testDebugUnitTest`) não roda. O Devin escolhe o que rodar no PC e descreve no PR; se só der instrumentado, o teste fica escrito, rodado no PC e anotado no PR.
 4. **Divergências do Swift que o Devin achar:** parar, descrever no PR e perguntar; não "consertar" o comportamento do iOS no Android (a regra de ouro do topo).

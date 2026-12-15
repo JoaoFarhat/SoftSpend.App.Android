@@ -174,6 +174,9 @@ interface GuardaAvisos {
 
     /** Junta [chaves] às já guardadas, ficando só com as [AvisoDiaria.LIMITE_CHAVES] mais recentes. */
     fun registrar(chaves: Set<String>)
+
+    /** Tira só [chaves] das guardadas, sem mexer nas demais. */
+    fun esquecer(chaves: Set<String>)
     var permissaoPedida: Boolean
 }
 
@@ -198,6 +201,11 @@ class AvisosSalvos(private val preferencias: SharedPreferences) : GuardaAvisos {
         val todas = AvisoDiaria.podar(avisados() + chaves)
         // Um ponto só de gravação, com o conjunto inteiro (cópia nova).
         preferencias.edit { putStringSet(AvisoDiaria.CHAVE_ENVIADOS, HashSet(todas)) }
+    }
+
+    override fun esquecer(chaves: Set<String>) {
+        val restantes = avisados() - chaves
+        preferencias.edit { putStringSet(AvisoDiaria.CHAVE_ENVIADOS, HashSet(restantes)) }
     }
 
     override var permissaoPedida: Boolean
@@ -236,25 +244,31 @@ class AvisosDeDiaria(
         if (resumo.estado !is EstadoViagem.Durante) return null
         val avisos = AvisoDiaria.avaliar(resumo.gastoHoje, resumo.diaria, guarda.avisados(), viagem.id, hoje)
         if (avisos.isEmpty()) return null
-        guarda.registrar(avisos.map { it.chave }.toSet())
+        val chavesGravadas = avisos.map { it.chave }.toSet()
+        guarda.registrar(chavesGravadas)
 
         // Chegou direto acima da diária: o "ainda dá para gastar R$ 0,00" não
         // ajuda, vai só o de passou (a chave dos 80% fica gravada mesmo assim).
         val passou = avisos.filterIsInstance<AvisoDiaria.Passou>()
         val enviar: List<AvisoDiaria> = if (passou.isNotEmpty()) passou else avisos
         val cidade = nomeCidade(viagem.titulo)
-        return escopo.launch { entregar(enviar, cidade, resumo.diaria, podePedirPermissao) }
+        return escopo.launch { entregar(enviar, chavesGravadas, cidade, resumo.diaria, podePedirPermissao) }
     }
 
     private suspend fun entregar(
         avisos: List<AvisoDiaria>,
+        chavesGravadas: Set<String>,
         cidade: String,
         diaria: BigDecimal,
         podePedirPermissao: Boolean,
     ) {
         if (!permissao.permitida()) {
             // Pede uma vez só, só no Android 13+ e nunca no registro rápido.
-            if (!podePedirPermissao || permissao.versaoSdk < API_PEDIDO || guarda.permissaoPedida) return
+            val primeiraPerguntaPendente = permissao.versaoSdk >= API_PEDIDO && !guarda.permissaoPedida
+            if (!podePedirPermissao || !primeiraPerguntaPendente) {
+                if (!podePedirPermissao && primeiraPerguntaPendente) guarda.esquecer(chavesGravadas)
+                return
+            }
             val resposta: Boolean? = try {
                 permissao.pedir()
             } catch (e: CancellationException) {
@@ -262,10 +276,13 @@ class AvisosDeDiaria(
             } catch (e: Exception) {
                 null
             }
-            // Sem tela para perguntar: não conta como pedida, fica para o próximo aviso.
-            val permitiu = resposta ?: return
+            // Sem tela para perguntar: não conta como pedida nem como aviso dado.
+            if (resposta == null) {
+                guarda.esquecer(chavesGravadas)
+                return
+            }
             guarda.permissaoPedida = true
-            if (!permitiu) return
+            if (!resposta) return
         }
         val esconderValores = bloqueioAtivo()
         for (aviso in avisos) {

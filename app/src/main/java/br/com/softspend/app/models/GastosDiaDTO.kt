@@ -1,16 +1,32 @@
 package br.com.softspend.app.models
 
+import br.com.softspend.app.network.ComChavesNulas
 import br.com.softspend.app.network.DataDaAPI
 import br.com.softspend.app.network.DecimalDaAPI
+import br.com.softspend.app.network.DecimalOuNuloDaAPI
+import br.com.softspend.app.network.TextoOuNuloDaAPI
 import java.math.BigDecimal
 import java.time.Instant
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-// `Models/DTOs/GastosDiaDTO.swift` e o `ExpenseTransactionMatchResponse` de
+// `Models/DTOs/GastosDiaDTO.swift` (com os campos de moeda do PR #304) e o `ExpenseTransactionMatchResponse` de
 // `Models/DTOs/OpenFinanceDTO.swift` do iOS (docs/sync-android.md §3).
 
-/** `POST /dias/{dia_id}/gastos`. A categoria vai com o `rawValue` do iOS. */
+/**
+ * As três chaves de moeda do gasto (`moeda_original`, `valor_original`,
+ * `cotacao`): vão **sempre** no POST e no PUT, com `null` explícito no gasto
+ * em reais (chave ausente faz o servidor manter o valor antigo).
+ */
+internal val CHAVES_DE_MOEDA_DO_GASTO = listOf("moeda_original", "valor_original", "cotacao")
+
+/**
+ * `POST /dias/{dia_id}/gastos`. A categoria vai com o `rawValue` do iOS.
+ * Moeda ([moedaOriginal] em ISO 4217, [valorOriginal] nela e a [cotacao]
+ * usada para chegar ao [valor] em reais): `null` no gasto em reais. O corpo
+ * sai pelo [serializadorDaAPI], que manda as três chaves mesmo nulas.
+ */
 @Serializable
 data class GastoCreateRequest(
     @SerialName("client_id") val clientId: String?,
@@ -18,20 +34,43 @@ data class GastoCreateRequest(
     @Serializable(with = DecimalDaAPI::class) val valor: BigDecimal,
     val categoria: String,
     @SerialName("dia_id") val diaId: Long,
-)
+    @SerialName("moeda_original") val moedaOriginal: String? = null,
+    @SerialName("valor_original") @Serializable(with = DecimalDaAPI::class) val valorOriginal: BigDecimal? = null,
+    @Serializable(with = DecimalDaAPI::class) val cotacao: BigDecimal? = null,
+) {
+    companion object {
+        /** O corpo do pedido com as três chaves de moeda sempre presentes. */
+        val serializadorDaAPI: KSerializer<GastoCreateRequest> by lazy { ComChavesNulas(serializer(), CHAVES_DE_MOEDA_DO_GASTO) }
+    }
+}
 
-/** `PUT /gastos/{id}`. */
+/**
+ * `PUT /gastos/{id}`. O corpo sai pelo [serializadorDaAPI]: as três chaves
+ * de moeda vão sempre, com `null` explícito no gasto em reais (um gasto
+ * editado de euros para reais não pode ficar com a cotação velha).
+ */
 @Serializable
 data class GastoUpdateRequest(
     val titulo: String,
     @Serializable(with = DecimalDaAPI::class) val valor: BigDecimal,
     val categoria: String,
     @SerialName("dia_id") val diaId: Long?,
-)
+    @SerialName("moeda_original") val moedaOriginal: String? = null,
+    @SerialName("valor_original") @Serializable(with = DecimalDaAPI::class) val valorOriginal: BigDecimal? = null,
+    @Serializable(with = DecimalDaAPI::class) val cotacao: BigDecimal? = null,
+) {
+    companion object {
+        /** O corpo do pedido com as três chaves de moeda sempre presentes. */
+        val serializadorDaAPI: KSerializer<GastoUpdateRequest> by lazy { ComChavesNulas(serializer(), CHAVES_DE_MOEDA_DO_GASTO) }
+    }
+}
 
 /**
  * O gasto que o servidor devolve. A [categoria] fica como texto: categoria
  * nova do servidor não derruba a leitura (o banco também guarda o texto cru).
+ * Os campos de moeda são opcionais e tolerantes: a [cotacao] vem como texto,
+ * o [valorOriginal] como número ou texto; ausente, nulo ou ilegível vira
+ * `null` (servidor antigo, sem os campos, não quebra a lista).
  */
 @Serializable
 data class GastosDiaResponse(
@@ -44,6 +83,9 @@ data class GastosDiaResponse(
     @SerialName("comprovante_url") val comprovanteUrl: String? = null,
     @SerialName("open_finance_status") val openFinanceStatus: String? = null,
     @SerialName("open_finance_match") val openFinanceMatch: ExpenseTransactionMatchResponse? = null,
+    @SerialName("moeda_original") @Serializable(with = TextoOuNuloDaAPI::class) val moedaOriginal: String? = null,
+    @SerialName("valor_original") @Serializable(with = DecimalOuNuloDaAPI::class) val valorOriginal: BigDecimal? = null,
+    @Serializable(with = DecimalOuNuloDaAPI::class) val cotacao: BigDecimal? = null,
 )
 
 /**
@@ -79,6 +121,14 @@ data class ExpenseTransactionMatchResponse(
     @SerialName("confirmed_by_user") val confirmedByUser: Boolean,
     @SerialName("matched_at") @Serializable(with = DataDaAPI::class) val matchedAt: Instant,
 )
+
+/**
+ * Os três campos de moeda do servidor (o `salvarOuAtualizarGastoLocal` do
+ * iOS): ausentes na resposta, voltam a `null` (gasto em reais). Só para item
+ * sem alteração local — quem chama confere antes.
+ */
+fun GastosDia.copiarMoeda(de: GastosDiaResponse): GastosDia =
+    copy(moedaOriginal = de.moedaOriginal, valorOriginal = de.valorOriginal, cotacao = de.cotacao)
 
 /**
  * `copiarOpenFinance(de:)` do iOS aplicado à resposta do servidor (o

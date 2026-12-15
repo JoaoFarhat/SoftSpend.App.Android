@@ -661,13 +661,15 @@ class NetworkManager(
     }
 
     override suspend fun postGasto(pedido: GastoCreateRequest): GastosDiaResponse {
-        val corpo = jsonDaAPI.encodeToString(GastoCreateRequest.serializer(), pedido)
+        // As três chaves de moeda vão sempre, com `null` no gasto em reais.
+        val corpo = jsonDaAPI.encodeToString(GastoCreateRequest.serializadorDaAPI, pedido)
         val resposta = executar(montarPedido("/dias/${pedido.diaId}/gastos", "POST", corpo))
         return decodificar(GastosDiaResponse.serializer(), resposta)
     }
 
     override suspend fun putGasto(gastoId: Long, pedido: GastoUpdateRequest): GastosDiaResponse {
-        val corpo = jsonDaAPI.encodeToString(GastoUpdateRequest.serializer(), pedido)
+        // As três chaves de moeda vão sempre: chave ausente faria o servidor manter a cotação antiga.
+        val corpo = jsonDaAPI.encodeToString(GastoUpdateRequest.serializadorDaAPI, pedido)
         return decodificar(GastosDiaResponse.serializer(), executar(montarPedido("/gastos/$gastoId", "PUT", corpo)))
     }
 
