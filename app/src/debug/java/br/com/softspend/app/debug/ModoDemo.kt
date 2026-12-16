@@ -183,6 +183,7 @@ private class ContextoDemo(activity: ComponentActivity, val estado: EstadoCaptur
             cicloId = DadosExemplo.CICLO_CUIABA,
             cidade = "Cuiabá, MT",
             diaria = DadosExemplo.DIARIA_CUIABA,
+            total = DadosExemplo.TOTAL_CUIABA,
             dias = gastos.mapIndexed { i, valor -> DiaPainel(primeiro.plusDays(i.toLong()), BigDecimal(valor)) },
         )
         PainelHoje.gravar(painel, PainelHoje.arquivo(activity.applicationContext))

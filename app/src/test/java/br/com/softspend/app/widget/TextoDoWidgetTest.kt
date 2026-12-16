@@ -1,5 +1,6 @@
 package br.com.softspend.app.widget
 
+import androidx.compose.ui.unit.dp
 import br.com.softspend.app.models.SituacaoHoje
 import java.math.BigDecimal
 import org.junit.Assert.assertEquals
@@ -86,6 +87,49 @@ class TextoDoWidgetTest {
         }
     }
 
+    @Test fun duranteSemSaldoPrevistoNaoTemLinha() {
+        val t = textosDoWidget(SituacaoHoje.Durante(BigDecimal("84"), BigDecimal("96"), 2, 3), "Cuiabá")
+
+        assertNull(t.previsao)
+        assertFalse(t.descricao.contains("Fim da viagem"))
+    }
+
+    @Test fun previsaoSobrandoViraLinhaCurtaEEntraNaDescricao() {
+        val t = textosDoWidget(
+            SituacaoHoje.Durante(BigDecimal("84"), BigDecimal("96"), 2, 3, BigDecimal("210")),
+            "Cuiabá",
+        )
+
+        assertEquals("Fim da viagem: sobra R$ 210", t.previsao)
+        assertEquals(
+            "Posso gastar R$ 84,00 hoje, em Cuiabá. Dia 2 de 3. Gasto hoje R$ 96,00. Fim da viagem: sobra R$ 210.",
+            t.descricao,
+        )
+    }
+
+    @Test fun previsaoPassandoViraLinhaCurtaEEntraNaDescricao() {
+        val t = textosDoWidget(
+            SituacaoHoje.Durante(BigDecimal("84"), BigDecimal("96"), 2, 3, BigDecimal("-90")),
+            "Cuiabá",
+        )
+
+        assertEquals("Fim da viagem: passa R$ 90", t.previsao)
+        assertEquals(
+            "Posso gastar R$ 84,00 hoje, em Cuiabá. Dia 2 de 3. Gasto hoje R$ 96,00. Fim da viagem: passa R$ 90.",
+            t.descricao,
+        )
+    }
+
+    @Test fun previsaoCertinhaViraLinhaCurta() {
+        val t = textosDoWidget(
+            SituacaoHoje.Durante(BigDecimal("84"), BigDecimal("96"), 2, 3, BigDecimal.ZERO),
+            "Cuiabá",
+        )
+
+        assertEquals("Fim da viagem: total certinho", t.previsao)
+        assertTrue(t.descricao.endsWith("Fim da viagem: total certinho."))
+    }
+
     @Test fun usaOFormatadorRecebido() {
         val t = textosDoWidget(SituacaoHoje.Durante(BigDecimal("84"), BigDecimal("96"), 2, 3), "Cuiabá") { "<$it>" }
 
@@ -104,7 +148,7 @@ class TextoDoWidgetTest {
 
     @Test fun comBloqueioLigadoOAvisoTomaOLugarDosValores() {
         val t = textosDoWidgetComBloqueio(
-            SituacaoHoje.Durante(BigDecimal("84"), BigDecimal("96"), 2, 3),
+            SituacaoHoje.Durante(BigDecimal("84"), BigDecimal("96"), 2, 3, BigDecimal("210")),
             "Cuiabá, MT",
             bloqueioAtivo = true,
         )
@@ -113,9 +157,17 @@ class TextoDoWidgetTest {
         assertEquals("Abra o app para ver", t.principal)
         assertEquals("", t.rodape)
         assertNull(t.gastoHoje)
+        assertNull(t.previsao)
         assertFalse(t.passouDaDiaria)
         assertEquals("SoftSpend. Abra o app para ver.", t.descricao)
         assertTrue(t.ehAvisoDePrivacidade)
+    }
+
+    @Test fun previsaoSoApareceComAlturaELarguraSuficientes() {
+        assertFalse(deveMostrarPrevisao(119.dp, 160.dp))
+        assertFalse(deveMostrarPrevisao(120.dp, 159.dp))
+        assertTrue(deveMostrarPrevisao(120.dp, 160.dp))
+        assertTrue(deveMostrarPrevisao(121.dp, 161.dp))
     }
 
     @Test fun avisoDePrivacidadeQuebraAntesDasDuasUltimasPalavras() {
