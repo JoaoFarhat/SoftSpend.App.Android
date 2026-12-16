@@ -145,6 +145,33 @@ class ApagarDadosLocaisTest {
         assertEquals(outra.gasto, banco.gastoDao().buscar(outra.gasto.id, "u2"))
     }
 
+    /** Regra 8 do compartilhamento: a limpeza local descarta a nota que ainda esperava. */
+    @Test fun apagaANotaRecebida() = runTest {
+        val nota = NotaRecebida()
+        nota.guardar(NotaFiscal.Arquivo.Pdf(byteArrayOf(1)))
+
+        ApagarDadosLocais.apagar(
+            "u1", contexto, CofreEmMemoria(),
+            esvaziarNotaRecebida = nota::esvaziar,
+        ) { aberturaNoArquivo() }
+
+        assertNull(nota.tomar())
+    }
+
+    /** A nota não tem `userId`: mesmo a limpeza retomada com outra conta logada não a preserva. */
+    @Test fun somenteDaContaTambemApagaANotaRecebida() = runTest {
+        val nota = NotaRecebida()
+        nota.guardar(NotaFiscal.Arquivo.Pdf(byteArrayOf(1)))
+
+        ApagarDadosLocais.apagar(
+            "u1", contexto, CofreEmMemoria(),
+            esvaziarNotaRecebida = nota::esvaziar,
+            somenteDaConta = true,
+        ) { aberturaNoArquivo() }
+
+        assertNull(nota.tomar())
+    }
+
     @Test fun apagaAsPreferenciasEOsSegredosDoCofre() = runTest {
         val cofre = CofreEmMemoria()
         cofre.gravar("refresh_token", "r".encodeToByteArray())

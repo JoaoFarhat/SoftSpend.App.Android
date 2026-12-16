@@ -265,10 +265,11 @@ class AvisosDeDiaria(
         if (!permissao.permitida()) {
             // Pede uma vez só, só no Android 13+ e nunca no registro rápido.
             val primeiraPerguntaPendente = permissao.versaoSdk >= API_PEDIDO && !guarda.permissaoPedida
-            if (!podePedirPermissao || !primeiraPerguntaPendente) {
-                if (!podePedirPermissao && primeiraPerguntaPendente) guarda.esquecer(chavesGravadas)
+            if (!podePedirPermissao) {
+                if (primeiraPerguntaPendente) guarda.esquecer(chavesGravadas)
                 return
             }
+            if (!primeiraPerguntaPendente) return
             val resposta: Boolean? = try {
                 permissao.pedir()
             } catch (e: CancellationException) {

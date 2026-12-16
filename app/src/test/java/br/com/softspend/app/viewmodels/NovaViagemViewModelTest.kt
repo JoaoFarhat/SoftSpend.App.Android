@@ -66,6 +66,22 @@ class NovaViagemViewModelTest {
         )
     }
 
+    /** Viagem encerrada completa no aparelho: a soma local bate com o `gasto_total` gravado. */
+    private fun viagemEncerradaCompleta(ida: LocalDate, volta: LocalDate, gastoTotal: BigDecimal): Viagem {
+        val base = viagemDeTeste(ida = ida, volta = volta).copy(gastoTotal = gastoTotal)
+        return base.copy(
+            dias = base.dias.mapIndexed { indice, dia ->
+                if (indice == 0) dia.copy(gastos = listOf(gastoDeTeste(valor = gastoTotal, diaId = dia.id))) else dia
+            },
+        )
+    }
+
+    /** Médias 150 e 200 por dia (terminam antes do "hoje" fixo, 5/7). */
+    private fun duasViagensParaSugestao(): List<Viagem> = listOf(
+        viagemEncerradaCompleta(d(1), d(2), BigDecimal("300")),
+        viagemEncerradaCompleta(d(3), d(4), BigDecimal("400")),
+    )
+
     private fun preencherValido(vm: NovaViagemViewModel) {
         vm.mudarDestino("  Cuiabá, MT ")
         vm.editarDiaria("450")
@@ -79,6 +95,52 @@ class NovaViagemViewModelTest {
         assertEquals(d(12), form.volta)
         assertEquals("", form.destino)
         assertFalse(nova().estado.value.editando)
+    }
+
+    @Test fun criarMostraASugestaoComUmaLeituraLocal() {
+        repo.viagens.value = duasViagensParaSugestao()
+
+        val estado = nova().estado.value
+
+        assertEquals("Nas suas últimas viagens: R$ 175 por dia", estado.textoSugestao)
+        assertEquals(1, repo.chamadasObservarViagens)
+        assertEquals(0, repo.chamadasAtualizar) // leitura local, sem rede
+    }
+
+    @Test fun erroAoLerViagensSoEscondeASugestao() {
+        repo.erroNaLeitura = IllegalStateException("banco")
+
+        val estado = nova().estado.value
+
+        assertNull(estado.textoSugestao)
+        assertNull(estado.erroSalvar)
+        assertEquals(1, repo.chamadasObservarViagens)
+    }
+
+    @Test fun usarSugestaoPreencheApenasViagemNova() {
+        repo.viagens.value = duasViagensParaSugestao()
+        val vm = nova()
+
+        vm.usarSugestao()
+
+        val form = vm.estado.value.formulario!!
+        assertEquals("175,00", form.diariaTexto)
+        assertEquals("1.400,00", form.totalTexto) // 8 dias (5 a 12/7)
+        assertNull(vm.estado.value.textoSugestao)
+    }
+
+    /** Sem `usada` restaurada, apagar a diária depois do "Usar" faria a linha voltar. */
+    @Test fun recriarComSavedStateHandleMantemASugestaoUsada() {
+        repo.viagens.value = duasViagensParaSugestao()
+        val salvo = SavedStateHandle()
+        val primeiro = nova(salvo)
+        primeiro.usarSugestao()
+        primeiro.editarDiaria("")
+
+        val segundo = nova(salvo)
+
+        assertEquals("", segundo.estado.value.formulario!!.diariaTexto)
+        assertNull(segundo.estado.value.textoSugestao)
     }
 
     @Test fun criarGravaEFecha() {
@@ -179,6 +241,17 @@ class NovaViagemViewModelTest {
         assertEquals("270,00", form.diariaTexto)
         assertEquals(d(1), form.idaOriginal)
         assertNull(form.ultimoEditado)
+    }
+
+    @Test fun editarNaoLeAsViagensDaSugestao() {
+        val viagem = viagemSincronizada()
+        repo.viagens.value = listOf(viagem)
+
+        val estado = editar(viagem).estado.value
+
+        assertTrue(estado.editando)
+        assertNull(estado.textoSugestao)
+        assertEquals(0, repo.chamadasObservarViagens)
     }
 
     @Test fun editarSalvaPeloCicloId() {

@@ -247,6 +247,17 @@ data class RascunhoGasto(
                 moedaGuardada = MoedaGuardada(codigo, original, cotacao),
             )
         }
+
+        /**
+         * O rascunho de "Lançar de novo": copia descrição, valor e categoria,
+         * mas nasce gasto novo (`gastoId` e `diaId` vazios) e sem nenhum campo
+         * marcado como digitado — a leitura da nota ainda pode trocá-los.
+         */
+        fun copiando(gasto: Gasto): RascunhoGasto = RascunhoGasto(
+            titulo = gasto.titulo,
+            valorTexto = textoValorBRL(gasto.valor),
+            categoria = gasto.categoria,
+        )
     }
 }
 

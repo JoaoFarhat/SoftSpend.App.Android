@@ -6,9 +6,20 @@ import br.com.softspend.app.network.FakeSyncApi.Endpoint.POST_DIAS_LOTE
 import br.com.softspend.app.network.FakeSyncApi.Endpoint.POST_GASTO
 import br.com.softspend.app.network.FakeSyncApi.Endpoint.PUT_GASTO
 import java.math.BigDecimal
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -219,4 +230,118 @@ class SyncManagerTest {
         manager.sync(forcar = true)
         assertEquals(listOf(POST_CICLO, POST_DIAS_LOTE), api.chamadas)
     }
+
+    // region Pedido que chega no fim de um envio
+
+    /**
+     * Engine falso: anota cada volta (o `forcar` e quantos pedidos já tinham
+     * sido feitos quando ela começou) e mede quantas voltas rodam juntas.
+     */
+    private class MotorFalso(private val pedidosFeitos: AtomicInteger = AtomicInteger()) : MotorDeSync {
+        data class Volta(val forcar: Boolean, val pedidosAntes: Int)
+
+        val voltas: MutableList<Volta> = Collections.synchronizedList(mutableListOf())
+        private val rodandoAgora = AtomicInteger()
+        val maximoJuntas = AtomicInteger()
+
+        override suspend fun sync(userId: String, forcar: Boolean): Int {
+            val juntas = rodandoAgora.incrementAndGet()
+            maximoJuntas.accumulateAndGet(juntas) { a, b -> maxOf(a, b) }
+            try {
+                voltas.add(Volta(forcar, pedidosFeitos.get()))
+                yield()
+                return 0
+            } finally {
+                rodandoAgora.decrementAndGet()
+            }
+        }
+
+        override suspend fun contarPendentes(userId: String): Int = 0
+    }
+
+    private fun managerComMotor(escopo: CoroutineScope, motor: MotorDeSync): SyncManager = SyncManager(
+        escopo = escopo,
+        estaConectado = { true },
+        usuarioAtual = { cenario.usuario.id },
+        registrar = { cenario.registros.add(it) },
+    ).also { it.injetarMotor(motor) }
+
+    /**
+     * Um `pedirSync(forcar = true)` que entra depois da última conferência da
+     * fila e antes da liberação não se perde: vira uma segunda volta, forçada.
+     */
+    @Test fun pedidoEntreAUltimaConferenciaEALiberacaoRodaOutraVolta() = runTest {
+        val motor = MotorFalso()
+        val manager = managerComMotor(this, motor)
+        val noFim = CompletableDeferred<Unit>()
+        val segue = CompletableDeferred<Unit>()
+        manager.antesDeLiberar = {
+            if (noFim.complete(Unit)) segue.await() // pausa só na primeira rodada
+        }
+
+        val primeiro = manager.pedirSync()
+        noFim.await()
+        // A primeira rodada já conferiu a fila e ainda não liberou: o pedido é guardado.
+        manager.pedirSync(forcar = true).join()
+        assertTrue(manager.isSyncing.value)
+        assertEquals(listOf(false), motor.voltas.map { it.forcar })
+
+        segue.complete(Unit)
+        primeiro.join()
+
+        assertEquals(listOf(false, true), motor.voltas.map { it.forcar })
+        assertFalse(manager.isSyncing.value)
+    }
+
+    /** Sem pedido no meio, uma volta só — e nenhuma rodada extra. */
+    @Test fun semPedidoNoMeioRodaUmaVoltaSo() = runTest {
+        val motor = MotorFalso()
+        val manager = managerComMotor(this, motor)
+        var pausas = 0
+        manager.antesDeLiberar = { pausas++ }
+
+        manager.pedirSync(forcar = true).join()
+
+        assertEquals(listOf(true), motor.voltas.map { it.forcar })
+        assertEquals(1, pausas)
+        assertFalse(manager.isSyncing.value)
+    }
+
+    /**
+     * 50 pedidos em paralelo, em threads de verdade: nunca duas voltas ao
+     * mesmo tempo, e sempre há uma volta que começou depois do último pedido.
+     * Repete várias vezes porque a janela da corrida é curta.
+     */
+    @Test fun cinquentaPedidosEmParaleloNuncaRodamJuntosEOUltimoEAtendido() = runBlocking {
+        val escopo = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            repeat(30) { rodada ->
+                val pedidosFeitos = AtomicInteger()
+                val motor = MotorFalso(pedidosFeitos)
+                val manager = managerComMotor(escopo, motor)
+                // Alarga a janela entre a última conferência e a liberação.
+                manager.antesDeLiberar = { yield() }
+
+                val disparos = (1..50).map { i ->
+                    escopo.async {
+                        pedidosFeitos.incrementAndGet()
+                        manager.pedirSync(forcar = i % 7 == 0)
+                    }
+                }
+                withTimeout(10_000) { disparos.awaitAll().joinAll() }
+
+                assertFalse(manager.isSyncing.value)
+                assertEquals("rodada $rodada: duas voltas ao mesmo tempo", 1, motor.maximoJuntas.get())
+                assertEquals(
+                    "rodada $rodada: nenhuma volta começou depois do último pedido",
+                    50,
+                    motor.voltas.maxOf { it.pedidosAntes },
+                )
+            }
+        } finally {
+            escopo.cancel()
+        }
+    }
+
+    // endregion
 }

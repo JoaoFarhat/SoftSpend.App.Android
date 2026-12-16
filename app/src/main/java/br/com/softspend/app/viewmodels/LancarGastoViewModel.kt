@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.Dia
 import br.com.softspend.app.models.FaixaDiaria
+import br.com.softspend.app.models.Gasto
 import br.com.softspend.app.models.MoedaDoGasto
 import br.com.softspend.app.network.CotacaoApi
 import br.com.softspend.app.services.GastoEmMoeda
@@ -70,6 +71,15 @@ sealed interface NotaDoRascunho {
     class Pdf(val bytes: ByteArray) : NotaDoRascunho {
         override fun toString() = "Pdf(***)"
     }
+}
+
+/** O anexo guardado enquanto a folha do consentimento espera resposta. */
+private sealed interface AnexoPendente {
+    /** O que veio de "Adicionar comprovante" do Confirmar (ainda precisa abrir o `Uri`). */
+    data class DoConfirmar(val resultado: ResultadoComprovante) : AnexoPendente
+
+    /** A nota já lida pela entrada do "Compartilhar" (não tem `Uri` para abrir de novo). */
+    data class Pronta(val arquivo: NotaFiscal.Arquivo) : AnexoPendente
 }
 
 /** O que a tela Lançar gasto / Editar gasto desenha (§7.5 do telas-android.md e §8.2/§8.3 do comprovante-android.md). */
@@ -166,10 +176,14 @@ class LancarGastoViewModel(
 
     private val cicloId: UUID? = uuid(salvo.get<String>(ARG_CICLO_ID))
     private val gastoId: UUID? = uuid(salvo.get<String>(ARG_GASTO_ID))
+    private val copiarDe: UUID? = if (gastoId == null) uuid(salvo.get<String>(ARG_COPIAR_DE)) else null
     private val comFoto: Boolean = gastoId == null && salvo.get<Boolean>(ARG_COM_FOTO) == true
 
     /** O rascunho já recebeu o dia padrão (novo) ou o gasto do banco (editar). */
     private var iniciado = false
+
+    /** O gasto de "Lançar de novo" já foi lido (uma vez só). */
+    private var copiaIniciada = false
 
     /** A leitura do comprovante em andamento: cancelada ao salvar, ao "Refazer foto" e ao sair. */
     private var leitura: Job? = null
@@ -177,8 +191,8 @@ class LancarGastoViewModel(
     /** O arquivo escolhido sendo lido. */
     private var abertura: Job? = null
 
-    /** A foto anexada pelo Confirmar esperando a resposta do consentimento. */
-    private var aguardandoConsentimento: ResultadoComprovante? = null
+    /** O anexo esperando a resposta do consentimento em folha. */
+    private var aguardandoConsentimento: AnexoPendente? = null
 
     /** O processo morto deixou um rascunho: a moeda dele vale, não a da viagem. */
     private val restaurado: Boolean = salvo.contains(K_TITULO)
@@ -208,6 +222,21 @@ class LancarGastoViewModel(
             viewModelScope.launch {
                 combine(repositorio.observarViagem(id), relogio.hoje) { viagem, hoje -> viagem to hoje }
                     .collect { (viagem, hoje) -> aoMudarViagem(viagem, hoje) }
+            }
+        }
+        val origem = copiarDe
+        // Processo morto: o SavedStateHandle já tem o rascunho (copiado ou
+        // digitado); ele não é copiado de novo.
+        if (origem != null && !salvo.contains(K_TITULO)) {
+            viewModelScope.launch {
+                val gasto = try {
+                    repositorio.observarGasto(origem).first()?.gasto
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
+                aplicarCopia(gasto)
             }
         }
     }
@@ -280,12 +309,12 @@ class LancarGastoViewModel(
     fun responderConsentimento(permitiu: Boolean) {
         consentimento.leituraAutomatica = permitiu
         if (_estado.value.etapa == EtapaLancar.CONSENTIMENTO) mudarEtapa(EtapaLancar.CAMERA)
-        liberarFotoAguardando()
+        liberarAnexoAguardando()
     }
 
     /** A folha do consentimento fechou sem resposta: anexa a foto sem ler (nada é gravado). */
     fun consentimentoSemResposta() {
-        liberarFotoAguardando()
+        liberarAnexoAguardando()
     }
 
     /** O que a câmera devolveu: anexa (lendo, se houver consentimento) e vai para o confirmar. */
@@ -334,10 +363,26 @@ class LancarGastoViewModel(
         if (resultado == ResultadoComprovante.SemFoto) return
         if (_estado.value.rascunho.salvando) return
         if (!_estado.value.editando && consentimento.leituraAutomatica == null) {
-            aguardandoConsentimento = resultado
+            aguardandoConsentimento = AnexoPendente.DoConfirmar(resultado)
             _estado.update { it.copy(perguntandoConsentimento = true) }
         } else {
             anexar(resultado)
+        }
+    }
+
+    /**
+     * A nota recebida pelo "Compartilhar", já lida do arquivo na entrada do
+     * app. O caminho é o mesmo do [anexarPeloConfirmar]: sem resposta de
+     * consentimento a folha pergunta antes, PDF não passa pela leitura e um
+     * erro de abertura vira aviso no formulário.
+     */
+    fun receberNotaPronta(arquivo: NotaFiscal.Arquivo) {
+        if (_estado.value.rascunho.salvando) return
+        if (!_estado.value.editando && consentimento.leituraAutomatica == null) {
+            aguardandoConsentimento = AnexoPendente.Pronta(arquivo)
+            _estado.update { it.copy(perguntandoConsentimento = true) }
+        } else {
+            anexarPronto(arquivo)
         }
     }
 
@@ -456,12 +501,29 @@ class LancarGastoViewModel(
         }
     }
 
-    /** Anexa a foto que esperava a resposta do consentimento (lê só se a resposta foi "sim"). */
-    private fun liberarFotoAguardando() {
-        val foto = aguardandoConsentimento
+    /** Anexa o que esperava a resposta do consentimento (lê só se a resposta foi "sim"). */
+    private fun liberarAnexoAguardando() {
+        val pendente = aguardandoConsentimento
         aguardandoConsentimento = null
         _estado.update { it.copy(perguntandoConsentimento = false) }
-        if (foto != null) anexar(foto)
+        when (pendente) {
+            is AnexoPendente.DoConfirmar -> anexar(pendente.resultado)
+            is AnexoPendente.Pronta -> anexarPronto(pendente.arquivo)
+            null -> Unit
+        }
+    }
+
+    /** Anexa o arquivo já lido pela entrada do "Compartilhar" (o fim do [receberArquivo], sem a abertura). */
+    private fun anexarPronto(arquivo: NotaFiscal.Arquivo) {
+        val ler = !_estado.value.editando
+        abertura?.cancel()
+        _estado.update { it.copy(preparandoNota = false) }
+        when (arquivo) {
+            is NotaFiscal.Arquivo.Pdf ->
+                _estado.update { it.copy(nota = NotaDoRascunho.Pdf(arquivo.bytes), removerNotaSalva = false) }
+            is NotaFiscal.Arquivo.Imagem -> receberImagem(arquivo.bitmap, ler)
+            is NotaFiscal.Arquivo.Erro -> mudarRascunho(_estado.value.rascunho.copy(aviso = arquivo.frase))
+        }
     }
 
     /** Anexa a foto (resolução original) e, se [ler] e houver consentimento, preenche os campos com a leitura. */
@@ -583,7 +645,17 @@ class LancarGastoViewModel(
                 iniciado = true
             }
         } else if (!iniciado && viagem != null) {
-            if (rascunho.diaId == null) rascunho = rascunho.copy(diaId = diaDeHoje(viagem, hoje)?.id)
+            if (rascunho.diaId == null) {
+                // "Lançar de novo" mira o dia de hoje; sem ele (rota aberta
+                // fora de fluxo, ou a viagem trocou) o dia fica por escolher —
+                // nunca cai no primeiro dia.
+                val diaPadrao = if (copiarDe != null) {
+                    diasValidos(viagem).firstOrNull { it.data == hoje }
+                } else {
+                    diaDeHoje(viagem, hoje)
+                }
+                rascunho = rascunho.copy(diaId = diaPadrao?.id)
+            }
             // A moeda que vem marcada é a da viagem (padrão Real); o rascunho
             // que o processo morto deixou já tem a dele.
             if (!restaurado) rascunho = rascunho.trocarMoeda(viagem.moeda)
@@ -614,6 +686,23 @@ class LancarGastoViewModel(
     private fun lembrarCotacao(moeda: MoedaDoGasto.Definir?) {
         moeda ?: return
         GastoEmMoeda.gravarUltimaCotacao(moeda.cotacao, moeda.moeda, guardaCotacoes)
+    }
+
+    /**
+     * Preenche o rascunho com o gasto de "Lançar de novo", lido uma vez só.
+     * Se ele sumiu, o formulário segue vazio. O que a pessoa já digitou antes
+     * da leitura chegar é preservado e continua marcado como editado.
+     */
+    private fun aplicarCopia(gasto: Gasto?) {
+        if (copiaIniciada) return
+        copiaIniciada = true
+        val atual = _estado.value.rascunho
+        if (atual.salvando) return
+        var novo = (gasto?.let(RascunhoGasto::copiando) ?: RascunhoGasto()).copy(diaId = atual.diaId)
+        if (RascunhoGasto.Campo.TITULO in atual.camposEditados) novo = novo.copy(titulo = atual.titulo)
+        if (RascunhoGasto.Campo.VALOR in atual.camposEditados) novo = novo.copy(valorTexto = atual.valorTexto)
+        if (RascunhoGasto.Campo.CATEGORIA in atual.camposEditados) novo = novo.copy(categoria = atual.categoria)
+        mudarRascunho(novo.copy(camposEditados = atual.camposEditados))
     }
 
     /** Editar: a miniatura da nota do aparelho ou, sem nota local, a foto do servidor (falha = fica o ícone). */
@@ -693,10 +782,11 @@ class LancarGastoViewModel(
     }
 
     companion object {
-        /** Argumentos das rotas `lancar/{cicloId}?comFoto={comFoto}` e `lancar/{cicloId}/{gastoId}`. */
+        /** Argumentos das rotas `lancar/{cicloId}?comFoto={comFoto}&copiarDe={copiarDe}` e `lancar/{cicloId}/{gastoId}`. */
         const val ARG_CICLO_ID = "cicloId"
         const val ARG_GASTO_ID = "gastoId"
         const val ARG_COM_FOTO = "comFoto"
+        const val ARG_COPIAR_DE = "copiarDe"
 
         const val FALHA_AO_SALVAR = "Não foi possível salvar o gasto. Tente novamente."
 

@@ -53,12 +53,15 @@ object ApagarDadosLocais {
      *   `noBackupFilesDir/compras-aguardando-viagem.json.corrompido-*` (a fila
      *   inteira — têm estabelecimento e valor de gastos);
      * - o resumo do widget (`noBackupFilesDir/painel-hoje.json`, fase 9b),
-     *   avisando o widget para voltar a "Sem viagem".
+     *   avisando o widget para voltar a "Sem viagem";
+     * - a nota recebida pelo "Compartilhar" que ainda esperava (só na memória,
+     *   sem `userId`: qualquer limpeza de conta a descarta).
      *
      * [banco] é preguiçoso: abrir o banco não é motivo para deixar as
      * preferências e o cofre para trás. Falha numa parte não impede as
      * outras; a falha do banco — e a das preferências, do cofre, das notas,
-     * da fila, das quarentenas e do resumo — sobe no fim para o chamador. A
+     * da fila, das quarentenas, do resumo e da nota recebida — sobe no fim
+     * para o chamador. A
      * limpeza é idempotente: o `AuthService` guarda a exclusão como pendente
      * ([ExclusoesPendentes]) e repete até ela terminar sem falha.
      *
@@ -87,9 +90,24 @@ object ApagarDadosLocais {
         apagarCopiaDeQuarentena: (File) -> Boolean = { it.deleteRecursively() },
         apagarResumoDoWidget: (File) -> Boolean = { arquivo -> PainelHoje.apagar(arquivo) },
         avisadorDoWidget: AvisadorDoWidget = AvisadorDoWidget.Nenhum,
+        /**
+         * Esvazia a nota recebida pelo "Compartilhar" (regra 8 do plano). Como
+         * ela mora só na memória e não carrega o `userId`, qualquer limpeza de
+         * conta a descarta — inclusive a retomada `somenteDaConta` — em vez de
+         * arriscar entregá-la à conta errada.
+         */
+        esvaziarNotaRecebida: () -> Unit = {},
         somenteDaConta: Boolean = false,
         banco: suspend () -> BancoLocal.Abertura,
     ) {
+        val falhaNaNotaRecebida = try {
+            esvaziarNotaRecebida()
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            e
+        }
         val falhaNoBanco = try {
             val abertura = banco()
             if (abertura.semEspacoNoDisco) {
@@ -109,7 +127,7 @@ object ApagarDadosLocais {
                 contexto, userId, apagarNotasDoUsuario, removerComprasDoUsuario, apagarCopiaDeQuarentena,
                 incluirCamera = false,
             )
-            (falhaNoBanco ?: falhaNosArquivos)?.let { throw it }
+            (falhaNaNotaRecebida ?: falhaNoBanco ?: falhaNosArquivos)?.let { throw it }
             return
         }
         val falhaNasPreferencias = runCatching { apagarPreferencias(contexto) }.exceptionOrNull()
@@ -119,8 +137,8 @@ object ApagarDadosLocais {
             contexto, userId, apagarNotasDoUsuario, removerComprasDoUsuario, apagarCopiaDeQuarentena,
         )
         val falhaNoResumo = apagarResumo(contexto, apagarResumoDoWidget, avisadorDoWidget)
-        (falhaNoBanco ?: falhaNasPreferencias ?: falhaNoCofre ?: falhaNosRelatorios ?: falhaNosArquivos ?: falhaNoResumo)
-            ?.let { throw it }
+        (falhaNaNotaRecebida ?: falhaNoBanco ?: falhaNasPreferencias ?: falhaNoCofre
+            ?: falhaNosRelatorios ?: falhaNosArquivos ?: falhaNoResumo)?.let { throw it }
     }
 
     /**

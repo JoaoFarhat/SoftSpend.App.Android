@@ -20,6 +20,7 @@ import br.com.softspend.app.services.BloqueioSalvo
 import br.com.softspend.app.services.ComprasAguardandoViagem
 import br.com.softspend.app.services.ComprovanteCrypto
 import br.com.softspend.app.services.EnvioDeComprovanteDoAparelho
+import br.com.softspend.app.services.NotaRecebida
 import br.com.softspend.app.services.NotasCifradas
 import br.com.softspend.app.services.NotificacoesDoAparelho
 import br.com.softspend.app.services.PastaDeRelatorios
@@ -47,9 +48,17 @@ class SoftSpendApp : Application() {
     /** Redesenha o widget "hoje" (fase 9c); `services` só conhece a interface. */
     private val avisadorDoWidget: AvisadorDoWidget by lazy { AvisadorDoGlance(this) }
 
-    /** Sair e apagar a conta desligam o bloqueio do app (a escolha não passa para a próxima conta). */
+    /** A nota do "Compartilhar": a sessão e o container precisam da mesma instância (só na memória). */
+    private val notaRecebida = NotaRecebida()
+
+    /** Sair e apagar a conta desligam o bloqueio e descartam a nota compartilhada que esperava. */
     val authService: AuthService by lazy {
-        AuthService.doAparelho(this, avisadorDoWidget, desligarBloqueio = { bloqueio.desligar() })
+        AuthService.doAparelho(
+            this,
+            avisadorDoWidget,
+            desligarBloqueio = { bloqueio.desligar() },
+            esvaziarNotaRecebida = notaRecebida::esvaziar,
+        )
     }
 
     /**
@@ -170,6 +179,7 @@ class SoftSpendApp : Application() {
             estaConectado = { monitorDeRede.isConnected },
             contexto = this,
             notas = notas,
+            notaRecebida = notaRecebida,
             filaCompras = filaCompras,
             avisos = avisosDeDiaria,
             avisadorDoWidget = avisadorDoWidget,

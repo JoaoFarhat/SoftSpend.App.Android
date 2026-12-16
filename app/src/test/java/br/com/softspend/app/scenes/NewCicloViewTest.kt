@@ -2,11 +2,13 @@ package br.com.softspend.app.scenes
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -26,6 +28,7 @@ import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
 import br.com.softspend.app.tema.SoftSpendTema
 import br.com.softspend.app.viewmodels.NovaViagemViewModel
+import java.math.BigDecimal
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
@@ -71,6 +74,29 @@ class NewCicloViewTest {
         )
     }
 
+    /** Viagem encerrada completa no aparelho (soma local = `gasto_total`). */
+    private fun viagemEncerradaCompleta(ida: LocalDate, volta: LocalDate, gastoTotal: BigDecimal): Viagem {
+        val base = viagemDeTeste(ida = ida, volta = volta).copy(gastoTotal = gastoTotal)
+        return base.copy(
+            dias = base.dias.mapIndexed { indice, dia ->
+                if (indice == 0) dia.copy(gastos = listOf(gastoDeTeste(valor = gastoTotal, diaId = dia.id))) else dia
+            },
+        )
+    }
+
+    /** Médias 150 e 200/dia, encerradas antes do "hoje" fixo (5/7): sugestão 175. */
+    private fun repoComSugestao(): FakeRepositorioViagens = FakeRepositorioViagens().also { repo ->
+        repo.viagens.value = listOf(
+            viagemEncerradaCompleta(d(1), d(2), BigDecimal("300")),
+            viagemEncerradaCompleta(d(3), d(4), BigDecimal("400")),
+        )
+    }
+
+    private fun esperarSugestao(vm: NovaViagemViewModel) {
+        regra.waitUntil(30_000) { vm.estado.value.textoSugestao != null }
+        regra.waitForIdle()
+    }
+
     private fun desenhar(vm: NovaViagemViewModel, fontScale: Float = 1f, aoVoltar: () -> Unit = {}) {
         regra.setContent {
             SoftSpendTema {
@@ -90,6 +116,10 @@ class NewCicloViewTest {
 
     private val ehCabecalho = SemanticsMatcher("é cabeçalho") { it.config.getOrNull(SemanticsProperties.Heading) != null }
 
+    private fun rotuloDeToque(rotulo: String) = SemanticsMatcher("toque \"$rotulo\"") {
+        it.config.getOrNull(SemanticsActions.OnClick)?.label == rotulo
+    }
+
     @Test fun novaViagemMostraOsTextosDoIos() {
         desenhar(nova())
         regra.onNode(hasText("Nova viagem") and ehCabecalho).assertIsDisplayed()
@@ -103,6 +133,39 @@ class NewCicloViewTest {
         regra.onNode(hasContentDescription("Total e diária ligados: um calcula o outro")).performScrollTo().assertIsDisplayed()
         regra.onNode(hasContentDescription("Diária, em reais")).performScrollTo().assertIsDisplayed()
         regra.onNodeWithText("Criar viagem").assertIsDisplayed()
+    }
+
+    @Test fun sugestaoEUsarAparecemAoCriar() {
+        val vm = nova(repoComSugestao())
+        desenhar(vm)
+        esperarSugestao(vm)
+
+        regra.onNodeWithText("Nas suas últimas viagens: R$ 175 por dia").performScrollTo().assertIsDisplayed()
+        regra.onNodeWithText("Usar").performScrollTo().assertIsDisplayed()
+        regra.onNode(rotuloDeToque("Preenche a diária com a sugestão")).assertIsDisplayed()
+    }
+
+    @Test fun sugestaoNaoApareceAoEditar() {
+        val repo = FakeRepositorioViagens()
+        val viagem = viagemComGastosNoFim()
+        repo.viagens.value = listOf(viagem)
+        desenhar(editar(repo, viagem))
+
+        regra.onNodeWithText("Nas suas últimas viagens: R$ 175 por dia").assertDoesNotExist()
+        regra.onNodeWithText("Usar").assertDoesNotExist()
+    }
+
+    @Test fun tocarEmUsarPreencheOCampoDiaria() {
+        val vm = nova(repoComSugestao())
+        desenhar(vm)
+        esperarSugestao(vm)
+
+        regra.onNodeWithText("Usar").performScrollTo().performClick()
+        regra.waitForIdle()
+
+        assertEquals("175,00", vm.estado.value.formulario!!.diariaTexto)
+        regra.onNode(hasContentDescription("Diária, em reais")).performScrollTo().assertTextEquals("175,00")
+        regra.onNodeWithText("Nas suas últimas viagens: R$ 175 por dia").assertDoesNotExist()
     }
 
     @Test fun criarSemDestinoMostraOErroPertoDoBotao() {
