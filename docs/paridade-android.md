@@ -185,7 +185,8 @@ de data/fuso abaixo. Arquivo `res/xml/widget_hoje_info.xml`: `minWidth`/`minHeig
 - `textosDoWidget(situacao, cidade, formatar)` em `widget/TextosDoWidget.kt`; a frase do leitor de tela acrescenta "Gasto hoje
   R$ 96,00." à da tabela, e no valor negativo diz "Passei R$ 20,00 da diária hoje, em Cuiabá.". Quando há previsão, a frase curta
   também entra na leitura. O 2×1 esconde a linha do gasto de hoje (aparece a partir de 100 dp de altura) e a da previsão só é
-  desenhada a partir de 120 dp de altura e 160 dp de largura; no tamanho padrão nada muda.
+  desenhada a partir de 120 dp de altura e 160 dp de largura; se a estimativa da largura da frase já com a escala da fonte não
+  couber, a linha some em vez de sair cortada (a leitura do leitor de tela continua inteira). No tamanho padrão nada muda.
 - O toque abre o app como o ícone do launcher (se já estiver aberto, volta para a tela onde estava, sem empilhar outra).
 - Com o bloqueio do app ligado, o widget não mostra cidade, dia nem valores: todo o conteúdo vira "Abra o app
   para ver" até a chave ser desligada (`docs/bloqueio-do-app.md`). No tamanho padrão a frase pode ocupar duas linhas,

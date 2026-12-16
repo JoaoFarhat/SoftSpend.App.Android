@@ -32,6 +32,31 @@ class TamanhoDoValorTest {
         }
     }
 
+    @Test fun matrizDaPrevisaoNasLargurasEEscalas() {
+        data class Caso(val texto: String, val largura: Int, val escala: Float, val esperado: Boolean)
+
+        val curta = "Sobra R$ 1.234"
+        val longa = "Fim da viagem: sobra R$ 1.234"
+        val casos = listOf(
+            Caso(curta, 160, 1.0f, true),
+            Caso(curta, 160, 2.0f, false),
+            Caso(curta, 250, 1.0f, true),
+            Caso(curta, 250, 2.0f, true),
+            Caso(longa, 160, 1.0f, false),
+            Caso(longa, 160, 2.0f, false),
+            Caso(longa, 250, 1.0f, true),
+            Caso(longa, 250, 2.0f, false),
+        )
+
+        for (caso in casos) {
+            assertEquals(
+                "${caso.texto} em ${caso.largura} dp com fonte ×${caso.escala}",
+                caso.esperado,
+                previsaoCabe(caso.texto, caso.largura.dp, caso.escala),
+            )
+        }
+    }
+
     @Test fun usa22SpQuandoEleCabe() {
         assertEquals(22.sp, tamanhoDoValor("R$ 45,00", 106.dp, 1.0f))
     }
