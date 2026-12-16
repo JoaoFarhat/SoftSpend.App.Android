@@ -4,6 +4,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.Locale
 import java.util.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -61,12 +62,31 @@ class DiaDoCalendarioTest {
     }
 
     @Test fun textoForaDoFormatoNaoDerrubaALeitura() {
+        assertNull(DiaDoCalendario.data(""))
+        assertNull(DiaDoCalendario.data("hoje"))
+        assertNull(DiaDoCalendario.data("+026-07-21"))
+        assertNull(DiaDoCalendario.data("2026-02-29"))
+        assertNull(DiaDoCalendario.data(" 2026-07-21"))
         assertNull(DiaDoCalendario.data("2026-13-01"))
         assertNull(DiaDoCalendario.data("2026-02-30"))
         assertNull(DiaDoCalendario.data("21/07/2026"))
         assertNull(DiaDoCalendario.data("2026-7-1"))
         assertNull(DiaDoCalendario.data("2026-13-40"))
         assertNull(DiaDoCalendario.data("2026-07-21T00:00:00Z"))
+    }
+
+    /** Tailandês e árabe com algarismos próprios não mudam o `"yyyy-MM-dd"` ASCII do fio e do Room. */
+    @Test fun textoEDataNaoDependemDosAlgarismosDoLocale() {
+        val original = Locale.getDefault()
+        try {
+            for (tag in listOf("th-TH-u-nu-thai", "ar-SA-u-nu-arab")) {
+                Locale.setDefault(Locale.forLanguageTag(tag))
+                assertEquals(tag, "2026-07-21", DiaDoCalendario.texto(vinteEUm))
+                assertEquals(tag, vinteEUm, DiaDoCalendario.data("2026-07-21"))
+            }
+        } finally {
+            Locale.setDefault(original)
+        }
     }
 
     /** O texto e o `data` do fio não dependem do fuso do celular (docs/fuso-horario.md §3). */
