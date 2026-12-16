@@ -3,7 +3,9 @@ package br.com.softspend.app.widget
 import br.com.softspend.app.models.SituacaoHoje
 import br.com.softspend.app.models.nomeCidade
 import br.com.softspend.app.tema.formatarBRL
+import br.com.softspend.app.tema.formatarBRLCurto
 import java.math.BigDecimal
+import java.math.RoundingMode
 
 // Os textos do widget "quanto posso gastar hoje" (§3.4 de
 // docs/paridade-android.md). O iOS ainda não tem o desenho do widget: estes
@@ -20,6 +22,8 @@ data class TextosDoWidget(
     val rodape: String,
     /** "Gasto hoje R$ 96,00" — só durante a viagem. */
     val gastoHoje: String?,
+    /** "Fim da viagem: sobra R$ 210" — só durante a viagem e com saldo previsto. */
+    val previsao: String?,
     /** Passou da diária hoje: a linha grande vai na cor de "estourou". */
     val passouDaDiaria: Boolean,
     /** A frase completa lida pelo leitor de tela (o widget inteiro). */
@@ -44,6 +48,7 @@ fun textosDoWidgetComBloqueio(
         principal = ABRA_PARA_VER,
         rodape = "",
         gastoHoje = null,
+        previsao = null,
         passouDaDiaria = false,
         descricao = "$NOME_APP. $ABRA_PARA_VER.",
         ehAvisoDePrivacidade = true,
@@ -73,13 +78,16 @@ fun textosDoWidget(
             } else {
                 "Posso gastar $valor hoje$onde."
             }
+            val previsao = situacao.saldoPrevisto?.let(::previsaoCurta)
             TextosDoWidget(
                 cidade = nome ?: NOME_APP,
                 principal = valor,
                 rodape = (if (passou) "Passou da diária hoje" else "Posso gastar hoje") + " · $diaDe",
                 gastoHoje = "Gasto hoje $gasto",
+                previsao = previsao,
                 passouDaDiaria = passou,
-                descricao = "$frase Dia ${situacao.dia} de ${situacao.de}. Gasto hoje $gasto.",
+                descricao = "$frase Dia ${situacao.dia} de ${situacao.de}. Gasto hoje $gasto." +
+                    (previsao?.let { " $it." } ?: ""),
             )
         }
 
@@ -91,6 +99,7 @@ fun textosDoWidget(
                 principal = quando,
                 rodape = rodape,
                 gastoHoje = null,
+                previsao = null,
                 passouDaDiaria = false,
                 descricao = frase(nome, "Sua viagem começa ${quando.replaceFirstChar(Char::lowercaseChar)}."),
             )
@@ -101,6 +110,7 @@ fun textosDoWidget(
             principal = "Viagem encerrada",
             rodape = "Toque para ver o resumo",
             gastoHoje = null,
+            previsao = null,
             passouDaDiaria = false,
             descricao = frase(nome, "Viagem encerrada. Toque para ver o resumo."),
         )
@@ -110,9 +120,19 @@ fun textosDoWidget(
             principal = "Sem viagem",
             rodape = "Toque para criar uma viagem",
             gastoHoje = null,
+            previsao = null,
             passouDaDiaria = false,
             descricao = "$NOME_APP. Sem viagem. Toque para criar uma viagem.",
         )
+    }
+}
+
+internal fun previsaoCurta(saldo: BigDecimal): String {
+    val inteiro = saldo.setScale(0, RoundingMode.HALF_UP)
+    return when {
+        inteiro.signum() > 0 -> "Fim da viagem: sobra ${formatarBRLCurto(inteiro)}"
+        inteiro.signum() < 0 -> "Fim da viagem: passa ${formatarBRLCurto(inteiro.negate())}"
+        else -> "Fim da viagem: total certinho"
     }
 }
 

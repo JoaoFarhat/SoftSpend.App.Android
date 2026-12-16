@@ -104,6 +104,7 @@ class SoftSpendHojeWidget : GlanceAppWidget() {
     private fun ConteudoDoWidget(context: Context, leitura: Leitura) {
         val textos = leitura.textos
         val altura = LocalSize.current.height
+        val largura = LocalSize.current.width
         val principal = if (textos.ehAvisoDePrivacidade) {
             quebrarAvisoDePrivacidade(textos.principal)
         } else {
@@ -149,6 +150,14 @@ class SoftSpendHojeWidget : GlanceAppWidget() {
                     style = TextStyle(color = Paleta.textoFraco, fontSize = 11.sp),
                 )
             }
+            val previsao = textos.previsao
+            if (previsao != null && altura >= ALTURA_PARA_PREVISAO && largura >= LARGURA_PARA_PREVISAO) {
+                Text(
+                    text = previsao,
+                    maxLines = 1,
+                    style = TextStyle(color = Paleta.textoFraco, fontSize = 11.sp),
+                )
+            }
         }
     }
 
@@ -176,6 +185,8 @@ class SoftSpendHojeWidget : GlanceAppWidget() {
 
     private companion object {
         val ALTURA_PARA_GASTO = 100.dp
+        val ALTURA_PARA_PREVISAO = 120.dp
+        val LARGURA_PARA_PREVISAO = 160.dp
     }
 }
 

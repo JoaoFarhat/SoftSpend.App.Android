@@ -9,6 +9,7 @@ import br.com.softspend.app.models.DiaPainel
 import br.com.softspend.app.models.DiaSoftex
 import br.com.softspend.app.models.GastosDia
 import br.com.softspend.app.models.PainelHoje
+import br.com.softspend.app.models.ResumoViagem
 import br.com.softspend.app.models.SituacaoHoje
 import br.com.softspend.app.models.SoftSpendDatabase
 import br.com.softspend.app.models.bancoEmMemoria
@@ -115,8 +116,8 @@ class PainelHojeTest {
 
     private fun dec(s: String) = BigDecimal(s)
 
-    private fun durante(livre: String, gasto: String, dia: Int, de: Int) =
-        SituacaoHoje.Durante(dec(livre), dec(gasto), dia, de)
+    private fun durante(livre: String, gasto: String, dia: Int, de: Int, saldoPrevisto: String? = null) =
+        SituacaoHoje.Durante(dec(livre), dec(gasto), dia, de, saldoPrevisto?.let { dec(it) })
 
     // endregion
 
@@ -133,11 +134,12 @@ class PainelHojeTest {
         assertEquals(v.ciclo.id, painel.cicloId)
         assertEquals("Cuiabá, MT", painel.cidade)
         assertEquals(0, painel.diaria.compareTo(dec("180")))
+        assertEquals(0, painel.total!!.compareTo(dec("540")))
         assertEquals(listOf(data("10/07"), data("11/07"), data("12/07")), painel.dias.map { it.data })
         assertEquals(listOf("2026-07-10", "2026-07-11", "2026-07-12"), painel.dias.map { it.data.toString() })
         assertEquals(0, painel.dias[1].gasto.compareTo(dec("96")))
 
-        assertEquals(durante("84", "96", 2, 3), painel.situacao(d("11/07"), fuso))
+        assertEquals(durante("84", "96", 2, 3, "444"), painel.situacao(d("11/07"), fuso))
     }
 
     /** Gasto apagado não entra no dia (o repositório já o tira da lista). */
@@ -148,7 +150,7 @@ class PainelHojeTest {
 
         val painel = montar()!!
         assertEquals(0, painel.dias[1].gasto.compareTo(dec("12")))
-        assertEquals(durante("168", "12", 2, 3), painel.situacao(d("11/07"), fuso))
+        assertEquals(durante("168", "12", 2, 3, "528"), painel.situacao(d("11/07"), fuso))
     }
 
     /** Dia apagado sai do resumo: o intervalo encolhe. */
@@ -168,7 +170,26 @@ class PainelHojeTest {
         gasto("200", v.dias.getValue(11))
 
         val painel = montar()!!
-        assertEquals(durante("-20", "200", 2, 3), painel.situacao(d("11/07"), fuso))
+        assertEquals(durante("-20", "200", 2, 3, "340"), painel.situacao(d("11/07"), fuso))
+    }
+
+    @Test fun widgetEResumoViagemDaoOMesmoSaldoPrevisto() = runTest {
+        val v = viagem()
+        gasto("100", v.dias.getValue(10))
+        gasto("96", v.dias.getValue(11))
+
+        val viagens = repositorio().observarViagens().first()
+        val viagem = viagens.first { it.id == v.ciclo.id }
+        val resumo = ResumoViagem(viagem, data("11/07"))
+        val painel = PainelHojeApp.montar(viagens, userId, data("11/07"), fuso)!!
+        val situacao = painel.situacao(d("11/07"), fuso)
+
+        assertTrue(situacao is SituacaoHoje.Durante)
+        val durante = situacao as SituacaoHoje.Durante
+        assertNotNull(resumo.saldoPrevisto)
+        assertNotNull(durante.saldoPrevisto)
+        assertEquals(0, resumo.saldoPrevisto!!.compareTo(durante.saldoPrevisto!!))
+        assertEquals(0, dec("240").compareTo(durante.saldoPrevisto!!))
     }
 
     /** O mesmo resumo, relido depois da meia-noite, dá o dia seguinte com gasto 0 — sem regravar. */
@@ -177,8 +198,8 @@ class PainelHojeTest {
         gasto("96", v.dias.getValue(11))
 
         val painel = montar()!!
-        assertEquals(durante("84", "96", 2, 3), painel.situacao(d("11/07", 23, 59), fuso))
-        assertEquals(durante("180", "0", 3, 3), painel.situacao(d("12/07", 0, 1), fuso))
+        assertEquals(durante("84", "96", 2, 3, "444"), painel.situacao(d("11/07", 23, 59), fuso))
+        assertEquals(durante("180", "0", 3, 3, "396"), painel.situacao(d("12/07", 0, 1), fuso))
     }
 
     @Test fun antesDoPrimeiroDia() = runTest {
@@ -268,6 +289,7 @@ class PainelHojeTest {
             cicloId = UUID.randomUUID(),
             cidade = "Cuiabá, MT",
             diaria = dec("180.5"),
+            total = dec("541.5"),
             dias = listOf(
                 DiaPainel(LocalDate.of(2026, 7, 10), dec("12.5")),
                 DiaPainel(LocalDate.of(2026, 7, 11), BigDecimal.ZERO),
@@ -278,6 +300,7 @@ class PainelHojeTest {
         assertEquals(painel, PainelHoje.ler(arquivo))
         val texto = arquivo.readText()
         assertTrue(texto, texto.contains("\"diaria\":\"180.5\""))
+        assertTrue(texto, texto.contains("\"total\":\"541.5\""))
         assertTrue(texto, texto.contains("\"gasto\":\"12.5\""))
         assertTrue(texto, texto.contains("\"data\":\"2026-07-10\""))
         assertTrue(texto, texto.contains("\"versao\":1"))
