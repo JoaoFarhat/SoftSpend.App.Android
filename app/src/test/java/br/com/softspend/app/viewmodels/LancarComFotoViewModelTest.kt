@@ -416,6 +416,25 @@ class LancarComFotoViewModelTest {
         assertEquals("Almoço", vm.estado.value.rascunho.titulo)
     }
 
+    @Test fun notaProntaComSalvamentoEmAndamentoNaoAnexa() {
+        val vm = lancar(comFoto = false, consentimento = ConsentimentoEmMemoria(true))
+        vm.mudarTitulo("Almoço")
+        vm.mudarValor("43,10")
+        repo.segurarEscrita = CompletableDeferred()
+        vm.salvar()
+        assertTrue(vm.estado.value.rascunho.salvando)
+
+        vm.receberNotaPronta(NotaFiscal.Arquivo.Imagem(foto()))
+        scheduler.advanceUntilIdle()
+
+        assertNull(vm.estado.value.nota)
+        assertFalse(vm.estado.value.perguntandoConsentimento)
+        assertEquals(0, leituras)
+
+        repo.segurarEscrita?.complete(Unit)
+        scheduler.advanceUntilIdle()
+    }
+
     @Test fun salvarEsperaOArquivoTerminarDeAbrir() {
         val abrindo = CompletableDeferred<NotaFiscal.Arquivo>()
         val vm = lancar(abrir = { abrindo.await() })
