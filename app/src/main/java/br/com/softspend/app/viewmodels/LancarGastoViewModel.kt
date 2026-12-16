@@ -393,10 +393,14 @@ class LancarGastoViewModel(
         }
     }
 
-    /** Anexa o arquivo já lido pela entrada do "Compartilhar" (o fim do [receberArquivo], sem a abertura). */
+    /** Anexa o arquivo já lido pela entrada do "Compartilhar", cancelando qualquer abertura em andamento. */
     private fun anexarPronto(arquivo: NotaFiscal.Arquivo) {
-        val ler = !_estado.value.editando
         abertura?.cancel()
+        anexarArquivoLido(arquivo, ler = !_estado.value.editando)
+    }
+
+    /** PDF, imagem ou erro depois que o conteúdo do arquivo já foi lido. */
+    private fun anexarArquivoLido(arquivo: NotaFiscal.Arquivo, ler: Boolean) {
         _estado.update { it.copy(preparandoNota = false) }
         when (arquivo) {
             is NotaFiscal.Arquivo.Pdf ->
@@ -431,13 +435,7 @@ class LancarGastoViewModel(
             } catch (e: Exception) {
                 NotaFiscal.Arquivo.Erro(NotaFiscal.ERRO_LER)
             }
-            _estado.update { it.copy(preparandoNota = false) }
-            when (arquivo) {
-                is NotaFiscal.Arquivo.Pdf ->
-                    _estado.update { it.copy(nota = NotaDoRascunho.Pdf(arquivo.bytes), removerNotaSalva = false) }
-                is NotaFiscal.Arquivo.Imagem -> receberImagem(arquivo.bitmap, ler)
-                is NotaFiscal.Arquivo.Erro -> mudarRascunho(_estado.value.rascunho.copy(aviso = arquivo.frase))
-            }
+            anexarArquivoLido(arquivo, ler)
         }
     }
 
