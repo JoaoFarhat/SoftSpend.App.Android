@@ -13,6 +13,7 @@ import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 
 // O `FakeRepositorioViagens` em memória dos testes de ViewModel
@@ -29,7 +30,16 @@ internal class FakeRepositorioViagens : Repositorio {
     val viagensAbertas = mutableListOf<UUID>()
     var erroNaProximaEscrita: Exception? = null
 
-    override fun observarViagens(): Flow<List<Viagem>> = viagens
+    /** Com valor, a próxima leitura de [observarViagens] falha com ele (uma vez só). */
+    var erroNaLeitura: Exception? = null
+    var chamadasObservarViagens = 0
+
+    override fun observarViagens(): Flow<List<Viagem>> {
+        chamadasObservarViagens++
+        val erro = erroNaLeitura ?: return viagens
+        erroNaLeitura = null
+        return flow<List<Viagem>> { throw erro }
+    }
     override fun observarViagem(cicloId: UUID): Flow<Viagem?> =
         viagens.map { lista -> lista.firstOrNull { it.id == cicloId } }
     override fun observarViagemDoInicio(hoje: Flow<LocalDate>): Flow<Viagem?> =
