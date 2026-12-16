@@ -196,6 +196,8 @@ em parâmetro padrão de função de teste, em `RelogioDoDia` (padrão da lambda
 Os mesmos casos, com os mesmos números, no Android (`DiaDoCalendarioTest`, `DiaDoFusoTest`, `DiaSoftexDTOTest`,
 `MigracaoTest`) e no iOS (`DiaDoCalendarioTests` e a migração do SwiftData):
 
+o JSON do iPhone e o de `app/src/test/resources` são cópias desta tabela: mudou aqui, muda nos dois
+
 | Caso | Entrada | Dia esperado |
 | --- | --- | --- |
 | Gasto às 23h30 em São Paulo | `2026-07-22T02:30:00Z`, fuso `America/Sao_Paulo` | 2026-07-21 |
