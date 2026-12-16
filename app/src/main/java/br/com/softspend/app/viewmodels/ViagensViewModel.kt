@@ -44,7 +44,15 @@ class ViagensViewModel(
     val estado: StateFlow<EstadoViagens> = _estado.asStateFlow()
 
     init {
-        viewModelScope.launch { repositorio.atualizar() }
+        viewModelScope.launch {
+            try {
+                repositorio.atualizar()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _estado.update { it.copy(erro = e.paraErro()) }
+            }
+        }
         viewModelScope.launch {
             combine(repositorio.observarViagens(), relogio.hoje, repositorio.estadoDaLeitura) { v, h, l ->
                 Triple(v, h, l)
