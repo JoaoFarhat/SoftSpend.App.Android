@@ -31,7 +31,7 @@ testes `PainelHojeTests`, `AcertoViagemTests`, `ComparacaoViagensTests` e `Migra
 
 | # | Decisão | Por quê |
 | --- | --- | --- |
-| D1 | O widget do Android usa o **mesmo resumo do iOS** (`PainelHoje`: `versao`, `userId`, `cicloId`, `cidade`, `diaria`, `dias[{data, gasto}]`), com as mesmas regras de `situacao`. | Se o iOS fizer o widget, a regra é a mesma nos dois; é o que os 15 testes do iOS travam. |
+| D1 | O widget do Android usa o **mesmo resumo do iOS** (`PainelHoje`: `versao`, `userId`, `cicloId`, `cidade`, `diaria`, `dias[{data, gasto}]`; o Android ainda grava o `total` opcional da previsão), com as mesmas regras de `situacao`. | Se o iOS fizer o widget, a regra é a mesma nos dois; é o que os 15 testes do iOS travam. |
 | D2 | O resumo fica num **arquivo JSON** (`noBackupFilesDir/painel-hoje.json`, escrita atômica), não em `SharedPreferences` nem DataStore. O widget lê esse arquivo e **não abre o Room**. | No iOS o banco fica fora do App Group, então o app grava um resumo. No Android o widget roda no mesmo processo do app, mas abrir o banco (que pode abrir só em memória por falta de espaço, fase 3a) dentro do widget é risco sem ganho. Mesmo padrão da fila "sem viagem" (5e). |
 | D3 | O widget é feito com **Jetpack Glance** (`androidx.glance:glance-appwidget`), um widget só, tamanho mínimo 2×1, redimensionável. | É o que a tarefa pede; Glance usa o Compose que o app já usa. |
 | D4 | Quem mantém o resumo em dia é **um coletor de `observarViagens()`** no escopo do app, não chamadas espalhadas depois de cada gravação (como o iOS faz). `gravar` só devolve `true` quando o conteúdo mudou, e só então o widget é atualizado. | No iOS são 4 pontos de chamada (`salvarLocal`, `loadCiclos`, `registrar`, `scenePhase`). Aqui um ponto cobre tudo, inclusive o "Registrar gasto" (6b) e a leitura do servidor, e não dá para esquecer um. |
@@ -66,7 +66,13 @@ data class DiaPainel(val data: LocalDate, val gasto: BigDecimal)
 sealed interface SituacaoHoje {
     data object SemViagem : SituacaoHoje
     data class Antes(val diasFaltando: Int) : SituacaoHoje
-    data class Durante(val livre: BigDecimal, val gasto: BigDecimal, val dia: Int, val de: Int) : SituacaoHoje
+    data class Durante(
+        val livre: BigDecimal,
+        val gasto: BigDecimal,
+        val dia: Int,
+        val de: Int,
+        val saldoPrevisto: BigDecimal? = null,
+    ) : SituacaoHoje
     data object Encerrada : SituacaoHoje
 }
 
@@ -76,6 +82,7 @@ data class PainelHoje(
     val cicloId: UUID,
     val cidade: String,
     val diaria: BigDecimal,
+    val total: BigDecimal? = null,
     val dias: List<DiaPainel>,
 )
 ```
@@ -84,15 +91,17 @@ data class PainelHoje(
   = `SemViagem`; hoje antes do primeiro = `Antes(dias de calendário)`; depois do último = `Encerrada`; dia achado =
   `Durante(diaria - gasto, gasto, posição, total)` (`livre` **negativo** quando passa da diária); buraco no meio = `Durante` com
   gasto 0 e posição = quantos dias vêm antes de hoje + 1. Hoje vem de `DiaDoCalendario.texto`/`LocalDate` no fuso recebido (nunca
-  `Instant` comparado direto).
+  `Instant` comparado direto). Com `total` gravado, `Durante` também leva `saldoPrevisto`, calculado pela mesma
+  `previsaoDoFim` do Início; arquivo antigo, sem `total`, segue na versão 1 e só não mostra a previsão.
 - **JSON** com os mesmos nomes de campo do iOS (`versao`, `userId`, `cicloId`, `cidade`, `diaria`, `dias`, `data` em
-  `"yyyy-MM-dd"`, `gasto`). Os decimais vão como **texto** (`"180.50"`), nunca `Double` (o iOS grava número JSON; como o arquivo é
-  só local e nunca troca entre os dois apps, a diferença não importa, mas `Double` está proibido). Versão diferente de 1 ou JSON
-  ilegível = `ler` devolve `null` (o app regrava no próximo ciclo), nunca lança.
+  `"yyyy-MM-dd"`, `gasto`) mais o `total` opcional do Android. Os decimais vão como **texto** (`"180.50"`), nunca `Double` (o iOS
+  grava número JSON; como o arquivo é só local e nunca troca entre os dois apps, a diferença não importa, mas `Double` está
+  proibido). Versão diferente de 1 ou JSON ilegível = `ler` devolve `null` (o app regrava no próximo ciclo), nunca lança.
 - `ler(arquivo)`, `gravar(painel, arquivo): Boolean` (`true` só se o valor lido de volta é diferente, comparando por `compareTo` nos
   decimais, não pelos bytes) e `apagar(arquivo): Boolean` (`true` se havia algo).
 - `PainelHojeApp.montar(viagens: List<Viagem>, userId: String, hoje: LocalDate, fuso)`: usa `cicloDoInicio` e `ResumoViagem` que já
-  existem; `userId` vazio devolve `null`; `cidade = viagem.titulo`; `dias` = os dias vivos da viagem do início. A lista que chega
+  existem; `userId` vazio devolve `null`; `cidade = viagem.titulo`; `total = resumo.total`; `dias` = os dias vivos da viagem do
+  início. A lista que chega
   já vem sem viagem, dia e gasto apagados (`RepositorioViagens`, `paraViagem()`); o teste "apagados não contam" prova isso com o
   repositório, não só com a função.
 - `PainelHojeApp.atualizar(viagens, userId, ...)`: monta; se der `null` apaga, senão grava; devolve se mudou. **Quem chama o widget
@@ -152,7 +161,8 @@ de data/fuso abaixo. Arquivo `res/xml/widget_hoje_info.xml`: `minWidth`/`minHeig
 | `Encerrada` | `Cuiabá` | `Viagem encerrada` | `Toque para ver o resumo` |
 | `SemViagem` (ou arquivo ilegível) | `SoftSpend` | `Sem viagem` | `Toque para criar uma viagem` |
 
-`Durante` mostra também o gasto de hoje, menor: `Gasto hoje R$ 96,00`. Singular/plural: "1 dia", "N dias".
+`Durante` mostra também o gasto de hoje, menor: `Gasto hoje R$ 96,00`. Com saldo previsto, uma linha curta mais abaixo:
+`Fim da viagem: sobra R$ 210`, `Fim da viagem: passa R$ 90` ou `Fim da viagem: total certinho`. Singular/plural: "1 dia", "N dias".
 
 **Como ficou na 9c:**
 
@@ -173,8 +183,9 @@ de data/fuso abaixo. Arquivo `res/xml/widget_hoje_info.xml`: `minWidth`/`minHeig
   estão); o filtro fica no manifesto e a conferência no emulador diz se chega. Se não chegar, a virada à meia-noite espera o
   `updatePeriodMillis` (até 30 min).
 - `textosDoWidget(situacao, cidade, formatar)` em `widget/TextosDoWidget.kt`; a frase do leitor de tela acrescenta "Gasto hoje
-  R$ 96,00." à da tabela, e no valor negativo diz "Passei R$ 20,00 da diária hoje, em Cuiabá.". O 2×1 esconde a linha do gasto de
-  hoje (aparece a partir de 100 dp de altura).
+  R$ 96,00." à da tabela, e no valor negativo diz "Passei R$ 20,00 da diária hoje, em Cuiabá.". Quando há previsão, a frase curta
+  também entra na leitura. O 2×1 esconde a linha do gasto de hoje (aparece a partir de 100 dp de altura) e a da previsão só é
+  desenhada a partir de 120 dp de altura e 160 dp de largura; no tamanho padrão nada muda.
 - O toque abre o app como o ícone do launcher (se já estiver aberto, volta para a tela onde estava, sem empilhar outra).
 - Com o bloqueio do app ligado, o widget não mostra cidade, dia nem valores: todo o conteúdo vira "Abra o app
   para ver" até a chave ser desligada (`docs/bloqueio-do-app.md`). No tamanho padrão a frase pode ocupar duas linhas,

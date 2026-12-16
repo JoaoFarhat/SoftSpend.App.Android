@@ -89,7 +89,15 @@ class InicioViewModel(
     private var escondeDiaTocado: kotlinx.coroutines.Job? = null
 
     init {
-        viewModelScope.launch { repositorio.atualizar() }
+        viewModelScope.launch {
+            try {
+                repositorio.atualizar()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _estado.update { it.copy(erro = e.paraErro()) }
+            }
+        }
         viewModelScope.launch {
             combine(
                 repositorio.observarViagemDoInicio(relogio.hoje),
@@ -241,8 +249,14 @@ class InicioViewModel(
     /** Puxar para atualizar: `sync(forcar = true)` e a releitura do servidor; sem internet não mostra erro. */
     fun puxarParaAtualizar() {
         viewModelScope.launch {
-            sincronizar()
-            repositorio.atualizar(forcar = true)
+            try {
+                sincronizar()
+                repositorio.atualizar(forcar = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _estado.update { it.copy(erro = e.paraErro()) }
+            }
         }
     }
 

@@ -60,12 +60,17 @@ fun previsaoDoFim(dias: List<Pair<LocalDate, BigDecimal>>, total: BigDecimal, ho
     return saldoVezesDiasFechados.divide(fechadosDecimal, 0, RoundingMode.HALF_UP)
 }
 
+internal fun sinalEInteiroDoSaldo(saldo: BigDecimal): Pair<Int, BigDecimal> {
+    val inteiro = saldo.setScale(0, RoundingMode.HALF_UP)
+    return inteiro.signum() to inteiro.abs()
+}
+
 /** A frase da previsão no Início: sobra, falta ou o total certinho. */
 fun frasePrevisao(saldo: BigDecimal): String {
-    val inteiro = saldo.setScale(0, RoundingMode.HALF_UP)
+    val (sinal, inteiro) = sinalEInteiroDoSaldo(saldo)
     return when {
-        inteiro.signum() > 0 -> "No ritmo atual, você termina com ${formatarBRLCurto(inteiro)} sobrando."
-        inteiro.signum() < 0 -> "No ritmo atual, você passa ${formatarBRLCurto(inteiro.negate())} do total."
+        sinal > 0 -> "No ritmo atual, você termina com ${formatarBRLCurto(inteiro)} sobrando."
+        sinal < 0 -> "No ritmo atual, você passa ${formatarBRLCurto(inteiro)} do total."
         else -> "No ritmo atual, você gasta o total certinho."
     }
 }

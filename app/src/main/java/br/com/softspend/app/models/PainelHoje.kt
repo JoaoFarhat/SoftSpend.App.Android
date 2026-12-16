@@ -31,6 +31,9 @@ data class DiaPainel(val data: LocalDate, val gasto: BigDecimal) {
     override fun hashCode(): Int = 31 * data.hashCode() + gasto.stripTrailingZeros().hashCode()
 }
 
+private fun mesmoDinheiro(a: BigDecimal?, b: BigDecimal?): Boolean =
+    if (a == null || b == null) a == null && b == null else a.compareTo(b) == 0
+
 /** O que o widget mostra para "hoje" (`SituacaoHoje` do iOS). */
 sealed interface SituacaoHoje {
     /** Sem resumo gravado ou viagem sem dias. */
@@ -41,16 +44,22 @@ sealed interface SituacaoHoje {
 
     /**
      * Viagem em andamento: [livre] (diária menos o gasto do dia — negativo
-     * quando passa), [gasto] de hoje, [dia] de [de]. A igualdade compara o
-     * dinheiro por `compareTo`.
+     * quando passa), [gasto] de hoje, [dia] de [de] e, quando o total está
+     * gravado, [saldoPrevisto]. A igualdade compara o dinheiro por `compareTo`.
      */
-    data class Durante(val livre: BigDecimal, val gasto: BigDecimal, val dia: Int, val de: Int) : SituacaoHoje {
+    data class Durante(
+        val livre: BigDecimal,
+        val gasto: BigDecimal,
+        val dia: Int,
+        val de: Int,
+        val saldoPrevisto: BigDecimal? = null,
+    ) : SituacaoHoje {
         override fun equals(other: Any?): Boolean =
             other is Durante && livre.compareTo(other.livre) == 0 && gasto.compareTo(other.gasto) == 0 &&
-                dia == other.dia && de == other.de
+                dia == other.dia && de == other.de && mesmoDinheiro(saldoPrevisto, other.saldoPrevisto)
 
         override fun hashCode(): Int =
-            listOf(livre.stripTrailingZeros(), gasto.stripTrailingZeros(), dia, de).hashCode()
+            listOf(livre.stripTrailingZeros(), gasto.stripTrailingZeros(), dia, de, saldoPrevisto?.stripTrailingZeros() ?: 0).hashCode()
     }
 
     /** A viagem já terminou. */
@@ -58,9 +67,9 @@ sealed interface SituacaoHoje {
 }
 
 /**
- * O resumo gravado (`PainelHoje` do iOS), com os mesmos campos. A igualdade
- * compara o dinheiro por `compareTo` — é o que decide se o [gravar] mudou
- * alguma coisa.
+ * O resumo gravado (`PainelHoje` do iOS), com os mesmos campos e o `total`
+ * opcional do Android. A igualdade compara o dinheiro por `compareTo` — é o
+ * que decide se o [gravar] mudou alguma coisa.
  */
 data class PainelHoje(
     /** Versão do formato guardado: o widget ignora o que não entende. */
@@ -69,14 +78,15 @@ data class PainelHoje(
     val cicloId: UUID,
     val cidade: String,
     val diaria: BigDecimal,
+    val total: BigDecimal? = null,
     val dias: List<DiaPainel>,
 ) {
     override fun equals(other: Any?): Boolean =
         other is PainelHoje && versao == other.versao && userId == other.userId && cicloId == other.cicloId &&
-            cidade == other.cidade && diaria.compareTo(other.diaria) == 0 && dias == other.dias
+            cidade == other.cidade && diaria.compareTo(other.diaria) == 0 && mesmoDinheiro(total, other.total) && dias == other.dias
 
     override fun hashCode(): Int =
-        listOf(versao, userId, cicloId, cidade, diaria.stripTrailingZeros(), dias).hashCode()
+        listOf(versao, userId, cicloId, cidade, diaria.stripTrailingZeros(), total?.stripTrailingZeros() ?: 0, dias).hashCode()
 
     // Nada de valor no log (regra do AGENTS.md).
     override fun toString(): String = "PainelHoje(versao=$versao, cicloId=$cicloId, dias=${dias.size})"
@@ -100,14 +110,17 @@ data class PainelHoje(
         }
         if (hoje > ultimo.data) return SituacaoHoje.Encerrada
 
+        val saldoPrevisto = total?.let { totalDaViagem ->
+            previsaoDoFim(ordenados.map { it.data to it.gasto }, totalDaViagem, hoje)
+        }
         val i = ordenados.indexOfFirst { it.data == hoje }
         if (i >= 0) {
             val gasto = ordenados[i].gasto
-            return SituacaoHoje.Durante(diaria.subtract(gasto), gasto, i + 1, ordenados.size)
+            return SituacaoHoje.Durante(diaria.subtract(gasto), gasto, i + 1, ordenados.size, saldoPrevisto)
         }
         // Buraco no meio (dia fora da lista): hoje conta como dia sem gasto.
         val posicao = ordenados.count { it.data < hoje } + 1
-        return SituacaoHoje.Durante(diaria, BigDecimal.ZERO, posicao, ordenados.size)
+        return SituacaoHoje.Durante(diaria, BigDecimal.ZERO, posicao, ordenados.size, saldoPrevisto)
     }
 
     companion object {
@@ -125,6 +138,7 @@ data class PainelHoje(
         private val json = Json {
             ignoreUnknownKeys = true
             encodeDefaults = true
+            explicitNulls = false
         }
 
         /** O arquivo do resumo no aparelho: `noBackupFilesDir/painel-hoje.json`. */
@@ -192,6 +206,7 @@ private data class PainelHojeJson(
     val cicloId: String,
     val cidade: String,
     val diaria: String,
+    val total: String? = null,
     val dias: List<DiaPainelJson>,
 ) {
     /** `null` quando a versão não é a que este app entende. Lança com campo malformado. */
@@ -203,6 +218,7 @@ private data class PainelHojeJson(
             cicloId = UUID.fromString(cicloId),
             cidade = cidade,
             diaria = BigDecimal(diaria),
+            total = total?.let { BigDecimal(it) },
             dias = dias.map { DiaPainel(LocalDate.parse(it.data), BigDecimal(it.gasto)) },
         )
     }
@@ -214,6 +230,7 @@ private data class PainelHojeJson(
             cicloId = painel.cicloId.toString(),
             cidade = painel.cidade,
             diaria = painel.diaria.toPlainString(),
+            total = painel.total?.toPlainString(),
             dias = painel.dias.map { DiaPainelJson(it.data.toString(), it.gasto.toPlainString()) },
         )
     }
