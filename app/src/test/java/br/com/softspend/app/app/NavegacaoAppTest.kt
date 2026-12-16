@@ -1,7 +1,9 @@
 package br.com.softspend.app.app
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -24,6 +26,7 @@ import br.com.softspend.app.tema.SoftSpendTema
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -156,6 +159,37 @@ class NavegacaoAppTest {
         regra.waitForIdle()
         regra.onNodeWithText("Nenhuma viagem agora").assertIsDisplayed()
         regra.onNodeWithText("Viagens").assertIsDisplayed()
+    }
+
+    /** Fase 11b: `comparar_viagens` está registrada e abre pelo "Comparar" de Viagens; "Ver viagens" volta. */
+    @Test fun compararViagensAbrePeloBotaoDeViagens() {
+        assertEquals("comparar_viagens", Rotas.COMPARAR_VIAGENS)
+        val cofre = CofreDeTokensFalso(access = "access-velho", refresh = "refresh-velho")
+        val usuario = GuardaUsuarioEmMemoria().apply {
+            salvo = UserDTO("u1", "Teste", "u1", "u1@x.com")
+        }
+        val auth = authDeTeste(cofre, usuario)
+
+        regra.setContent { SoftSpendTema { NavegacaoApp(authService = auth, container = containerDeTeste(auth)) } }
+
+        regra.waitUntil(30_000) {
+            regra.onAllNodesWithText("Nenhuma viagem agora").fetchSemanticsNodes().isNotEmpty()
+        }
+        // A aba "Viagens" da barra de baixo (o título da tela também diz "Viagens", sem clique).
+        regra.onNode(hasText("Viagens") and hasClickAction()).performClick()
+        regra.waitForIdle()
+        regra.onNode(hasContentDescription("Comparar viagens")).performClick()
+
+        // Sem viagens no banco: a tela abre no estado vazio (a leitura do Room é assíncrona).
+        regra.waitUntil(30_000) {
+            regra.onAllNodesWithText("Compare suas viagens").fetchSemanticsNodes().isNotEmpty()
+        }
+        regra.onNodeWithText("Comparar viagens").assertIsDisplayed()
+        regra.onNodeWithText("Ver viagens").performScrollTo().performClick()
+        regra.waitForIdle()
+
+        regra.onNodeWithText("Compare suas viagens").assertDoesNotExist()
+        regra.onNode(hasContentDescription("Comparar viagens")).assertIsDisplayed()
     }
 
     @Test fun daTelaInicialAbreOPerfilPeloAvatar() {

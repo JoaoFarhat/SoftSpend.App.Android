@@ -13,6 +13,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import br.com.softspend.app.services.AcessoAssinatura
+import br.com.softspend.app.services.AcessoSemPlanos
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.viagemDeTeste
@@ -22,6 +24,8 @@ import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,21 +51,59 @@ class ViagensViewTest {
 
     private fun vm(repo: FakeRepositorioViagens): ViagensViewModel = ViagensViewModel(repo, relogio)
 
-    private fun desenhar(vm: ViagensViewModel, fontScale: Float = 1f, irPara: (String) -> Unit = {}) {
+    private fun desenhar(
+        vm: ViagensViewModel,
+        fontScale: Float = 1f,
+        acesso: AcessoAssinatura = AcessoSemPlanos,
+        irPara: (String) -> Unit = {},
+    ) {
         regra.setContent {
             SoftSpendTema {
                 if (fontScale == 1f) {
-                    ViagensView(vm = vm, irPara = irPara)
+                    ViagensView(vm = vm, irPara = irPara, acesso = acesso)
                 } else {
                     CompositionLocalProvider(
                         LocalDensity provides Density(LocalDensity.current.density, fontScale),
                     ) {
-                        ViagensView(vm = vm, irPara = irPara)
+                        ViagensView(vm = vm, irPara = irPara, acesso = acesso)
                     }
                 }
             }
         }
         regra.waitForIdle()
+    }
+
+    /** "Comparar" fica sempre visível (como no iPhone) e abre `comparar_viagens`. */
+    private fun compararApareceEAbre(viagens: List<br.com.softspend.app.models.Viagem>) {
+        val repo = FakeRepositorioViagens()
+        repo.viagens.value = viagens
+        var destino: String? = null
+        desenhar(vm(repo)) { destino = it }
+        regra.onNode(hasContentDescription("Comparar viagens")).assertIsDisplayed().performClick()
+        assertEquals("comparar_viagens", destino)
+    }
+
+    @Test fun compararApareceSemViagem() = compararApareceEAbre(emptyList())
+
+    @Test fun compararApareceComUmaViagem() =
+        compararApareceEAbre(listOf(viagemDeTeste(titulo = "Recife, PE", ida = d(1), volta = d(2))))
+
+    @Test fun compararApareceComDuasViagens() = compararApareceEAbre(
+        listOf(
+            viagemDeTeste(titulo = "Recife, PE", ida = d(1), volta = d(2)),
+            viagemDeTeste(titulo = "Natal, RN", ida = d(3), volta = d(4)),
+        ),
+    )
+
+    @Test fun compararSemAcessoNaoAbre() {
+        var destino: String? = null
+        val semAcesso = object : AcessoAssinatura {
+            override fun exigirAcesso() = false
+            override fun tratarErroDeAcesso(erro: Throwable) = false
+        }
+        desenhar(vm(FakeRepositorioViagens()), acesso = semAcesso) { destino = it }
+        regra.onNode(hasContentDescription("Comparar viagens")).performClick()
+        assertNull(destino)
     }
 
     @Test fun vazioMostraTextoEBotao() {

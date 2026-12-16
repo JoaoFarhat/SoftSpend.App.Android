@@ -38,6 +38,7 @@ import br.com.softspend.app.services.ResultadoRegistro
 import br.com.softspend.app.services.SyncManager
 import br.com.softspend.app.services.TemaSalvo
 import br.com.softspend.app.viewmodels.AbasViewModel
+import br.com.softspend.app.viewmodels.ComparacaoViagensViewModel
 import br.com.softspend.app.viewmodels.DetalheGastoViewModel
 import br.com.softspend.app.viewmodels.DetalheViagemViewModel
 import br.com.softspend.app.viewmodels.FecharViagemViewModel
@@ -232,6 +233,9 @@ class ContainerDoApp(
                     ) as T
                 modelClass.isAssignableFrom(ViagensViewModel::class.java) ->
                     ViagensViewModel(repositorio, relogio) as T
+                // "Comparar viagens": só lê o que já está no aparelho, sem rede.
+                modelClass.isAssignableFrom(ComparacaoViagensViewModel::class.java) ->
+                    ComparacaoViagensViewModel(repositorio, relogio) as T
                 // O `SavedStateHandle` da entrada da pilha: traz o `cicloId` da
                 // rota e guarda o que foi digitado (§2.1).
                 modelClass.isAssignableFrom(NovaViagemViewModel::class.java) ->
