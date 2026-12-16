@@ -193,8 +193,9 @@ suspend fun Repositorio.editarGastoComComprovante(
     categoria: Categoria,
     anexar: ComprovanteParaGravar?,
     remover: Boolean,
+    moeda: MoedaDoGasto = MoedaDoGasto.Manter,
 ) {
-    editarGasto(gastoId, diaId, titulo, valor, categoria)
+    editarGasto(gastoId, diaId, titulo, valor, categoria, moeda)
     try {
         if (anexar != null) {
             anexarComprovante(gastoId, anexar.bytes, anexar.mime)
@@ -376,6 +377,7 @@ class RepositorioViagens(
             syncError = erroCiclo,
             podeTerSidoCriadoNoServidor = ciclo.podeTerSidoCriadoNoServidor,
             dias = dias,
+            moeda = ciclo.moeda,
         )
     }
 
@@ -388,6 +390,8 @@ class RepositorioViagens(
         comprovanteUrl = comprovanteUrl,
         ponteiroDoComprovante = comprovanteDataCriptografado,
         moedaOriginal = moedaOriginal,
+        valorOriginal = valorOriginal,
+        cotacao = cotacao,
     )
 
     // MARK: Atualizar (leitura do resumo)

@@ -317,6 +317,25 @@ telas). Aí o Claude escreve a especificação do Android com o que o iOS realme
 - Testes: `MoedaSyncTest` (os casos do `MoedaSyncTests` do iOS) e os corpos reais em `SyncApiNetworkManagerTest`.
 - Falta a parte de tela e cotação (o resto da 9e).
 
+**Feito em 15/12 (telas e cotação, gêmea do `RascunhoGasto`/`MoedaNaTela` do iPhone):**
+
+- Rede: `network/CotacaoApi.kt` (`GET /cotacao/{moeda}`, só código de 3 letras maiúsculas no caminho); o `NetworkManager`
+  implementa e o `AuthService` expõe em `apiDeCotacao`.
+- Textos: `services/MoedaNaTela.kt` (leitura da cotação digitada com até 6 casas, "6,21", "€ 12,50 a 6,21", aviso "sem IOF") e a
+  `GuardaDeCotacoes` (última cotação usada por moeda, em `SharedPreferences` "moeda", apagada junto com as outras ao sair).
+- Viagem: campo "Moeda da viagem" (padrão Real) ao criar e editar; só escolhe a moeda que vem marcada ao lançar.
+- Lançar/editar: seletor de moeda no lugar do "R$"; linha "Cotação 6,21 · = R$ 77,63" com o apoio do iPhone. A sugestão chega uma vez
+  ao abrir e a cada troca de moeda; falha usa a última cotação ou deixa o campo vazio, sem erro. Cotação digitada não é trocada
+  pela sugestão atrasada. Salvar desligado sem cotação. Editar abre com a cotação guardada e não busca; edição só do título mantém
+  o valor em reais guardado (o servidor aceita 1 centavo de diferença). Trocar para Real salva `MoedaDoGasto.Reais` (limpa os três).
+- Diária, faixa "Hoje ainda sobra" e teto de valor usam sempre o valor em reais.
+- Linha do gasto e detalhe: "R$ 77,63" e, menor, "€ 12,50 a 6,21" (também na frase do TalkBack da linha).
+- Diferença consciente do iPhone: no Real, o TalkBack do valor diz "Valor em reais" (o iPhone diz "Valor em real"); nas outras
+  moedas é igual ("Valor em euro").
+- Testes: `LancarEmMoedaViewModelTest` (com a `CotacaoApi` falsa), `MoedaNaTelaTest`, `MoedaDaViagemViewModelTest` e
+  `ConfirmarGastoMoedaViewTest`.
+- Fica de fora (não pedido): o relatório continua o do servidor; o "Lançar de novo" (ainda não feito) terá de copiar a moeda.
+
 ---
 
 ## 7. Testes: tabela iOS → Android

@@ -23,6 +23,7 @@ import br.com.softspend.app.services.ComprasAguardandoViagem
 import br.com.softspend.app.services.Consentimento
 import br.com.softspend.app.services.ConsentimentoSalvo
 import br.com.softspend.app.services.FotoDoServidor
+import br.com.softspend.app.services.GuardaDeCotacoes
 import br.com.softspend.app.services.GuardaTema
 import br.com.softspend.app.services.LeituraComprovante
 import br.com.softspend.app.services.NotaFiscal
@@ -299,8 +300,13 @@ class ContainerDoApp(
             },
             baixarMiniatura = { url -> FotoDoServidor.baixar(clienteFotos, url)?.let { NotaFiscal.decodificar(it) } },
             trabalho = Dispatchers.IO,
+            cotacaoApi = authService.apiDeCotacao,
+            guardaCotacoes = guardaCotacoes,
         )
     }
+
+    /** A última cotação usada em cada moeda (o `UserDefaults` do iOS). */
+    private val guardaCotacoes by lazy { GuardaDeCotacoes(contexto) }
 
     /**
      * O Detalhe com o comprovante (fase 5c, §8.4): a nota local abre pela

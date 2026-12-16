@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material.icons.outlined.Photo
 import androidx.compose.material.icons.outlined.PhotoCamera
@@ -75,11 +77,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.softspend.app.componentes.BotaoPrincipalCarregando
 import br.com.softspend.app.componentes.CampoFormulario
+import br.com.softspend.app.componentes.MenuDeMoedas
 import br.com.softspend.app.componentes.cor
 import br.com.softspend.app.componentes.icone
 import br.com.softspend.app.componentes.larguraLegivel
 import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.FaixaDiaria
+import br.com.softspend.app.models.RascunhoGasto
+import br.com.softspend.app.services.GastoEmMoeda
+import br.com.softspend.app.services.MoedaNaTela
 import br.com.softspend.app.models.ResultadoComprovante
 import br.com.softspend.app.models.diaComSemana
 import br.com.softspend.app.models.diaPorExtenso
@@ -112,6 +118,40 @@ internal fun rotuloMiniatura(estado: EstadoLancarGasto): String =
 /** Rótulo do TalkBack do campo "Data": "Data, 23 de julho" (sem dia: "Data, não escolhida"). */
 internal fun rotuloCampoData(estado: EstadoLancarGasto): String =
     "Data, ${estado.diaEscolhido?.let { diaPorExtenso(it.data) } ?: "não escolhida"}"
+
+/** A moeda do rascunho na lista do [GastoEmMoeda] (Real quando fora dela). */
+private fun moedaDoRascunho(estado: EstadoLancarGasto): GastoEmMoeda.Moeda? = GastoEmMoeda.moeda(estado.rascunho.moeda)
+
+/** Rótulo do TalkBack do valor: "Valor em reais" / "Valor em euro". */
+internal fun rotuloCampoValor(estado: EstadoLancarGasto): String =
+    if (estado.rascunho.emReais) "Valor em reais" else "Valor em ${moedaDoRascunho(estado)?.nome?.lowercase() ?: "reais"}"
+
+/** Rótulo do TalkBack do seletor de moeda: "Moeda, Euro". */
+internal fun rotuloSeletorMoeda(estado: EstadoLancarGasto): String = "Moeda, ${moedaDoRascunho(estado)?.nome ?: "Real"}"
+
+/** Rótulo do TalkBack do campo da cotação: "Cotação, reais por 1 euro". */
+internal fun rotuloCampoCotacao(estado: EstadoLancarGasto): String =
+    "Cotação, reais por 1 ${moedaDoRascunho(estado)?.nome?.lowercase() ?: "unidade"}"
+
+/** "· = R$ 77,63" ao lado da cotação; `null` sem cotação válida. */
+internal fun textoConvertido(estado: EstadoLancarGasto): String? =
+    if (estado.rascunho.cotacao != null) "· = ${formatarBRL(estado.rascunho.valor)}" else null
+
+/**
+ * O apoio embaixo da cotação (o `textoApoioCotacao` do iOS): buscando,
+ * faltando, a última usada ou o aviso de que a cotação não tem IOF.
+ */
+internal fun textoApoioCotacao(estado: EstadoLancarGasto): String {
+    val r = estado.rascunho
+    if (estado.buscandoCotacao && r.cotacaoTexto.isEmpty()) {
+        return "Buscando a cotação do dia. ${MoedaNaTela.AVISO_COTACAO}"
+    }
+    if (r.faltaCotacao) return "Digite a cotação (reais por 1 ${moedaDoRascunho(estado)?.simbolo.orEmpty()}) para salvar."
+    if (r.origemCotacao == RascunhoGasto.OrigemCotacao.ULTIMA_USADA) {
+        return "Última cotação que você usou nesta moeda; ajuste se quiser."
+    }
+    return MoedaNaTela.AVISO_COTACAO
+}
 
 /** A câmera de verdade (CameraX); os testes trocam por uma falsa. */
 typealias TelaDaCamera = @Composable (aoFechar: () -> Unit, aoEscolher: (ResultadoComprovante) -> Unit) -> Unit
@@ -211,11 +251,14 @@ fun ConfirmarGastoView(
                 Cabecalho(
                     estado,
                     aoMudarValor = { vm.mudarValor(it) },
+                    aoTrocarMoeda = { vm.trocarMoeda(it) },
                     aoTocarMiniatura = {
                         foco.clearFocus()
                         if (estado.temComprovante) opcoes = true else adicionando = true
                     },
                 )
+
+                if (!rascunho.emReais) LinhaCotacao(estado, aoMudar = { vm.mudarCotacao(it) })
 
                 rascunho.erroValor?.let { TextoAlerta(it) }
                 rascunho.aviso?.let { TextoAlerta(it) }
@@ -323,9 +366,17 @@ private fun BarraVoltar(rotulo: String, aoVoltar: () -> Unit) {
     }
 }
 
-/** Miniatura do comprovante, o status (com a leitura) e o valor grande com "R$". */
+/** Acima disto o símbolo grande da moeda e o valor não cabem lado a lado: passam para coluna. */
+private const val ESCALA_VALOR_EM_COLUNA = 1.3f
+
+/** Miniatura do comprovante, o status (com a leitura) e o valor grande com o seletor de moeda. */
 @Composable
-private fun Cabecalho(estado: EstadoLancarGasto, aoMudarValor: (String) -> Unit, aoTocarMiniatura: () -> Unit) {
+private fun Cabecalho(
+    estado: EstadoLancarGasto,
+    aoMudarValor: (String) -> Unit,
+    aoTrocarMoeda: (String) -> Unit,
+    aoTocarMiniatura: () -> Unit,
+) {
     val escala = LocalDensity.current.fontScale
     val tamanhoValor = (38 * escala).sp
     Row(
@@ -350,31 +401,144 @@ private fun Cabecalho(estado: EstadoLancarGasto, aoMudarValor: (String) -> Unit,
                 }
                 Text(textoStatusLancar(estado), fontSize = 15.sp, color = coresTema.textoFraco)
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val estilo = TextStyle(fontSize = tamanhoValor, fontWeight = FontWeight.Bold, color = coresTema.texto)
-                Text("R$", style = estilo, maxLines = 1, modifier = Modifier.clearAndSetSemantics { })
-                BasicTextField(
-                    value = estado.rascunho.valorTexto,
-                    onValueChange = aoMudarValor,
-                    singleLine = true,
-                    textStyle = estilo,
-                    cursorBrush = SolidColor(coresTema.marcaTexto),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
-                    decorationBox = { campo ->
-                        Box(contentAlignment = Alignment.CenterStart) {
-                            if (estado.rascunho.valorTexto.isEmpty()) {
-                                Text("0,00", style = estilo.copy(color = coresTema.textoFraco), maxLines = 1)
-                            }
-                            campo()
-                        }
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .semantics { contentDescription = "Valor em reais" },
-                )
+            val estilo = TextStyle(fontSize = tamanhoValor, fontWeight = FontWeight.Bold, color = coresTema.texto)
+            if (escala > ESCALA_VALOR_EM_COLUNA) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxWidth()) {
+                    SeletorMoeda(estado, estilo, aoTrocarMoeda)
+                    CampoValor(estado, estilo, aoMudarValor, modifier = Modifier.fillMaxWidth())
+                }
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SeletorMoeda(estado, estilo, aoTrocarMoeda)
+                    CampoValor(estado, estilo, aoMudarValor, modifier = Modifier.weight(1f))
+                }
             }
         }
+    }
+}
+
+/** O valor grande editável do cabeçalho. */
+@Composable
+private fun CampoValor(
+    estado: EstadoLancarGasto,
+    estilo: TextStyle,
+    aoMudarValor: (String) -> Unit,
+    modifier: Modifier,
+) {
+    BasicTextField(
+        value = estado.rascunho.valorTexto,
+        onValueChange = aoMudarValor,
+        singleLine = true,
+        textStyle = estilo,
+        cursorBrush = SolidColor(coresTema.marcaTexto),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+        decorationBox = { campo ->
+            Box(contentAlignment = Alignment.CenterStart) {
+                if (estado.rascunho.valorTexto.isEmpty()) {
+                    Text("0,00", style = estilo.copy(color = coresTema.textoFraco), maxLines = 1)
+                }
+                campo()
+            }
+        },
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .semantics { contentDescription = rotuloCampoValor(estado) },
+    )
+}
+
+/**
+ * O símbolo da moeda com o menu das moedas (vem marcada a da viagem; o Real
+ * fica sempre no topo). O TalkBack ouve "Moeda, Euro" e "lançar em outra moeda".
+ */
+@Composable
+private fun SeletorMoeda(estado: EstadoLancarGasto, estilo: TextStyle, aoTrocar: (String) -> Unit) {
+    var aberto by remember { mutableStateOf(false) }
+    val rotulo = rotuloSeletorMoeda(estado)
+    Box {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .clickable(role = Role.Button, onClickLabel = "lançar em outra moeda", enabled = !estado.rascunho.salvando) {
+                    aberto = true
+                }
+                .semantics(mergeDescendants = true) { contentDescription = rotulo },
+        ) {
+            Text(
+                moedaDoRascunho(estado)?.simbolo ?: "R$",
+                style = estilo,
+                maxLines = 1,
+                modifier = Modifier.clearAndSetSemantics { },
+            )
+            Icon(
+                Icons.Filled.KeyboardArrowDown,
+                contentDescription = null,
+                tint = coresTema.textoFraco,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        MenuDeMoedas(aberto = aberto, moedaAtual = estado.rascunho.moeda, aoEscolher = aoTrocar, aoFechar = { aberto = false })
+    }
+}
+
+/**
+ * "Cotação 6,21 · = R$ 77,63" (a `linhaCotacao` do iOS): a cotação é
+ * editável com um toque; abaixo, o aviso de que ela não tem IOF. A busca
+ * nunca mostra erro: sem sugestão, o campo fica vazio e o Salvar espera.
+ */
+@Composable
+private fun LinhaCotacao(estado: EstadoLancarGasto, aoMudar: (String) -> Unit) {
+    val estilo = TextStyle(fontSize = 17.sp, color = coresTema.marcaTexto)
+    val r = estado.rascunho
+    Column(
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(Raio.lista))
+            .background(coresTema.superficie)
+            .padding(horizontal = Espaco.g, vertical = Espaco.m),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Cotação", fontSize = 17.sp, color = coresTema.textoFraco, modifier = Modifier.clearAndSetSemantics { })
+            BasicTextField(
+                value = r.cotacaoTexto,
+                onValueChange = aoMudar,
+                singleLine = true,
+                textStyle = estilo,
+                cursorBrush = SolidColor(coresTema.marcaTexto),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                decorationBox = { campo ->
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (r.cotacaoTexto.isEmpty()) {
+                            Text("0,00", style = estilo.copy(color = coresTema.textoFraco), maxLines = 1)
+                        }
+                        campo()
+                    }
+                },
+                modifier = Modifier
+                    .widthIn(min = 64.dp, max = 160.dp)
+                    .heightIn(min = 48.dp)
+                    .semantics { contentDescription = rotuloCampoCotacao(estado) },
+            )
+            if (estado.buscandoCotacao) {
+                CircularProgressIndicator(
+                    color = coresTema.textoFraco,
+                    strokeWidth = 1.5.dp,
+                    modifier = Modifier.size(12.dp),
+                )
+            }
+            textoConvertido(estado)?.let {
+                Text(it, fontSize = 17.sp, color = coresTema.texto, maxLines = 1)
+            }
+        }
+        // Região ao vivo (educada): "Buscando…", "Digite a cotação…" e "Última cotação…" são anunciados.
+        Text(
+            textoApoioCotacao(estado),
+            fontSize = 13.sp,
+            color = coresTema.textoFraco,
+            modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+        )
     }
 }
 

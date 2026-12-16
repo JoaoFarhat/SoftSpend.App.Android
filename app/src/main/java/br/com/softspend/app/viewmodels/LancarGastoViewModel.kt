@@ -10,6 +10,13 @@ import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.Dia
 import br.com.softspend.app.models.FaixaDiaria
 import br.com.softspend.app.models.Gasto
+import br.com.softspend.app.models.MoedaDoGasto
+import br.com.softspend.app.network.CotacaoApi
+import br.com.softspend.app.services.GastoEmMoeda
+import br.com.softspend.app.services.GuardaDeCotacoesEmMemoria
+import br.com.softspend.app.services.GuardaValoresDeTexto
+import br.com.softspend.app.services.MoedaNaTela
+import java.math.BigDecimal
 import br.com.softspend.app.models.RascunhoGasto
 import br.com.softspend.app.models.ResultadoComprovante
 import br.com.softspend.app.models.Viagem
@@ -111,6 +118,8 @@ data class EstadoLancarGasto(
     val preparandoNota: Boolean = false,
     /** A foto anexada pelo Confirmar espera a resposta do consentimento (folha). */
     val perguntandoConsentimento: Boolean = false,
+    /** A sugestão da cotação está a caminho (o indicador pequeno da linha "Cotação"). */
+    val buscandoCotacao: Boolean = false,
 ) {
     val editando: Boolean get() = rascunho.editando
 
@@ -159,6 +168,10 @@ class LancarGastoViewModel(
     private val codificar: (Bitmap) -> ByteArray? = { NotaFiscal.codificar(it) },
     /** Onde roda o que é pesado ao salvar com nota (codificar, cifrar e gravar o arquivo). */
     private val trabalho: CoroutineDispatcher = Dispatchers.Default,
+    /** A cotação sugerida (`GET /cotacao/{moeda}`); `null` = sem busca (vale a última usada). */
+    private val cotacaoApi: CotacaoApi? = null,
+    /** Onde fica a última cotação usada em cada moeda. */
+    private val guardaCotacoes: GuardaValoresDeTexto = GuardaDeCotacoesEmMemoria(),
 ) : ViewModel() {
 
     private val cicloId: UUID? = uuid(salvo.get<String>(ARG_CICLO_ID))
@@ -180,6 +193,15 @@ class LancarGastoViewModel(
 
     /** O anexo esperando a resposta do consentimento em folha. */
     private var aguardandoConsentimento: AnexoPendente? = null
+
+    /** O processo morto deixou um rascunho: a moeda dele vale, não a da viagem. */
+    private val restaurado: Boolean = salvo.contains(K_TITULO)
+
+    /** A busca da cotação sugerida em andamento: cancelada ao trocar de moeda e ao salvar. */
+    private var buscaCotacao: Job? = null
+
+    /** A primeira busca da sugestão (ao abrir) já foi pedida. */
+    private var pediuSugestaoInicial = false
 
     private val _estado = MutableStateFlow(
         EstadoLancarGasto(
@@ -225,6 +247,61 @@ class LancarGastoViewModel(
     fun mudarValor(texto: String) = editar { it.comValor(texto) }
     fun escolherCategoria(categoria: Categoria) = editar { it.comCategoria(categoria) }
     fun escolherDia(diaId: UUID) = editar { it.copy(diaId = diaId) }
+
+    // MARK: Moeda e cotação
+
+    /**
+     * O seletor de moeda ao lado do valor. Real limpa a cotação (o gasto salva
+     * sem os três campos); outra moeda zera a cotação e busca a sugestão.
+     */
+    fun trocarMoeda(codigo: String) {
+        val atual = _estado.value.rascunho
+        if (atual.salvando || MoedaNaTela.codigoValido(codigo) == atual.moeda) return
+        pararBuscaCotacao()
+        editar { it.trocarMoeda(codigo) }
+        prepararCotacao()
+    }
+
+    /** Cotação digitada: fica fixa, a sugestão que chegar depois não a troca. */
+    fun mudarCotacao(texto: String) = editar { it.editarCotacao(texto) }
+
+    /**
+     * Em outra moeda, sem cotação fixada nem busca em andamento e com o campo
+     * vazio, pede a sugestão ao servidor. Na edição a cotação guardada já está
+     * fixada e nada é buscado.
+     */
+    private fun prepararCotacao() {
+        val rascunho = _estado.value.rascunho
+        if (!rascunho.precisaDeSugestao || buscaCotacao?.isActive == true) return
+        val moeda = rascunho.moeda
+        _estado.update { it.copy(buscandoCotacao = true) }
+        buscaCotacao = viewModelScope.launch {
+            val resposta = try {
+                cotacaoApi?.cotacao(moeda)?.cotacao
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Nunca mostra erro: o lançamento não trava por causa da busca.
+                Log.i(TAG, "cotação sugerida indisponível ($moeda): ${e::class.simpleName}")
+                null
+            }
+            val sugestao = resposta?.takeIf { it > BigDecimal.ZERO }
+            if (!isActive) return@launch
+            val ultima = if (sugestao == null) GastoEmMoeda.ultimaCotacao(moeda, guardaCotacoes) else null
+            _estado.update { it.copy(buscandoCotacao = false) }
+            val atual = _estado.value.rascunho
+            if (!atual.salvando) {
+                val novo = atual.receberSugestao(moeda, sugestao, ultima)
+                if (novo != atual) mudarRascunho(novo)
+            }
+        }
+    }
+
+    private fun pararBuscaCotacao() {
+        buscaCotacao?.cancel()
+        buscaCotacao = null
+        _estado.update { it.copy(buscandoCotacao = false) }
+    }
 
     // MARK: Etapas (o `LancarGastoView` do iOS)
 
@@ -335,23 +412,34 @@ class LancarGastoViewModel(
     fun salvar() {
         val atual = _estado.value
         if (atual.preparandoNota) return
+        // Outra moeda sem cotação nunca grava (nada de cotação vazia ou zero):
+        // o `podeSalvar` já barra.
+        val moeda = atual.rascunho.moedaDoGasto ?: return
         val pronto = atual.rascunho.iniciarSalvamento() ?: return
         cancelarLeitura()
+        // A sugestão que ainda estiver a caminho não troca o que foi salvo.
+        pararBuscaCotacao()
         mudarRascunho(pronto)
         val diaId = pronto.diaId ?: return
         val titulo = pronto.titulo.trim()
         val valor = pronto.valor
         val nota = atual.nota
         val removerSalva = atual.removerNotaSalva
+        val emOutraMoeda = moeda as? MoedaDoGasto.Definir
         viewModelScope.launch {
             try {
                 val id = pronto.gastoId
                 if (nota == null && !removerSalva) {
                     // Sem mudança de nota: o caminho da fase 4, sem trocar de thread.
                     if (id != null) {
-                        repositorio.editarGasto(id, diaId, titulo, valor, pronto.categoria)
+                        repositorio.editarGasto(id, diaId, titulo, valor, pronto.categoria, moeda)
                     } else {
-                        repositorio.criarGasto(diaId, titulo, valor, pronto.categoria)
+                        repositorio.criarGasto(
+                            diaId, titulo, valor, pronto.categoria,
+                            moedaOriginal = emOutraMoeda?.moeda,
+                            valorOriginal = emOutraMoeda?.valor,
+                            cotacao = emOutraMoeda?.cotacao,
+                        )
                     }
                 } else {
                     // Codificar, cifrar e gravar a nota é pesado: fora da thread principal.
@@ -360,12 +448,23 @@ class LancarGastoViewModel(
                         if (id != null) {
                             repositorio.editarGastoComComprovante(
                                 id, diaId, titulo, valor, pronto.categoria, anexar = anexo, remover = removerSalva,
+                                moeda = moeda,
                             )
                         } else {
-                            repositorio.criarGasto(diaId, titulo, valor, pronto.categoria, anexo)
+                            repositorio.criarGasto(
+                                diaId, titulo, valor, pronto.categoria, anexo,
+                                moedaOriginal = emOutraMoeda?.moeda,
+                                valorOriginal = emOutraMoeda?.valor,
+                                cotacao = emOutraMoeda?.cotacao,
+                            )
                         }
                     }
                 }
+            } catch (e: FalhaComprovante) {
+                // A edição foi salva (com a moeda): a cotação já conta como usada.
+                lembrarCotacao(emOutraMoeda)
+                mudarRascunho(_estado.value.rascunho.copy(salvando = false, aviso = fraseDaFalha(e)))
+                return@launch
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -373,6 +472,7 @@ class LancarGastoViewModel(
                 mudarRascunho(_estado.value.rascunho.copy(salvando = false, aviso = fraseDaFalha(e)))
                 return@launch
             }
+            lembrarCotacao(emOutraMoeda)
             limparSalvo()
             avisarSeForDeHoje(diaId)
             _estado.update { it.copy(rascunho = it.rascunho.copy(salvando = false), concluido = true) }
@@ -527,7 +627,12 @@ class LancarGastoViewModel(
                 val doBanco = RascunhoGasto.editando(gasto, dia.data)
                 // Processo morto: volta o que foi digitado, com os originais do banco.
                 rascunho = if (salvo.contains(K_TITULO)) {
-                    rascunho.copy(gastoId = gasto.id, valorOriginal = doBanco.valorOriginal, dataOriginal = doBanco.dataOriginal)
+                    rascunho.copy(
+                        gastoId = gasto.id,
+                        valorOriginal = doBanco.valorOriginal,
+                        dataOriginal = doBanco.dataOriginal,
+                        moedaGuardada = doBanco.moedaGuardada,
+                    )
                 } else {
                     doBanco
                 }
@@ -549,6 +654,9 @@ class LancarGastoViewModel(
                 }
                 rascunho = rascunho.copy(diaId = diaPadrao?.id)
             }
+            // A moeda que vem marcada é a da viagem (padrão Real); o rascunho
+            // que o processo morto deixou já tem a dele.
+            if (!restaurado) rascunho = rascunho.trocarMoeda(viagem.moeda)
             iniciado = true
         }
         if (rascunho != _estado.value.rascunho) guardar(rascunho)
@@ -564,6 +672,18 @@ class LancarGastoViewModel(
                 ),
             )
         }
+        // Gasto novo em outra moeda: pede a sugestão (na edição a cotação guardada já está fixada).
+        // Uma vez só, como o `.task` da tela do iOS: a viagem que muda depois não busca de novo.
+        if (iniciado && !pediuSugestaoInicial) {
+            pediuSugestaoInicial = true
+            prepararCotacao()
+        }
+    }
+
+    /** Guarda a cotação do gasto salvo como "última usada" da moeda: é a que a próxima busca usa quando o servidor não responde. */
+    private fun lembrarCotacao(moeda: MoedaDoGasto.Definir?) {
+        moeda ?: return
+        GastoEmMoeda.gravarUltimaCotacao(moeda.cotacao, moeda.moeda, guardaCotacoes)
     }
 
     /**
@@ -623,10 +743,19 @@ class LancarGastoViewModel(
         salvo[K_CATEGORIA] = r.categoria.name
         salvo[K_DIA] = r.diaId?.toString()
         salvo[K_EDITADOS] = r.camposEditados.joinToString(",") { it.name }
+        salvo[K_MOEDA] = r.moeda
+        salvo[K_COTACAO] = r.cotacaoTexto
+        salvo[K_COTACAO_FIXADA] = r.cotacaoFixada
+        salvo[K_ORIGEM_COTACAO] = r.origemCotacao?.name
     }
 
     private fun limparSalvo() {
-        for (k in listOf(K_TITULO, K_VALOR, K_CATEGORIA, K_DIA, K_EDITADOS, K_ETAPA)) salvo.remove<Any>(k)
+        for (k in listOf(
+            K_TITULO, K_VALOR, K_CATEGORIA, K_DIA, K_EDITADOS, K_ETAPA,
+            K_MOEDA, K_COTACAO, K_COTACAO_FIXADA, K_ORIGEM_COTACAO,
+        )) {
+            salvo.remove<Any>(k)
+        }
     }
 
     /** O rascunho que o processo morto deixou; `null` se não há. */
@@ -642,6 +771,11 @@ class LancarGastoViewModel(
             camposEditados = salvo.get<String>(K_EDITADOS).orEmpty().split(",")
                 .mapNotNull { n -> RascunhoGasto.Campo.entries.firstOrNull { it.name == n } }
                 .toSet(),
+            moeda = MoedaNaTela.codigoValido(salvo.get<String>(K_MOEDA)),
+            cotacaoTexto = salvo.get<String>(K_COTACAO).orEmpty(),
+            cotacaoFixada = salvo.get<Boolean>(K_COTACAO_FIXADA) == true,
+            origemCotacao = salvo.get<String>(K_ORIGEM_COTACAO)
+                ?.let { n -> RascunhoGasto.OrigemCotacao.entries.firstOrNull { it.name == n } },
         )
     }
 
@@ -664,6 +798,10 @@ class LancarGastoViewModel(
         private const val K_DIA = "rascunho_dia"
         private const val K_EDITADOS = "rascunho_editados"
         private const val K_ETAPA = "lancar_etapa"
+        private const val K_MOEDA = "rascunho_moeda"
+        private const val K_COTACAO = "rascunho_cotacao"
+        private const val K_COTACAO_FIXADA = "rascunho_cotacao_fixada"
+        private const val K_ORIGEM_COTACAO = "rascunho_origem_cotacao"
 
         private fun uuid(texto: String?): UUID? = texto?.let { runCatching { UUID.fromString(it) }.getOrNull() }
 

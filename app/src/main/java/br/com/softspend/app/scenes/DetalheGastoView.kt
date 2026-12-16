@@ -264,6 +264,10 @@ private fun Conteudo(
                 modifier = Modifier.semantics { heading() },
             )
             ValorMonetario(item.gasto.valor, destaque = true, cor = coresTema.texto)
+            // Gasto em outra moeda: o valor original e a cotação guardada, menor ("€ 12,50 a 6,21").
+            item.gasto.textoConversao?.let { conversao ->
+                Text(conversao, fontSize = 15.sp, color = coresTema.textoFraco)
+            }
         }
 
         val forma = RoundedCornerShape(Raio.lista)

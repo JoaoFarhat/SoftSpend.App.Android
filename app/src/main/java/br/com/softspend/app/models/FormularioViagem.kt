@@ -1,6 +1,7 @@
 package br.com.softspend.app.models
 
 import br.com.softspend.app.services.LimiteValor
+import br.com.softspend.app.services.MoedaNaTela
 import br.com.softspend.app.tema.formatarValorSemSimbolo
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -64,6 +65,12 @@ data class FormularioViagem(
      */
     val idaOriginal: LocalDate? = null,
     val voltaOriginal: LocalDate? = null,
+    /**
+     * "Moeda da viagem" (ISO 4217, padrão Real): só a moeda que vem marcada ao
+     * lançar um gasto. Total e diária seguem em reais; trocar não mexe nos
+     * gastos já lançados.
+     */
+    val moeda: String = MoedaNaTela.REAL,
 ) {
     enum class Campo { TOTAL, DIARIA }
 
@@ -157,6 +164,9 @@ data class FormularioViagem(
 
     fun mudarVolta(data: LocalDate): FormularioViagem = copy(volta = data).datasMudaram()
 
+    /** Escolhe a moeda da viagem; código fora da lista vira Real. */
+    fun escolherMoeda(codigo: String): FormularioViagem = copy(moeda = MoedaNaTela.codigoValido(codigo))
+
     /** Reescreve os dois campos no formato "2.700,00" (ao sair do campo). */
     fun formatarCampos(): FormularioViagem = copy(
         totalTexto = total?.let { formatarValorSemSimbolo(it) } ?: totalTexto,
@@ -217,10 +227,12 @@ data class FormularioViagem(
             total: BigDecimal? = null,
             destino: String = "",
             datasOriginais: Pair<LocalDate, LocalDate>? = null,
+            moeda: String = MoedaNaTela.REAL,
         ): FormularioViagem {
             val base = FormularioViagem(
                 destino = destino, ida = ida, volta = volta, hoje = hoje,
                 idaOriginal = datasOriginais?.first, voltaOriginal = datasOriginais?.second,
+                moeda = MoedaNaTela.codigoValido(moeda),
             )
             if (total == null || total.signum() <= 0) return base
             return base.copy(
