@@ -387,6 +387,7 @@ class RepositorioViagens(
             (comprovanteDataCriptografado == null && comprovanteUrl?.contains(".pdf") == true),
         comprovanteUrl = comprovanteUrl,
         ponteiroDoComprovante = comprovanteDataCriptografado,
+        moedaOriginal = moedaOriginal,
     )
 
     // MARK: Atualizar (leitura do resumo)

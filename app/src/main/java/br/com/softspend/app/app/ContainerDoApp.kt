@@ -309,6 +309,7 @@ class ContainerDoApp(
             abrirArquivo = { uri -> withContext(Dispatchers.IO) { NotaFiscal.abrir(resolvedor, uri) } },
             baixarFoto = { url -> FotoDoServidor.baixar(clienteFotos, url) },
             trabalho = Dispatchers.IO,
+            relogio = relogio,
         )
     }
 
