@@ -387,6 +387,7 @@ class RepositorioViagens(
             (comprovanteDataCriptografado == null && comprovanteUrl?.contains(".pdf") == true),
         comprovanteUrl = comprovanteUrl,
         ponteiroDoComprovante = comprovanteDataCriptografado,
+        moedaOriginal = moedaOriginal,
     )
 
     // MARK: Atualizar (leitura do resumo)
@@ -657,7 +658,10 @@ class RepositorioViagens(
     /** Grava uma página e, se foi a última de uma leitura sem buraco, apaga os sumidos. */
     private suspend fun registrarPaginaDeCiclos(pagina: List<CicloResponse>, antesDe: Long?, userId: String) {
         val ids = pagina.mapNotNull { it.id }
-        for (resp in pagina) salvarOuAtualizarCiclo(resp, userId)
+        for (resp in pagina) {
+            val ciclo = salvarOuAtualizarCiclo(resp, userId)
+            gravarDiasDoResumo(resp, ciclo, userId)
+        }
         val leitura = leituraDeCiclos
         if (leitura == null || leitura.antesDe != antesDe) { leituraDeCiclos = null; return }
         leitura.vistos.addAll(ids)
@@ -665,6 +669,23 @@ class RepositorioViagens(
         if (pagina.size >= LIMITE_VIAGENS) return
         leituraDeCiclos = null
         removerCiclosSumidos(leitura.candidatos, leitura.vistos, userId)
+    }
+
+    /**
+     * Os dias e gastos que já vêm na lista (o `CicloSoftex(from:)` do iOS):
+     * sem eles, a viagem recém-chegada ao aparelho não tem datas e o
+     * `intervaloDoPeriodo` tiraria o ano do `criadoEm` (a hora da instalação).
+     * Só para a viagem sem nenhum dia no aparelho (vivo ou apagado) e sem
+     * alteração local; a que já tem dias segue com o `abrirViagem`
+     * reconciliando. Nada é apagado aqui.
+     */
+    private suspend fun gravarDiasDoResumo(resp: CicloResponse, ciclo: CicloSoftex, userId: String) {
+        val dias = resp.dias
+        if (dias.isNullOrEmpty()) return
+        if (temAlteracaoLocal(ciclo.syncStatus, ciclo.deletadoEm)) return
+        if (diaDao.listarDaViagem(ciclo.id, userId).isNotEmpty()) return
+        val contexto = carregarContextoDaViagem(ciclo, userId, dias)
+        for (dia in dias) salvarOuAtualizarDia(dia, ciclo, userId, contexto)
     }
 
     private suspend fun removerCiclosSumidos(candidatos: Set<Long>, vistos: Set<Long>, userId: String) {

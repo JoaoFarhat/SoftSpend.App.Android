@@ -187,8 +187,17 @@ class InicioViewModel(
     /** "Descartar" confirmado: sai da fila; a tela fecha a folha quando a fila esvazia. */
     fun descartar(compra: CompraAguardandoViagem) {
         viewModelScope.launch {
-            fila?.let { f ->
-                withContext(despachanteIO) { f.remover(compra.id) }
+            try {
+                val removeu = fila?.let { f ->
+                    withContext(despachanteIO) { f.remover(compra.id) }
+                } ?: true
+                if (!removeu) {
+                    _estado.update { it.copy(erro = ERRO_AO_DESCARTAR) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _estado.update { it.copy(erro = ERRO_AO_DESCARTAR) }
             }
             relerEPublicarFila()
         }
@@ -272,6 +281,10 @@ class InicioViewModel(
         val ERRO_AO_LER_VIAGENS = MensagemDeErro(
             titulo = "Não deu certo",
             mensagem = "Não foi possível ler suas viagens agora. Tente de novo.",
+        )
+        val ERRO_AO_DESCARTAR = MensagemDeErro(
+            titulo = "Não deu certo",
+            mensagem = "Não foi possível descartar esta compra. Tente de novo.",
         )
     }
 }

@@ -107,6 +107,9 @@ class InicioViewModelTest {
         private val trava = Any()
         private val chamadas = Collections.synchronizedList(mutableListOf<ChamadaDaFila>())
 
+        @Volatile var resultadoDaRemocao = true
+        @Volatile var erroAoRemover: Exception? = null
+
         private fun registrar(metodo: String) {
             chamadas.add(ChamadaDaFila(metodo, Looper.myLooper() == Looper.getMainLooper()))
         }
@@ -123,6 +126,8 @@ class InicioViewModelTest {
 
         override fun remover(id: UUID): Boolean {
             registrar("remover")
+            erroAoRemover?.let { throw it }
+            if (!resultadoDaRemocao) return false
             synchronized(trava) { compras.removeAll { item -> item.id == id } }
             return true
         }
@@ -399,10 +404,61 @@ class InicioViewModelTest {
                     fila.quantidade() == 0 &&
                     vm.estado.value.comprasFila.isEmpty()
             }
+            assertNull(vm.estado.value.erro)
             assertFalse("a fila foi chamada na thread principal", fila.algumaNaPrincipal())
         } finally {
             io.close()
         }
+    }
+
+    @Test fun descartarSemConseguirRemoverMostraErroEMantemACompra() {
+        val compra = compraDaFila()
+        val fila = FilaFalsa(listOf(compra)).apply { resultadoDaRemocao = false }
+        val vm = vmComFilaFalsa(fila, dispatcher)
+        vm.abrirFila()
+        scheduler.advanceUntilIdle()
+        assertTrue(vm.estado.value.filaAberta)
+
+        vm.descartar(compra)
+        scheduler.advanceUntilIdle()
+
+        val estado = vm.estado.value
+        assertEquals(InicioViewModel.ERRO_AO_DESCARTAR, estado.erro)
+        assertEquals("Não deu certo", estado.erro?.titulo)
+        assertEquals("Não foi possível descartar esta compra. Tente de novo.", estado.erro?.mensagem)
+        assertEquals(listOf(compra), estado.comprasFila)
+        assertTrue(estado.filaAberta)
+    }
+
+    @Test fun descartarComExcecaoAoRemoverMostraErroEMantemACompra() {
+        val compra = compraDaFila()
+        val fila = FilaFalsa(listOf(compra)).apply { erroAoRemover = IOException("falha na gravação") }
+        val vm = vmComFilaFalsa(fila, dispatcher)
+        vm.abrirFila()
+        scheduler.advanceUntilIdle()
+        assertTrue(vm.estado.value.filaAberta)
+
+        vm.descartar(compra)
+        scheduler.advanceUntilIdle()
+
+        val estado = vm.estado.value
+        assertEquals(InicioViewModel.ERRO_AO_DESCARTAR, estado.erro)
+        assertEquals("Não deu certo", estado.erro?.titulo)
+        assertEquals("Não foi possível descartar esta compra. Tente de novo.", estado.erro?.mensagem)
+        assertEquals(listOf(compra), estado.comprasFila)
+        assertTrue(estado.filaAberta)
+    }
+
+    @Test fun cancelamentoAoDescartarNaoViraErro() {
+        val compra = compraDaFila()
+        val fila = FilaFalsa(listOf(compra)).apply { erroAoRemover = CancellationException("saiu da tela") }
+        val vm = vmComFilaFalsa(fila, dispatcher)
+
+        vm.descartar(compra)
+        scheduler.advanceUntilIdle()
+
+        assertNull(vm.estado.value.erro)
+        assertEquals(listOf(compra), vm.estado.value.comprasFila)
     }
 
     /** `lancar` confere e tira da fila no IO injetado, gravando o gasto como antes. */

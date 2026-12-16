@@ -10,6 +10,7 @@ import br.com.softspend.app.models.GastosDiaResponse
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.contar
+import br.com.softspend.app.models.gruposViagens
 import br.com.softspend.app.network.APIError
 import br.com.softspend.app.network.FakeListasAPI
 import java.math.BigDecimal
@@ -22,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -108,10 +110,13 @@ class RepositorioViagensTest {
             s.alterarGasto(it.id) { x -> x.copy(backendId = backendId, clientId = clientId, syncStatusRaw = SyncStatus.SYNCED.valor) }
         }
 
-    private fun cicloResp(id: Long, clientId: String? = null, titulo: String = "Do servidor", gastoTotal: String = "0"): CicloResponse =
+    private fun cicloResp(
+        id: Long, clientId: String? = null, titulo: String = "Do servidor", gastoTotal: String = "0",
+        periodo: String = "01/09 - 03/09", dias: List<DiaSoftexResponse>? = null,
+    ): CicloResponse =
         CicloResponse(
             id = id, clientId = clientId, valorTotal = BigDecimal("300"), gastoTotal = BigDecimal(gastoTotal),
-            periodo = "01/09 - 03/09", diaria = BigDecimal("100"), titulo = titulo,
+            periodo = periodo, diaria = BigDecimal("100"), titulo = titulo, dias = dias,
         )
 
     /** Resposta de servidor antigo (sem `data_local`): o `data` é a meia-noite UTC do dia. */
@@ -196,6 +201,90 @@ class RepositorioViagensTest {
         primeira.await()
         segunda.await()
         assertEquals(1, c.api.chamadasResumo.size) // a segunda viu a leitura da primeira
+    }
+
+    // endregion
+
+    // region Dias que já vêm na lista de viagens (o `CicloSoftex(from:)` do iOS)
+
+    private val fusoDoTeste: ZoneId = ZoneId.of("America/Sao_Paulo")
+
+    /** "10/03 - 12/03" de 2026: 3 dias e 2 gastos, como o `GET /usuario/ciclos/resumo` manda. */
+    private fun viagemDeMarcoResp(): CicloResponse = cicloResp(
+        70, clientId = "c-70", titulo = "Recife, PE", gastoTotal = "60", periodo = "10/03 - 12/03",
+        dias = listOf(
+            diaResp(700, clientId = "d-700", data = LocalDate.of(2026, 3, 10), gastos = listOf(
+                gastoResp(7000, clientId = "g-7000", valor = "25", diaId = 700),
+                gastoResp(7001, clientId = "g-7001", valor = "35", diaId = 700),
+            )),
+            diaResp(701, clientId = "d-701", data = LocalDate.of(2026, 3, 11), gastos = emptyList()),
+            diaResp(702, clientId = "d-702", data = LocalDate.of(2026, 3, 12)),
+        ),
+    )
+
+    @Test fun viagemNovaDaListaGravaDiasEGastosSemAbrir() = runTest {
+        c = Cenario()
+        c.api.paginasDeResumo = listOf(listOf(viagemDeMarcoResp()))
+        c.repo.atualizar()
+
+        val ciclo = c.s.ciclos().single()
+        val dias = c.s.dias()
+        assertEquals(3, dias.size)
+        assertTrue(dias.all { it.cicloId == ciclo.id && it.syncStatus == SyncStatus.SYNCED })
+        assertEquals(
+            listOf(LocalDate.of(2026, 3, 10), LocalDate.of(2026, 3, 11), LocalDate.of(2026, 3, 12)),
+            dias.map { it.data }.sorted(),
+        )
+        val gastos = c.s.gastos()
+        assertEquals(setOf(7000L, 7001L), gastos.mapNotNull { it.backendId }.toSet())
+        assertTrue(gastos.all { it.syncStatus == SyncStatus.SYNCED })
+        assertTrue(c.api.chamadasDias.isEmpty()) // não precisou do getDias
+
+        // Instalado em janeiro de 2027: o `criadoEm` da viagem é dessa data, mas
+        // com os dias no aparelho ela é de março de 2026 — "Anteriores".
+        c.s.alterarCiclo(ciclo.id) { it.copy(criadoEm = LocalDate.of(2027, 1, 10).atStartOfDay(fusoDoTeste).toInstant()) }
+        val viagem = c.repo.observarViagens().first().single()
+        val grupos = gruposViagens(listOf(viagem), agora = null, hoje = LocalDate.of(2027, 1, 15), fuso = fusoDoTeste)
+        assertEquals(listOf(viagem.id), grupos.anteriores.map { it.id })
+        assertTrue(grupos.proximas.isEmpty())
+    }
+
+    @Test fun viagemComDiaLocalPendenteNaoMudaPelaLista() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 70)
+        val local = c.s.inserirDia(ciclo.id, data = LocalDate.of(2026, 3, 10))
+        c.api.paginasDeResumo = listOf(listOf(viagemDeMarcoResp()))
+        c.repo.atualizar()
+
+        assertEquals(listOf(local.id), c.s.dias().map { it.id })
+        val atual = c.s.dia(local.id)!!
+        assertEquals(SyncStatus.PENDING, atual.syncStatus)
+        assertNull(atual.backendId)
+        assertEquals(local.clientId, atual.clientId)
+        assertTrue(c.s.gastos().isEmpty())
+        assertTrue(c.api.chamadasDias.isEmpty())
+    }
+
+    @Test fun listaSemDiasSegueComoHoje() = runTest {
+        c = Cenario()
+        c.api.paginasDeResumo = listOf(listOf(viagemDeMarcoResp().copy(dias = null)))
+        c.repo.atualizar()
+
+        assertEquals(1, c.s.ciclos().size)
+        assertTrue(c.s.dias().isEmpty())
+        assertTrue(c.s.gastos().isEmpty())
+    }
+
+    @Test fun lerAListaDuasVezesNaoDuplicaDiaNemGasto() = runTest {
+        c = Cenario()
+        c.api.paginasDeResumo = listOf(listOf(viagemDeMarcoResp()))
+        c.repo.atualizar()
+        c.repo.atualizar(forcar = true)
+
+        assertEquals(2, c.api.chamadasResumo.size)
+        assertEquals(1, c.s.ciclos().size)
+        assertEquals(3, c.s.dias().size)
+        assertEquals(2, c.s.gastos().size)
     }
 
     // endregion
