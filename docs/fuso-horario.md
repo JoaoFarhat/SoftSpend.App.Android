@@ -210,3 +210,52 @@ Os mesmos casos, com os mesmos números, no Android (`DiaDoCalendarioTest`, `Dia
 ## 7. Perguntas para o usuário
 
 Nenhuma bloqueia a tarefa.
+
+## 8. Conferência lado a lado com o iPhone (16/12)
+
+Lido: `DiaDoCalendarioTest`, `DiaDoFusoTest`, `DiaSoftexDTOTest` e `MigracaoTest` daqui; `DiaDoCalendarioTests`,
+`VetoresFusoHorarioTests` (com `Fixtures/FusoHorario/vetores-fuso-horario.json`), `CalendarioGregorianoTests` e
+`MigracaoV3Tests` do iPhone (o #295, já na main do iPhone). **Nenhum código foi alterado.**
+
+### 8.1 Cada linha da §6, nos dois lados
+
+| Caso da §6 | iPhone | Android | Igual? |
+| --- | --- | --- | --- |
+| Gasto às 23h30 em SP, Lisboa, Tóquio; mesmo instante em 3 fusos (6 linhas) | `instanteParaDia` (JSON) e `DiaDoCalendarioTests` | `DiaDoCalendarioTest` | sim, mesmos instantes e dias |
+| Viagem que cruza fuso (criada em SP, gasto em Tóquio → dia 22; dias 21–23) | `viagemQueCruzaFuso` | `viagemQueCruzaFusoPoeCadaGastoNoDiaCerto` | sim |
+| Dia no fio (`data_local` e `data` `…T00:00:00Z`) | 5 fusos, inclusive o JSON serializado | `loteMandaADataEAMeiaNoiteUtc`, 4 fusos, só o objeto | quase (8.2 itens 1 e 2) |
+| Resposta sem `data_local` (3 instantes → 21/07) | `respostaSemDataLocal` | `semDataLocalUsaAHeuristica` | sim |
+| `data_local` ilegível cai na regra do instante | sim | `dataLocalIlegivelUsaAHeuristica` | sim |
+| Regra do servidor (hora UTC ≥ 11 → dia seguinte) | 6 instantes de 20/07 e 21/07 | 6 instantes (dia 21/07), mesma regra | sim |
+| Migração preserva o dia (3 instantes → 21/07) | `migracaoPreservaODia` (regra) e `MigracaoV3Tests` (banco, 3 fusos) | `MigracaoTest` (banco, Robolectric; v1→v3 e v2→v3, idempotência) | sim |
+| Editar com as mesmas datas em outro fuso não apaga nada; encurtar apaga só o último dia | sim | `editarComAsMesmasDatas…` e `encurtarDepois…` | sim |
+| Resumo/Início/grupos iguais em qualquer fuso | `ResumoViagem` em 5 fusos | `resumoInicioEGruposIguaisEmQualquerFuso`, 4 fusos | sim |
+
+### 8.2 O que não bate
+
+1. **Não há arquivo de vetores compartilhado do lado do Android.** O iPhone lê `vetores-fuso-horario.json` (cópia da tabela
+   da §6, com "Mudou lá, muda aqui") e prova a paridade por ele. Aqui a §6 é só texto e cada caso é reescrito à mão nos
+   testes: uma linha nova ou mudada na §6 não quebra nenhum teste do Android. **Defeito do Android.** Vira tarefa (T2).
+2. **Tóquio e o texto do JSON no fio:** o iPhone confere o `data_local` e o `data` já serializados (`"data":"2026-07-21T00:00:00Z"`)
+   com o celular em 5 fusos; o Android confere o objeto em 4 e nenhum teste olha o JSON do corpo. Entra na T2.
+3. **Entradas inválidas de texto:** o iPhone rejeita também `""`, `"hoje"`, `"+026-07-21"`, `"2026-02-29"`, `" 2026-07-21"`; o
+   Android testa seis outras. O código daqui já rejeita (regex `\d{4}-\d{2}-\d{2}` + `LocalDate.of`), mas falta o teste.
+   Entra na T2.
+4. **Migração com a meia-noite do próprio aparelho (Samoa, `Pacific/Pago_Pago`, `2026-07-21T11:00:00Z`):** o `DiaCivil.migrado`
+   do iPhone olha primeiro o fuso do aparelho e dá 21/07; o `diaDeCalendario` daqui (usado nas migrações 1→2 e 2→3) só tem a
+   regra da hora UTC e dá **22/07**. O mesmo vale para os fusos de UTC−11 a UTC−12 e UTC+14. **Diferença aceita, sem tarefa
+   (decisão de 16/12):** o app Android ainda não saiu em nenhuma loja (fase 10 pendente), então nenhum aparelho de verdade tem
+   um banco v1 ou v2 para migrar; só o desenvolvimento. Se uma versão com banco v1/v2 chegar a alguém antes da v3, reabrir:
+   `MigracaoDiaEmUtc`/`MigracaoDiaEmTexto` passam a tentar `diaDoInstante(instante, fusoDoAparelho)` quando for meia-noite
+   local nesse fuso. A mesma regra de hora UTC vale para a resposta sem `data_local` nos dois apps, e fica como está.
+5. **Calendário do aparelho (budista, japonês, islâmico):** o `CalendarioGregorianoTests` do iPhone não tem par aqui porque não
+   se aplica: `java.time` usa o calendário ISO e os textos saem com `Locale.ROOT`/dígitos ASCII (`DiaDoCalendario.texto`,
+   `AvisoDiaria.FORMATO_CHAVE`). Fica um teste barato de guarda na T2 (idioma do aparelho em tailandês e árabe não muda
+   `texto`/`data`).
+
+### 8.3 Tarefa gerada
+
+- **T2 [Devin], só Android, só testes:** copiar byte a byte `vetores-fuso-horario.json` do iPhone para `app/src/test/resources/`
+  e criar `VetoresFusoHorarioTest.kt` que lê o arquivo e confere cada grupo (os mesmos do `VetoresFusoHorarioTests.swift`), mais os
+  casos de 8.2 itens 2, 3 e 5. **Gêmea no iPhone: nenhuma**: ele já lê o arquivo; a fonte continua sendo a §6 daqui, e quem mexer
+  nela atualiza as duas cópias do JSON no mesmo dia.

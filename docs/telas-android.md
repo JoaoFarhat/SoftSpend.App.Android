@@ -445,6 +445,13 @@ Título curto na barra e o botão **"Editar"** (abre `lancar/{cicloId}/{gastoId}
 - Lista de 4 linhas (cada uma um único elemento de acessibilidade, "rótulo valor"): **"Data"** ("23/07, 13:42": `dataCurta` +
   `horaCurta` do `criadoEm`), **"Categoria"**, **"Comprovante"** ("anexado" com check em `ok`; sem foto: "sem foto" em
   `textoFraco` na fase 4; a fase 5 põe o botão "Adicionar comprovante"), **"Envio"** (§6.2, com o texto de detalhe embaixo).
+- Botão **"Lançar de novo"** (`marcaTexto`, altura mínima 48 dp) acima de "Apagar gasto"; escondido quando o gasto tem
+  `moedaOriginal` (outra moeda). Ao tocar: se a viagem do gasto tem o dia de hoje, o destino é ela; senão o destino é o
+  `ViagemDoDia.viagemEDia(hoje, viagens, fuso)`. Sem destino, o diálogo **"Não deu certo"** mostra **"Crie a viagem desta
+  data para lançar"** e nada navega. Com destino, abre uma vez
+  `lancar/{cicloId}?comFoto=false&copiarDe={gastoId}`: o rascunho copia descrição, valor em reais e categoria
+  (`RascunhoGasto.copiando`), sem comprovante, sem virar edição e sem marcar campos como digitados; o dia é o de hoje
+  (sem cair no primeiro dia) e salvar chama `criarGasto` sem mexer no gasto de origem.
 - Botão **"Apagar gasto"** (destrutivo, em `estouro`, altura mínima 48 dp), desligado enquanto apaga. Pede confirmação:
   título **"Apagar este gasto?"**, mensagem "{título}, {BRL}. O gasto sai da viagem.", botões **"Apagar gasto"** e **"Cancelar"**.
   Sucesso: volta. Falha: diálogo **"Não deu certo"** com **"Não foi possível apagar o gasto. Tente novamente."** e **"OK"**

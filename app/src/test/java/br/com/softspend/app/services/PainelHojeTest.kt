@@ -21,8 +21,10 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.UUID
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -102,17 +104,49 @@ class PainelHojeTest {
         return ViagemDeTeste(c, dias)
     }
 
+    /** Viagem com dias contínuos no período, para comparar a escolha dos dois caminhos. */
+    private suspend fun viagemNoPeriodo(
+        titulo: String,
+        inicio: LocalDate,
+        fim: LocalDate,
+        criadoEm: Instant,
+    ): CicloSoftex {
+        val formato = DateTimeFormatter.ofPattern("dd/MM")
+        val c = CicloSoftex(
+            userId = userId,
+            valorTotal = BigDecimal("540"),
+            gastoTotal = BigDecimal.ZERO,
+            diaria = BigDecimal("180"),
+            periodo = "${inicio.format(formato)} - ${fim.format(formato)}",
+            titulo = titulo,
+            criadoEm = criadoEm,
+        )
+        check(banco.cicloDao().inserir(c, userId))
+        var dia = inicio
+        while (!dia.isAfter(fim)) {
+            check(banco.diaDao().inserir(DiaSoftex(cicloId = c.id, data = dia, saldo = BigDecimal("180")), userId))
+            dia = dia.plusDays(1)
+        }
+        return c
+    }
+
     private suspend fun gasto(valor: String, em: DiaSoftex, deletado: Boolean = false) {
         var g = GastosDia(diaId = em.id, valor = BigDecimal(valor), titulo = "x", categoria = Categoria.ALIMENTACAO)
         if (deletado) g = g.copy(deletadoEm = d("11/07", 20))
         check(banco.gastoDao().inserir(g, userId))
     }
 
-    private suspend fun montar(userId: String = this.userId, hoje: String = "11/07"): PainelHoje? =
-        PainelHojeApp.montar(repositorio().observarViagens().first(), userId, data(hoje), fuso)
+    private suspend fun montar(userId: String = this.userId, hoje: String = "11/07"): PainelHoje? {
+        val dia = data(hoje)
+        val viagem = repositorio().observarViagemDoInicio(flowOf(dia)).first()
+        return PainelHojeApp.montar(viagem, userId, dia)
+    }
 
-    private suspend fun atualizar(userId: String = this.userId, hoje: String = "11/07"): Boolean =
-        PainelHojeApp.atualizar(repositorio().observarViagens().first(), userId, data(hoje), arquivo, fuso)
+    private suspend fun atualizar(userId: String = this.userId, hoje: String = "11/07"): Boolean {
+        val dia = data(hoje)
+        val viagem = repositorio().observarViagemDoInicio(flowOf(dia)).first()
+        return PainelHojeApp.atualizar(viagem, userId, dia, arquivo)
+    }
 
     private fun dec(s: String) = BigDecimal(s)
 
@@ -223,6 +257,40 @@ class PainelHojeTest {
         assertNull(montar())
         val vazio = PainelHoje(userId = "u1", cicloId = UUID.randomUUID(), cidade = "", diaria = BigDecimal.ZERO, dias = emptyList())
         assertEquals(SituacaoHoje.SemViagem, vazio.situacao(d("11/07"), fuso))
+    }
+
+    /**
+     * Para as mesmas viagens, o painel do caminho leve (`observarViagemDoInicio`
+     * + viagem já escolhida) é o do caminho da lista — em andamento, próxima,
+     * encerrada e sem viagem.
+     */
+    @Test fun painelDoCaminhoNovoEIgualAoDaLista() = runTest {
+        val repo = repositorio()
+
+        suspend fun painelDaLista(dia: LocalDate) =
+            PainelHojeApp.montar(repo.observarViagens().first(), userId, dia, fuso)
+
+        suspend fun painelDoInicio(dia: LocalDate) =
+            PainelHojeApp.montar(repo.observarViagemDoInicio(flowOf(dia)).first(), userId, dia)
+
+        assertEquals(painelDaLista(data("11/07")), painelDoInicio(data("11/07")))
+        assertNull(painelDoInicio(data("11/07")))
+
+        val emAndamento = viagemNoPeriodo("Em andamento", data("10/07"), data("12/07"), d("01/07"))
+        viagemNoPeriodo("Anterior", data("01/07"), data("03/07"), d("15/06"))
+        val proxima = viagemNoPeriodo("Próxima", data("20/07"), data("22/07"), d("02/07"))
+
+        val casos = listOf(
+            "em andamento" to data("11/07"),
+            "próxima" to data("15/07"),
+            "encerrada" to data("23/07"),
+        )
+        for ((nome, dia) in casos) {
+            assertEquals(nome, painelDaLista(dia), painelDoInicio(dia))
+        }
+        assertEquals(emAndamento.id, painelDoInicio(data("11/07"))?.cicloId)
+        assertEquals(proxima.id, painelDoInicio(data("15/07"))?.cicloId)
+        assertNotNull(painelDoInicio(data("23/07")))
     }
 
     // endregion

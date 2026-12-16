@@ -55,6 +55,7 @@ class AuthServiceTest {
         val api = FakeRedefinicaoSenhaAPI()
         val revogadas = mutableListOf<String>()
         val dadosApagados = mutableListOf<String>()
+        val notaRecebida = NotaRecebida()
         /** Limpezas só da conta excluída (outra conta logada). */
         val dadosDaContaApagados = mutableListOf<String>()
         /** O marcador "apagar dados pendente": sobrevive a um novo [servico] (a "próxima abertura"). */
@@ -96,6 +97,7 @@ class AuthServiceTest {
             apagarDadosDaConta = {
                 if (falharLimpeza) throw IllegalStateException("disco") else dadosDaContaApagados.add(it)
             },
+            esvaziarNotaRecebida = notaRecebida::esvaziar,
             relogio = { agora },
         )
     }
@@ -268,6 +270,17 @@ class AuthServiceTest {
 
         assertTrue(b.revogadas.isEmpty())
         assertFalse(auth.autenticado)
+    }
+
+    /** Regra 8 do compartilhamento: sair da conta apaga a nota que ainda esperava. */
+    @Test fun logoutEsvaziaANotaRecebida() {
+        val b = bancada()
+        b.notaRecebida.guardar(NotaFiscal.Arquivo.Pdf(byteArrayOf(1)))
+        val auth = b.servico()
+
+        auth.logout()
+
+        assertNull(b.notaRecebida.tomar())
     }
 
     @Test fun sairLimpaCofreEUsuarioAntesDeChamarOServidor() = runBlocking {
