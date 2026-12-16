@@ -58,8 +58,11 @@ não vão para log (regra do `AGENTS.md`). Sem "exportar" nesta versão.
 
 ### 2.4 Testes
 
-- **ViewModel** (`ComparacaoViewModelTest`, JVM): lista vazia/1/2/11 viagens (corta em 10); destaque liga/desliga; porcentagens
-  somam 100 (caso 1/3 cada); singular/plural dos dias; texto da sugestão e o "Usar" que só preenche com campo vazio.
+- **ViewModel** (`ComparacaoViagensViewModelTest`, JVM): lista vazia/1/2/11 viagens (corta em 10); destaque liga/desliga;
+  porcentagens somam 100 (caso 1/3 cada); singular/plural dos dias; viagem incompleta fora com o aviso; erro de leitura e
+  "tentar de novo". O texto da sugestão e o "Usar" ficam com a 11c (`NovaViagemViewModelTest`).
+- **Viagem incompleta** (gêmea do iPhone): encerrada cuja soma dos gastos no aparelho não bate com o `gasto_total` fica fora
+  da comparação e da sugestão (`viagemIncompletaParaComparacao` em `ComparacaoViagensTest`).
 - **Compose** (instrumentado): botão "Comparar" some com 1 viagem e aparece com 2; toque na barra mostra as porcentagens; estado
   vazio; semântica (descrição da barra) presente; tema escuro e fonte 200%.
 - **Nova viagem:** sugestão aparece só ao criar, some depois do "Usar", não aparece ao editar nem com a diária preenchida.
@@ -73,10 +76,13 @@ teste cada. O desempate já entrou; a tarefa 11a fica só com o `ComparacaoViewM
 
 ### 2.6 Tarefas [Devin]
 
-- **11a:** `ComparacaoViewModel` (estado puro, sem Compose) com seus testes.
-- **11b** (depende de 11a): `scenes/CompararViagensView.kt`, rota `comparar_viagens`, botão "Comparar" em `ViagensView`,
+- **11a:** `viewmodels/ComparacaoViagensViewModel.kt` (estado puro, sem Compose) e `viagemIncompletaParaComparacao` em
+  `ComparacaoViagens`, com seus testes.
+- **11b** (depende de 11a): `scenes/CompararViagensView.kt`, rota `comparar_viagens`, botão "Comparar" em `ViagensView`
+  (aparece com `ModeloComparacaoViagens.montar(...).comparavel`, que já tira as incompletas), aviso `avisoIncompletas`,
   descrições de acessibilidade, testes Compose.
-- **11c** (depende de 11a, paralela à 11b): sugestão com "Usar" em `NewCicloView`, com os testes da §2.4.
+- **11c** (depende de 11a, paralela à 11b): sugestão com "Usar" em `NewCicloView`, pela
+  `ComparacaoViagens.sugestaoDiaria(viagens, hoje)` (sem as incompletas), com os testes da §2.4.
 - Gate de cada tarefa: `./gradlew testDebugUnitTest assembleDebug lintDebug` verde; nenhum `Double` nas contas de dinheiro;
   nenhuma cor solta; PR lista os arquivos tocados e o que ficou sem teste em aparelho.
 
