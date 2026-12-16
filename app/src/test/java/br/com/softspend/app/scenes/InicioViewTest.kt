@@ -16,6 +16,7 @@ import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.services.CompraAguardandoViagem
 import br.com.softspend.app.services.ComprasAguardandoViagem
 import br.com.softspend.app.services.FakeRepositorioViagens
+import br.com.softspend.app.services.FilaDeComprasAguardandoViagem
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
@@ -68,7 +69,7 @@ class InicioViewTest {
     private fun vm(
         repo: FakeRepositorioViagens,
         dia: Int,
-        fila: ComprasAguardandoViagem? = null,
+        fila: FilaDeComprasAguardandoViagem? = null,
         usuarioId: () -> String? = { null },
     ): InicioViewModel =
         InicioViewModel(repo, relogio(dia), fila = fila, usuarioId = usuarioId) {}
@@ -86,6 +87,18 @@ class InicioViewTest {
         estabelecimento = estabelecimento, cartao = "Nubank",
         categoria = Categoria.ALIMENTACAO, recebidaEm = recebidaEm,
     )
+
+    private class FilaRecusandoRemocao(comprasIniciais: List<CompraAguardandoViagem>) : FilaDeComprasAguardandoViagem {
+        private val compras = comprasIniciais.toMutableList()
+        private val trava = Any()
+
+        override fun ler(userId: String): List<CompraAguardandoViagem> =
+            synchronized(trava) { compras.filter { it.userId == userId } }
+
+        override fun contem(id: UUID): Boolean = synchronized(trava) { compras.any { it.id == id } }
+
+        override fun remover(id: UUID): Boolean = false
+    }
 
     private fun desenhar(vm: InicioViewModel, fontScale: Float = 1f, irPara: (String) -> Unit = {}) {
         regra.setContent {
@@ -269,6 +282,25 @@ class InicioViewTest {
         // Sem viagem naquela data (a repo falso não tem viagem em 14/11).
         regra.onNodeWithText("Crie a viagem desta data para lançar").performScrollTo().assertIsDisplayed()
         regra.onNodeWithText("Descartar").assertIsDisplayed()
+    }
+
+    @Test fun descartarSemConseguirRemoverMostraErroComAFolhaAberta() {
+        val repo = FakeRepositorioViagens()
+        val fila = FilaRecusandoRemocao(listOf(compra()))
+        desenhar(vm(repo, 5, fila = fila, usuarioId = { "u1" }))
+
+        esperarTexto("1 compra esperando uma viagem")
+        regra.onNodeWithText("Ver").performClick()
+        esperarTexto("Compras sem viagem")
+
+        regra.onNodeWithText("Descartar").performClick()
+        regra.onNodeWithText("Descartar esta compra?").assertIsDisplayed()
+        regra.onAllNodesWithText("Descartar")[1].performClick()
+
+        esperarTexto("Não foi possível descartar esta compra. Tente de novo.")
+        regra.onNodeWithText("Não foi possível descartar esta compra. Tente de novo.").assertIsDisplayed()
+        regra.onNodeWithText("Não deu certo").assertIsDisplayed()
+        regra.onNodeWithText("Compras sem viagem").assertIsDisplayed()
     }
 
     @Test fun linhaDeGastoEUmNoSo() {
