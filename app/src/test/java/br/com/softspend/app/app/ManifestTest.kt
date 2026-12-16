@@ -1,5 +1,6 @@
 package br.com.softspend.app.app
 
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import java.io.File
@@ -213,31 +214,108 @@ class ManifestTest {
     }
 
     /**
-     * Fora a `MainActivity` (o ícone do launcher) e o receptor do widget,
-     * nenhum componente do app — nem os que o Glance e o WorkManager trazem —
-     * fica aberto a outro app sem uma permissão do sistema na frente.
+     * Os componentes exportados do app são só a `MainActivity` (o ícone do
+     * launcher), o bloco das Configurações rápidas, o receptor do widget e a
+     * `ReceberNotaActivity` (o "Compartilhar"). Nenhum outro — nem os que o
+     * Glance e o WorkManager trazem — fica aberto a outro app sem uma
+     * permissão do sistema na frente.
      */
-    @Test fun receptorDoWidgetEOUnicoComponenteNovoExportado() {
+    @Test fun componentesExportadosSaoSoOsQuatroDoApp() {
         val contexto = RuntimeEnvironment.getApplication()
         val pacote = contexto.packageManager.getPackageInfo(
             contexto.packageName,
             PackageManager.GET_ACTIVITIES or PackageManager.GET_RECEIVERS or
                 PackageManager.GET_SERVICES or PackageManager.GET_PROVIDERS,
         )
+        // As atividades que só entram no build de debug para os testes de tela
+        // (`ui-test-manifest`) e para as prévias (`ui-tooling`).
+        val soDoDebug = setOf("androidx.activity.ComponentActivity", "androidx.compose.ui.tooling.PreviewActivity")
         val abertos = buildList {
             pacote.activities.orEmpty().filter { it.exported && it.permission == null }.mapTo(this) { it.name }
             pacote.receivers.orEmpty().filter { it.exported && it.permission == null }.mapTo(this) { it.name }
             pacote.services.orEmpty().filter { it.exported && it.permission == null }.mapTo(this) { it.name }
             pacote.providers.orEmpty().filter { it.exported && it.readPermission == null }.mapTo(this) { it.name }
-        }
-            // A atividade vazia do `ui-test-manifest`, que só entra no build de debug para os testes de tela.
-            .filterNot { it == "androidx.activity.ComponentActivity" }
-            // A atividade das prévias do `ui-tooling` (`debugImplementation`): também só no build de debug.
-            .filterNot { it == "androidx.compose.ui.tooling.PreviewActivity" }
-            .toSet()
+        }.filterNot { it in soDoDebug }.toSet()
 
-        assertEquals(setOf("br.com.softspend.app.app.MainActivity", RECEPTOR_DO_WIDGET), abertos)
+        assertEquals(
+            setOf("br.com.softspend.app.app.MainActivity", RECEPTOR_DO_WIDGET, RECEBER_NOTA),
+            abertos,
+        )
+
+        // Do próprio app, com ou sem permissão na frente: os mesmos três e o bloco
+        // das Configurações rápidas (que só o sistema liga).
+        val doApp = buildList {
+            pacote.activities.orEmpty().filter { it.exported }.mapTo(this) { it.name }
+            pacote.receivers.orEmpty().filter { it.exported }.mapTo(this) { it.name }
+            pacote.services.orEmpty().filter { it.exported }.mapTo(this) { it.name }
+            pacote.providers.orEmpty().filter { it.exported }.mapTo(this) { it.name }
+        }.filter { it.startsWith("br.com.softspend.app.") }.toSet()
+
+        assertEquals(
+            setOf(
+                "br.com.softspend.app.app.MainActivity",
+                "br.com.softspend.app.app.RegistrarGastoTile",
+                RECEPTOR_DO_WIDGET,
+                RECEBER_NOTA,
+            ),
+            doApp,
+        )
     }
+
+    // region "Compartilhar" (docs/comprovante-android.md, "Receber pelo Compartilhar")
+
+    /**
+     * A porta de entrada: exportada, fora dos recentes, sem histórico e sem
+     * tarefa própria, com um filtro só — `SEND` + `DEFAULT` para `image/*` e
+     * `application/pdf`. Sem `SEND_MULTIPLE` e sem texto.
+     */
+    @Test fun receberNotaSoComOFiltroDeUmArquivo() {
+        val atividade = elementos(File("src/main/AndroidManifest.xml"), "activity")
+            .single { it.getAttributeNS(androidNs, "name") == ".scenes.ReceberNotaActivity" }
+        assertEquals("true", atividade.getAttributeNS(androidNs, "exported"))
+        assertEquals("true", atividade.getAttributeNS(androidNs, "excludeFromRecents"))
+        assertEquals("true", atividade.getAttributeNS(androidNs, "noHistory"))
+        assertTrue(atividade.hasAttributeNS(androidNs, "taskAffinity"))
+        assertEquals("", atividade.getAttributeNS(androidNs, "taskAffinity"))
+
+        val filtro = filhos(atividade, "intent-filter").single()
+        assertEquals(listOf("android.intent.action.SEND"), filhos(filtro, "action").map { it.getAttributeNS(androidNs, "name") })
+        assertEquals(
+            listOf("android.intent.category.DEFAULT"),
+            filhos(filtro, "category").map { it.getAttributeNS(androidNs, "name") },
+        )
+        assertEquals(
+            setOf("image/*", "application/pdf"),
+            filhos(filtro, "data").map { it.getAttributeNS(androidNs, "mimeType") }.toSet(),
+        )
+        assertTrue(filhos(filtro, "data").none { it.hasAttributeNS(androidNs, "scheme") })
+    }
+
+    /** O Android só oferece o SoftSpend no "Compartilhar" de UM arquivo de imagem ou PDF. */
+    @Test fun compartilharSoResolveImagemEPdf() {
+        val contexto = RuntimeEnvironment.getApplication()
+        fun resolve(acao: String, tipo: String): Boolean = contexto.packageManager
+            .queryIntentActivities(Intent(acao).setType(tipo).setPackage(contexto.packageName), 0)
+            .any { it.activityInfo.name == RECEBER_NOTA }
+
+        assertTrue(resolve(Intent.ACTION_SEND, "image/jpeg"))
+        assertTrue(resolve(Intent.ACTION_SEND, "image/png"))
+        assertTrue(resolve(Intent.ACTION_SEND, "application/pdf"))
+        assertFalse(resolve(Intent.ACTION_SEND, "text/plain"))
+        assertFalse(resolve(Intent.ACTION_SEND, "application/zip"))
+        assertFalse(resolve(Intent.ACTION_SEND_MULTIPLE, "image/jpeg"))
+        assertFalse(resolve(Intent.ACTION_SEND_MULTIPLE, "application/pdf"))
+    }
+
+    /** A `MainActivity` continua só com o filtro do ícone: nada de fora chega a ela pelo "Compartilhar". */
+    @Test fun mainActivityContinuaSoComOIcone() {
+        val principal = elementos(File("src/main/AndroidManifest.xml"), "activity")
+            .single { it.getAttributeNS(androidNs, "name") == ".app.MainActivity" }
+        val acoes = filhos(principal, "intent-filter").flatMap { filhos(it, "action") }.map { it.getAttributeNS(androidNs, "name") }
+        assertEquals(listOf("android.intent.action.MAIN"), acoes)
+    }
+
+    // endregion
 
     /** O serviço em primeiro plano do WorkManager sai junto com a permissão dele (o widget não usa). */
     @Test fun semServicoEmPrimeiroPlanoDoWorkManager() {
@@ -275,6 +353,7 @@ class ManifestTest {
 
     private companion object {
         const val RECEPTOR_DO_WIDGET = "br.com.softspend.app.widget.SoftSpendHojeReceiver"
+        const val RECEBER_NOTA = "br.com.softspend.app.scenes.ReceberNotaActivity"
     }
 
     /**

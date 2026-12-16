@@ -26,6 +26,7 @@ import br.com.softspend.app.services.FotoDoServidor
 import br.com.softspend.app.services.GuardaTema
 import br.com.softspend.app.services.LeituraComprovante
 import br.com.softspend.app.services.NotaFiscal
+import br.com.softspend.app.services.NotaRecebida
 import br.com.softspend.app.services.GuardaUsuarioSalvo
 import br.com.softspend.app.services.NotasCifradas
 import br.com.softspend.app.services.RegistroRapido
@@ -85,6 +86,8 @@ class ContainerDoApp(
     val filaCompras: ComprasAguardandoViagem? = null,
     /** A resposta à leitura automática (fase 5b): o Lançar pergunta, o Perfil liga e desliga. */
     val consentimento: Consentimento = ConsentimentoSalvo(contexto),
+    /** A nota que chegou pelo "Compartilhar" e ainda espera o "Confirmar gasto" — só na memória. */
+    val notaRecebida: NotaRecebida = NotaRecebida(),
     /** Escopo que vive o app inteiro: o "Importar" da fatura roda aqui (D7), não no da tela. */
     private val escopoDoApp: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
     /** O aviso de diária (fase 6a); `null` nos testes que não o usam. */

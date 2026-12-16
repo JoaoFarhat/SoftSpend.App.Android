@@ -78,6 +78,29 @@
             android:theme="@style/Tema.SoftSpend.Registro"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- A porta de entrada do "Compartilhar" (docs/comprovante-android.md,
+             "Receber pelo Compartilhar"). Exportada porque quem a abre é a
+             folha de compartilhar de outro app; só aceita UM arquivo de
+             imagem ou PDF (sem SEND_MULTIPLE, sem texto). Mostra só "Abrindo o
+             comprovante…", lê o arquivo para a memória, abre o app pelo
+             ícone e termina: sem tarefa própria, fora dos recentes e sem
+             ficar na pilha. Não pede permissão nova (ManifestTest). -->
+        <activity
+            android:name=".scenes.ReceberNotaActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|fontScale|density"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Tema.SoftSpend">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+        </activity>
+
         <!-- O bloco "Registrar gasto" das Configurações rápidas (fase 6b, §4.5).
              Exportado porque quem o liga é o sistema; a permissão
              BIND_QUICK_SETTINGS_TILE garante que só o sistema consegue. -->
