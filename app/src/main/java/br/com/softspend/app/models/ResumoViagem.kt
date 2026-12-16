@@ -59,6 +59,8 @@ class ResumoViagem(viagem: Viagem?, hoje: LocalDate) {
     val diaria: BigDecimal
     val total: BigDecimal
     val gastoTotal: BigDecimal
+    /** Saldo previsto no fim pela `previsaoDoFim`; `null` fora das regras dela. */
+    val saldoPrevisto: BigDecimal?
     val gastoHoje: BigDecimal
     val semComprovante: List<Gasto>
     val diasEstourados: Int
@@ -69,7 +71,7 @@ class ResumoViagem(viagem: Viagem?, hoje: LocalDate) {
         val intervalo = viagem?.let { intervaloDosDias(it) }
         if (viagem == null || intervalo == null) {
             estado = EstadoViagem.SemViagem; dias = emptyList()
-            diaria = ZERO; total = ZERO; gastoTotal = ZERO; gastoHoje = ZERO
+            diaria = ZERO; total = ZERO; gastoTotal = ZERO; saldoPrevisto = null; gastoHoje = ZERO
             semComprovante = emptyList(); diasEstourados = 0
         } else {
             val porDia = HashMap<LocalDate, MutableList<Gasto>>()
@@ -98,6 +100,7 @@ class ResumoViagem(viagem: Viagem?, hoje: LocalDate) {
             diaria = viagem.diaria
             total = viagem.valorTotal
             gastoTotal = lista.fold(ZERO) { acc, d -> acc.add(d.gasto) }
+            saldoPrevisto = previsaoDoFim(lista.map { it.data to it.gasto }, viagem.valorTotal, hoje)
             gastoHoje = lista.firstOrNull { it.ehHoje }?.gasto ?: ZERO
             diasEstourados = lista.count { it.estourou }
             // Mesma regra de Todos os gastos e Fechar viagem (remoção pendente conta).

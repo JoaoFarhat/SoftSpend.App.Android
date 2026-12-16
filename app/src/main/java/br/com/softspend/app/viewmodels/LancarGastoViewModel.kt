@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.Dia
 import br.com.softspend.app.models.FaixaDiaria
+import br.com.softspend.app.models.Gasto
 import br.com.softspend.app.models.RascunhoGasto
 import br.com.softspend.app.models.ResultadoComprovante
 import br.com.softspend.app.models.Viagem
@@ -162,10 +163,14 @@ class LancarGastoViewModel(
 
     private val cicloId: UUID? = uuid(salvo.get<String>(ARG_CICLO_ID))
     private val gastoId: UUID? = uuid(salvo.get<String>(ARG_GASTO_ID))
+    private val copiarDe: UUID? = if (gastoId == null) uuid(salvo.get<String>(ARG_COPIAR_DE)) else null
     private val comFoto: Boolean = gastoId == null && salvo.get<Boolean>(ARG_COM_FOTO) == true
 
     /** O rascunho já recebeu o dia padrão (novo) ou o gasto do banco (editar). */
     private var iniciado = false
+
+    /** O gasto de "Lançar de novo" já foi lido (uma vez só). */
+    private var copiaIniciada = false
 
     /** A leitura do comprovante em andamento: cancelada ao salvar, ao "Refazer foto" e ao sair. */
     private var leitura: Job? = null
@@ -195,6 +200,21 @@ class LancarGastoViewModel(
             viewModelScope.launch {
                 combine(repositorio.observarViagem(id), relogio.hoje) { viagem, hoje -> viagem to hoje }
                     .collect { (viagem, hoje) -> aoMudarViagem(viagem, hoje) }
+            }
+        }
+        val origem = copiarDe
+        // Processo morto: o SavedStateHandle já tem o rascunho (copiado ou
+        // digitado); ele não é copiado de novo.
+        if (origem != null && !salvo.contains(K_TITULO)) {
+            viewModelScope.launch {
+                val gasto = try {
+                    repositorio.observarGasto(origem).first()?.gasto
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
+                aplicarCopia(gasto)
             }
         }
     }
@@ -518,7 +538,17 @@ class LancarGastoViewModel(
                 iniciado = true
             }
         } else if (!iniciado && viagem != null) {
-            if (rascunho.diaId == null) rascunho = rascunho.copy(diaId = diaDeHoje(viagem, hoje)?.id)
+            if (rascunho.diaId == null) {
+                // "Lançar de novo" mira o dia de hoje; sem ele (rota aberta
+                // fora de fluxo, ou a viagem trocou) o dia fica por escolher —
+                // nunca cai no primeiro dia.
+                val diaPadrao = if (copiarDe != null) {
+                    diasValidos(viagem).firstOrNull { it.data == hoje }
+                } else {
+                    diaDeHoje(viagem, hoje)
+                }
+                rascunho = rascunho.copy(diaId = diaPadrao?.id)
+            }
             iniciado = true
         }
         if (rascunho != _estado.value.rascunho) guardar(rascunho)
@@ -534,6 +564,23 @@ class LancarGastoViewModel(
                 ),
             )
         }
+    }
+
+    /**
+     * Preenche o rascunho com o gasto de "Lançar de novo", lido uma vez só.
+     * Se ele sumiu, o formulário segue vazio. O que a pessoa já digitou antes
+     * da leitura chegar é preservado e continua marcado como editado.
+     */
+    private fun aplicarCopia(gasto: Gasto?) {
+        if (copiaIniciada) return
+        copiaIniciada = true
+        val atual = _estado.value.rascunho
+        if (atual.salvando) return
+        var novo = (gasto?.let(RascunhoGasto::copiando) ?: RascunhoGasto()).copy(diaId = atual.diaId)
+        if (RascunhoGasto.Campo.TITULO in atual.camposEditados) novo = novo.copy(titulo = atual.titulo)
+        if (RascunhoGasto.Campo.VALOR in atual.camposEditados) novo = novo.copy(valorTexto = atual.valorTexto)
+        if (RascunhoGasto.Campo.CATEGORIA in atual.camposEditados) novo = novo.copy(categoria = atual.categoria)
+        mudarRascunho(novo.copy(camposEditados = atual.camposEditados))
     }
 
     /** Editar: a miniatura da nota do aparelho ou, sem nota local, a foto do servidor (falha = fica o ícone). */
@@ -599,10 +646,11 @@ class LancarGastoViewModel(
     }
 
     companion object {
-        /** Argumentos das rotas `lancar/{cicloId}?comFoto={comFoto}` e `lancar/{cicloId}/{gastoId}`. */
+        /** Argumentos das rotas `lancar/{cicloId}?comFoto={comFoto}&copiarDe={copiarDe}` e `lancar/{cicloId}/{gastoId}`. */
         const val ARG_CICLO_ID = "cicloId"
         const val ARG_GASTO_ID = "gastoId"
         const val ARG_COM_FOTO = "comFoto"
+        const val ARG_COPIAR_DE = "copiarDe"
 
         const val FALHA_AO_SALVAR = "Não foi possível salvar o gasto. Tente novamente."
 

@@ -86,6 +86,7 @@ class LancarComFotoViewModelTest {
         consentimento: ConsentimentoEmMemoria = ConsentimentoEmMemoria(leituraAutomatica = true),
         salvo: SavedStateHandle = SavedStateHandle(),
         gastoId: UUID? = null,
+        copiarDe: UUID? = null,
         abrir: suspend (Uri) -> NotaFiscal.Arquivo = { NotaFiscal.Arquivo.Erro(NotaFiscal.ERRO_LER) },
         codificar: (Bitmap) -> ByteArray? = { byteArrayOf(1, 2, 3) },
     ): LancarGastoViewModel {
@@ -93,6 +94,7 @@ class LancarComFotoViewModelTest {
         salvo[LancarGastoViewModel.ARG_CICLO_ID] = viagem.id.toString()
         if (comFoto) salvo[LancarGastoViewModel.ARG_COM_FOTO] = true
         if (gastoId != null) salvo[LancarGastoViewModel.ARG_GASTO_ID] = gastoId.toString()
+        if (copiarDe != null) salvo[LancarGastoViewModel.ARG_COPIAR_DE] = copiarDe.toString()
         return LancarGastoViewModel(
             repositorio = repo,
             relogio = relogio,
@@ -209,6 +211,34 @@ class LancarComFotoViewModelTest {
         assertFalse(vm.estado.value.lendo)
         assertTrue(RascunhoGasto.Campo.VALOR in r.camposEditados)
         assertFalse(RascunhoGasto.Campo.TITULO in r.camposEditados)
+    }
+
+    @Test fun leituraTrocaCampoCopiadoENaoTrocaCampoDigitado() {
+        val base = viagem()
+        val origem = gastoDeTeste(
+            titulo = "Táxi", valor = BigDecimal("80"), diaId = base.dias[1].id, categoria = Categoria.TRANSPORTE,
+        )
+        val v = base.copy(
+            dias = base.dias.map { dia -> if (dia.id == origem.diaId) dia.copy(gastos = listOf(origem)) else dia },
+        )
+        val vm = lancar(v, comFoto = false, copiarDe = origem.id)
+        assertEquals("Táxi", vm.estado.value.rascunho.titulo)
+        assertEquals("80,00", vm.estado.value.rascunho.valorTexto)
+
+        vm.mudarTitulo("Táxi digitado")
+        vm.anexarPeloConfirmar(ResultadoComprovante.Foto(foto()))
+        scheduler.advanceUntilIdle()
+
+        // A leitura local troca o valor copiado (não digitado), mas não o título digitado.
+        assertEquals("Táxi digitado", vm.estado.value.rascunho.titulo)
+        assertEquals("10,00", vm.estado.value.rascunho.valorTexto)
+
+        servidor.complete(Unit)
+        scheduler.advanceUntilIdle()
+        val r = vm.estado.value.rascunho
+        assertEquals("Táxi digitado", r.titulo)
+        assertEquals("43,10", r.valorTexto)
+        assertEquals(Categoria.COMPRAS, r.categoria)
     }
 
     @Test fun semConsentimentoNaoLe() {

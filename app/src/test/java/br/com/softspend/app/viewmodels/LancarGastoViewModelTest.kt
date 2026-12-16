@@ -3,6 +3,7 @@ package br.com.softspend.app.viewmodels
 import androidx.lifecycle.SavedStateHandle
 import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.FaixaDiaria
+import br.com.softspend.app.models.Gasto
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.services.BancadaDeAvisos
 import br.com.softspend.app.services.ErroSemEspaco
@@ -75,6 +76,24 @@ class LancarGastoViewModelTest {
     private fun editar(viagem: Viagem, gastoId: UUID, salvo: SavedStateHandle = SavedStateHandle()): LancarGastoViewModel {
         salvo[LancarGastoViewModel.ARG_GASTO_ID] = gastoId.toString()
         return lancar(viagem, salvo)
+    }
+
+    private fun copiar(viagem: Viagem, copiarDe: UUID, salvo: SavedStateHandle = SavedStateHandle()): LancarGastoViewModel {
+        repo.viagens.value = listOf(viagem)
+        salvo[LancarGastoViewModel.ARG_CICLO_ID] = viagem.id.toString()
+        salvo[LancarGastoViewModel.ARG_COPIAR_DE] = copiarDe.toString()
+        return LancarGastoViewModel(repo, relogio, salvo).also { scheduler.advanceUntilIdle() }
+    }
+
+    /** Viagem de 1 a 10/07 com o gasto de origem ("Táxi", R$ 1.183,50, Transporte) no dia 3. */
+    private fun viagemComOrigem(): Pair<Viagem, Gasto> {
+        val base = viagemDeTeste(ida = d(1), volta = d(10))
+        val origem = gastoDeTeste(
+            titulo = "Táxi", valor = dec("1183.5"), diaId = base.dias[2].id, categoria = Categoria.TRANSPORTE,
+        )
+        return base.copy(
+            dias = base.dias.map { dia -> if (dia.id == origem.diaId) dia.copy(gastos = listOf(origem)) else dia },
+        ) to origem
     }
 
     private fun preencher(vm: LancarGastoViewModel, titulo: String = "Almoço", valor: String = "43,10") {
@@ -338,6 +357,69 @@ class LancarGastoViewModelTest {
         vm.salvar()
         scheduler.advanceUntilIdle()
         assertTrue(avisos.notificador.enviadas.isEmpty())
+    }
+
+    // endregion
+
+    // region Lançar de novo (copiarDe)
+
+    @Test fun copiarPreencheCamposComoGastoNovoNoDiaDeHoje() {
+        val (viagem, origem) = viagemComOrigem()
+        val e = copiar(viagem, origem.id).estado.value
+        assertFalse(e.editando)
+        assertNull(e.rascunho.gastoId)
+        assertEquals("Táxi", e.rascunho.titulo)
+        assertEquals("1.183,50", e.rascunho.valorTexto)
+        assertEquals(Categoria.TRANSPORTE, e.rascunho.categoria)
+        assertTrue(e.rascunho.camposEditados.isEmpty())
+        assertEquals(d(5), e.diaEscolhido?.data)
+    }
+
+    @Test fun copiarSemDiaDeHojeNaoCaiNoPrimeiroDia() {
+        val base = viagemDeTeste(ida = d(20), volta = d(25))
+        val origem = gastoDeTeste(titulo = "Táxi", diaId = base.dias[0].id)
+        val viagem = base.copy(
+            dias = base.dias.map { dia -> if (dia.id == origem.diaId) dia.copy(gastos = listOf(origem)) else dia },
+        )
+        val e = copiar(viagem, origem.id).estado.value
+        assertEquals("Táxi", e.rascunho.titulo)
+        assertNull("sem dia de hoje, fica por escolher", e.rascunho.diaId)
+    }
+
+    @Test fun salvarCopiaCriaGastoSemComprovanteENaoTocaNoOriginal() {
+        val (viagem, origem) = viagemComOrigem()
+        val vm = copiar(viagem, origem.id)
+        vm.salvar()
+        scheduler.advanceUntilIdle()
+
+        val gravado = repo.gastosGravados.single()
+        assertNull(gravado.gastoId)
+        assertEquals(viagem.dias.first { it.data == d(5) }.id, gravado.diaId)
+        assertEquals("Táxi", gravado.titulo)
+        assertTrue(repo.comprovantesAnexados.isEmpty())
+        assertTrue(repo.gastosGravados.none { it.gastoId == origem.id })
+    }
+
+    @Test fun gastoDeOrigemQueSumiuAbreFormularioVazioComDiaDeHoje() {
+        val viagem = viagemComGastoHoje()
+        val e = copiar(viagem, UUID.randomUUID()).estado.value
+        assertEquals("", e.rascunho.titulo)
+        assertEquals("", e.rascunho.valorTexto)
+        assertFalse(e.editando)
+        assertEquals(d(5), e.diaEscolhido?.data)
+    }
+
+    @Test fun processoMortoNaoRecopiaPorCimaDoDigitado() {
+        val (viagem, origem) = viagemComOrigem()
+        val salvo = SavedStateHandle()
+        val vm = copiar(viagem, origem.id, salvo)
+        vm.mudarTitulo("Táxi do aeroporto")
+
+        val recriado = LancarGastoViewModel(repo, relogio, salvo).also { scheduler.advanceUntilIdle() }
+        val r = recriado.estado.value.rascunho
+        assertEquals("Táxi do aeroporto", r.titulo)
+        assertEquals("1.183,50", r.valorTexto)
+        assertEquals(Categoria.TRANSPORTE, r.categoria)
     }
 
     // endregion

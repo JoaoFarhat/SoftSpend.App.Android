@@ -13,6 +13,7 @@ import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 
 // O `FakeRepositorioViagens` em memória dos testes de ViewModel
@@ -29,7 +30,16 @@ internal class FakeRepositorioViagens : Repositorio {
     val viagensAbertas = mutableListOf<UUID>()
     var erroNaProximaEscrita: Exception? = null
 
-    override fun observarViagens(): Flow<List<Viagem>> = viagens
+    /** Com valor, a próxima leitura de [observarViagens] falha com ele (uma vez só). */
+    var erroNaLeitura: Exception? = null
+    var chamadasObservarViagens = 0
+
+    override fun observarViagens(): Flow<List<Viagem>> {
+        chamadasObservarViagens++
+        val erro = erroNaLeitura ?: return viagens
+        erroNaLeitura = null
+        return flow<List<Viagem>> { throw erro }
+    }
     override fun observarViagem(cicloId: UUID): Flow<Viagem?> =
         viagens.map { lista -> lista.firstOrNull { it.id == cicloId } }
     override fun observarViagemDoInicio(hoje: Flow<LocalDate>): Flow<Viagem?> =
@@ -228,9 +238,12 @@ internal fun gastoDeTeste(
     comprovantePdf: Boolean = false,
     comprovanteUrl: String? = null,
     syncStatus: SyncStatus = SyncStatus.SYNCED,
+    categoria: Categoria = Categoria.ALIMENTACAO,
+    moedaOriginal: String? = null,
 ) = br.com.softspend.app.models.Gasto(
     id = UUID.randomUUID(), backendId = null, diaId = diaId, titulo = titulo, valor = valor,
-    categoria = Categoria.ALIMENTACAO, criadoEm = criadoEm, syncStatus = syncStatus, syncError = null,
+    categoria = categoria, criadoEm = criadoEm, syncStatus = syncStatus, syncError = null,
     comprovanteAnexado = comComprovante, syncErrorDaViagem = null,
     comprovantePdf = comprovantePdf, comprovanteUrl = comprovanteUrl,
+    moedaOriginal = moedaOriginal,
 )
