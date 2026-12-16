@@ -86,6 +86,7 @@ class LancarComFotoViewModelTest {
         consentimento: ConsentimentoEmMemoria = ConsentimentoEmMemoria(leituraAutomatica = true),
         salvo: SavedStateHandle = SavedStateHandle(),
         gastoId: UUID? = null,
+        copiarDe: UUID? = null,
         abrir: suspend (Uri) -> NotaFiscal.Arquivo = { NotaFiscal.Arquivo.Erro(NotaFiscal.ERRO_LER) },
         codificar: (Bitmap) -> ByteArray? = { byteArrayOf(1, 2, 3) },
     ): LancarGastoViewModel {
@@ -93,6 +94,7 @@ class LancarComFotoViewModelTest {
         salvo[LancarGastoViewModel.ARG_CICLO_ID] = viagem.id.toString()
         if (comFoto) salvo[LancarGastoViewModel.ARG_COM_FOTO] = true
         if (gastoId != null) salvo[LancarGastoViewModel.ARG_GASTO_ID] = gastoId.toString()
+        if (copiarDe != null) salvo[LancarGastoViewModel.ARG_COPIAR_DE] = copiarDe.toString()
         return LancarGastoViewModel(
             repositorio = repo,
             relogio = relogio,
@@ -211,6 +213,34 @@ class LancarComFotoViewModelTest {
         assertFalse(RascunhoGasto.Campo.TITULO in r.camposEditados)
     }
 
+    @Test fun leituraTrocaCampoCopiadoENaoTrocaCampoDigitado() {
+        val base = viagem()
+        val origem = gastoDeTeste(
+            titulo = "Táxi", valor = BigDecimal("80"), diaId = base.dias[1].id, categoria = Categoria.TRANSPORTE,
+        )
+        val v = base.copy(
+            dias = base.dias.map { dia -> if (dia.id == origem.diaId) dia.copy(gastos = listOf(origem)) else dia },
+        )
+        val vm = lancar(v, comFoto = false, copiarDe = origem.id)
+        assertEquals("Táxi", vm.estado.value.rascunho.titulo)
+        assertEquals("80,00", vm.estado.value.rascunho.valorTexto)
+
+        vm.mudarTitulo("Táxi digitado")
+        vm.anexarPeloConfirmar(ResultadoComprovante.Foto(foto()))
+        scheduler.advanceUntilIdle()
+
+        // A leitura local troca o valor copiado (não digitado), mas não o título digitado.
+        assertEquals("Táxi digitado", vm.estado.value.rascunho.titulo)
+        assertEquals("10,00", vm.estado.value.rascunho.valorTexto)
+
+        servidor.complete(Unit)
+        scheduler.advanceUntilIdle()
+        val r = vm.estado.value.rascunho
+        assertEquals("Táxi digitado", r.titulo)
+        assertEquals("43,10", r.valorTexto)
+        assertEquals(Categoria.COMPRAS, r.categoria)
+    }
+
     @Test fun semConsentimentoNaoLe() {
         val vm = lancar(consentimento = ConsentimentoEmMemoria(false))
         vm.receberDaCamera(ResultadoComprovante.Foto(foto()))
@@ -303,6 +333,87 @@ class LancarComFotoViewModelTest {
         scheduler.advanceUntilIdle()
         assertNull(vm.estado.value.nota)
         assertEquals(NotaFiscal.ERRO_PDF_GRANDE, vm.estado.value.rascunho.aviso)
+    }
+
+    // MARK: Nota pronta do "Compartilhar"
+
+    @Test fun notaProntaComConsentimentoSimLe() {
+        val vm = lancar(comFoto = false, consentimento = ConsentimentoEmMemoria(true))
+
+        vm.receberNotaPronta(NotaFiscal.Arquivo.Imagem(foto()))
+        scheduler.advanceUntilIdle()
+
+        assertTrue(vm.estado.value.nota is NotaDoRascunho.Foto)
+        assertEquals(1, leituras)
+        assertEquals("Padaria Local", vm.estado.value.rascunho.titulo)
+    }
+
+    @Test fun notaProntaSemRespostaPerguntaEmFolha() {
+        val c = ConsentimentoEmMemoria(null)
+        val vm = lancar(comFoto = false, consentimento = c)
+
+        vm.receberNotaPronta(NotaFiscal.Arquivo.Imagem(foto()))
+
+        assertTrue(vm.estado.value.perguntandoConsentimento)
+        assertNull(vm.estado.value.nota)
+        assertEquals(0, leituras)
+
+        vm.responderConsentimento(true)
+        scheduler.advanceUntilIdle()
+
+        assertFalse(vm.estado.value.perguntandoConsentimento)
+        assertTrue(vm.estado.value.nota is NotaDoRascunho.Foto)
+        assertEquals(1, leituras)
+        assertEquals(EtapaLancar.CONFIRMAR, vm.estado.value.etapa)
+    }
+
+    @Test fun notaProntaComConsentimentoNaoAnexaSemLer() {
+        val vm = lancar(comFoto = false, consentimento = ConsentimentoEmMemoria(false))
+
+        vm.receberNotaPronta(NotaFiscal.Arquivo.Imagem(foto()))
+        scheduler.advanceUntilIdle()
+
+        assertTrue(vm.estado.value.nota is NotaDoRascunho.Foto)
+        assertEquals(0, leituras)
+        assertFalse(vm.estado.value.lendo)
+        assertEquals("", vm.estado.value.rascunho.titulo)
+    }
+
+    @Test fun pdfProntoNaoPassaPelaLeitura() {
+        val vm = lancar(comFoto = false, consentimento = ConsentimentoEmMemoria(true))
+
+        vm.receberNotaPronta(NotaFiscal.Arquivo.Pdf(byteArrayOf(0x25, 0x50, 0x44, 0x46)))
+        scheduler.advanceUntilIdle()
+
+        val e = vm.estado.value
+        assertTrue(e.nota is NotaDoRascunho.Pdf)
+        assertTrue(e.comprovanteEhPdf)
+        assertFalse(e.preparandoNota)
+        assertEquals(0, leituras)
+    }
+
+    @Test fun erroDaNotaProntaViraAvisoNoFormulario() {
+        val vm = lancar(comFoto = false, consentimento = ConsentimentoEmMemoria(true))
+
+        vm.receberNotaPronta(NotaFiscal.Arquivo.Erro(NotaFiscal.ERRO_PDF_GRANDE))
+
+        assertNull(vm.estado.value.nota)
+        assertEquals(NotaFiscal.ERRO_PDF_GRANDE, vm.estado.value.rascunho.aviso)
+    }
+
+    @Test fun notaProntaNaEdicaoNaoLe() {
+        val base = viagem()
+        val dia = base.dias.first { it.data == d(5) }
+        val gasto = gastoDeTeste(titulo = "Almoço", valor = BigDecimal("30"), diaId = dia.id, comComprovante = false)
+        val v = base.copy(dias = base.dias.map { if (it.id == dia.id) it.copy(gastos = listOf(gasto)) else it })
+        val vm = lancar(viagem = v, comFoto = false, gastoId = gasto.id, consentimento = ConsentimentoEmMemoria(true))
+
+        vm.receberNotaPronta(NotaFiscal.Arquivo.Imagem(foto()))
+        scheduler.advanceUntilIdle()
+
+        assertTrue(vm.estado.value.nota is NotaDoRascunho.Foto)
+        assertEquals(0, leituras)
+        assertEquals("Almoço", vm.estado.value.rascunho.titulo)
     }
 
     @Test fun salvarEsperaOArquivoTerminarDeAbrir() {

@@ -36,6 +36,7 @@ import br.com.softspend.app.models.DiaResumo
 import br.com.softspend.app.models.EstadoViagem
 import br.com.softspend.app.models.ResumoViagem
 import br.com.softspend.app.models.codigoCidade
+import br.com.softspend.app.models.frasePrevisao
 import br.com.softspend.app.models.nomeCidade
 import br.com.softspend.app.tema.Espaco
 import br.com.softspend.app.tema.Raio
@@ -164,6 +165,14 @@ fun CartaoPassagem(
                             modifier = Modifier.padding(top = 2.dp),
                         )
                         BarrasPorDia(dias = resumo.dias, aoTocar = aoTocarDia, modifier = Modifier.padding(top = Espaco.m + 4.dp))
+                        resumo.saldoPrevisto?.let { saldo ->
+                            Text(
+                                frasePrevisao(saldo),
+                                fontSize = 13.sp,
+                                color = if (saldo.signum() < 0) coresTema.estouro else coresTema.textoFraco,
+                                modifier = Modifier.padding(top = Espaco.p),
+                            )
+                        }
                     }
                 }
                 is EstadoViagem.Antes -> {

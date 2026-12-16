@@ -1,5 +1,6 @@
 package br.com.softspend.app.widget
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import androidx.compose.runtime.Composable
@@ -10,6 +11,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
+import androidx.glance.LocalContext
 import androidx.glance.LocalSize
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
@@ -100,10 +102,15 @@ class SoftSpendHojeWidget : GlanceAppWidget() {
         }
     }
 
+    // O Glance não fornece `LocalConfiguration`; a leitura pelo contexto do Glance
+    // é refeita quando o widget recompõe na troca da fonte do aparelho.
+    @SuppressLint("LocalContextConfigurationRead")
     @Composable
     private fun ConteudoDoWidget(context: Context, leitura: Leitura) {
         val textos = leitura.textos
         val altura = LocalSize.current.height
+        val larguraDoValor = LocalSize.current.width - MARGEM_HORIZONTAL * 2
+        val escalaDaFonte = LocalContext.current.resources.configuration.fontScale
         val principal = if (textos.ehAvisoDePrivacidade) {
             quebrarAvisoDePrivacidade(textos.principal)
         } else {
@@ -114,7 +121,7 @@ class SoftSpendHojeWidget : GlanceAppWidget() {
                 .fillMaxSize()
                 .background(Paleta.fundo)
                 .cornerRadius(16.dp)
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .padding(horizontal = MARGEM_HORIZONTAL, vertical = 8.dp)
                 .clickable(actionStartActivity(abrirApp(context)))
                 .semantics { contentDescription = textos.descricao },
             verticalAlignment = Alignment.CenterVertically,
@@ -130,7 +137,11 @@ class SoftSpendHojeWidget : GlanceAppWidget() {
                 maxLines = if (textos.ehAvisoDePrivacidade) 2 else 1,
                 style = TextStyle(
                     color = if (textos.passouDaDiaria) Paleta.estouro else Paleta.texto,
-                    fontSize = 22.sp,
+                    fontSize = if (textos.ehAvisoDePrivacidade) {
+                        22.sp
+                    } else {
+                        tamanhoDoValor(principal, larguraDoValor, escalaDaFonte)
+                    },
                     fontWeight = FontWeight.Bold,
                 ),
             )
@@ -176,6 +187,7 @@ class SoftSpendHojeWidget : GlanceAppWidget() {
 
     private companion object {
         val ALTURA_PARA_GASTO = 100.dp
+        val MARGEM_HORIZONTAL = 12.dp
     }
 }
 

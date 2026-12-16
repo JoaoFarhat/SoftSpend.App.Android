@@ -136,3 +136,65 @@ Ordem sugerida: P4 depois da resposta do usuário (P1 e P3 já feitas; P2 fora).
 - As mudanças ficam em `services/EstadoDeSync.kt` (cálculo da espera, P1) e `services/SyncEngine.kt` (freio, P3, e
   parada, P4). Quem escrever os testes do §7 reaproveita os de `docs/sync-android.md` §8.4 a §8.6.
 - Sem WorkManager nesta rodada (decisão de 08/12: o envio com o app fechado fica para depois do lançamento).
+
+## 9. Conferência lado a lado com o iPhone (16/12)
+
+Lido: `EstadoDeSync.kt` e `SyncEngine.kt` daqui; `PoliticaDeReenvio.swift`, `SyncActor.swift`, `PoliticaDeReenvioTests.swift` e
+`docs/sync-em-partes.md` do iPhone. **Nenhum código foi alterado.** O iPhone diz (§3 do `sync-em-partes.md`) que diferença
+entre as duas tabelas é defeito de um dos lados; abaixo, o que bate e o que não bate.
+
+### 9.1 O que bate (conferido nas contas, não só no texto)
+
+| Regra | iPhone | Android | Igual? |
+|---|---|---|---|
+| Espera depois da falha nº n | `60 × 2^n × (1 + s)`, teto 3600 s depois do sorteio | `60 × min(2^n, 60) × (1 + s)`, teto 3600 s depois do sorteio | sim, para todo n ≥ 0 (120, 240, 480, 960, 1920 e 3600 s da 6ª em diante; com s = 0,2 a 5ª dá 2304 s e a 6ª, 3600 s) |
+| Sorteio `s` | `Double.random(in: 0...0.2)` injetado no `SyncActor` | `Random.nextDouble(0.0, 0.2)` injetado no `SyncEngine` | sim |
+| Falha comum | `failed`, `tentativas + 1`, espera contada do relógio na hora da falha | idem (`agoraDoRelogio()`) | sim |
+| 429 por minuto (com ou sem `request_id`) | `pending`, +60 s a partir do início do `sync`, sem tentativa, sem mensagem; para o `sync` | idem | sim |
+| 429 `daily_ai_limit` | falha comum, não para | idem | sim |
+| 403 `subscription_required` | `pending`, sem prazo, com `erroAssinaturaNecessaria`, sem tentativa | idem | sim |
+| 404 com `request_id` / sem `request_id` | descarta (no DELETE conta como feito) / falha comum | idem | sim |
+| Sucesso e "mudou durante o envio" | `tentativas = 0`, sem prazo; `synced` / `pending` | idem | sim |
+| `deveTentar` | `forcar`, ou sem prazo, ou prazo `<= agora` | idem | sim |
+| `podeTerSidoCriadoNoServidor` | as mesmas duas exceções | idem | sim |
+| O que conta para o freio | `URLError` ou 5xx; 4xx não conta nem zera; sucesso zera | `IOException` ou 5xx; idem | sim |
+| Tamanho do freio | 3 falhas | 3 falhas | sim |
+
+### 9.2 O que não bate
+
+1. **Freio de servidor fora: o iPhone conta por item, o Android conta por pedido.** No iPhone a sequência é de itens
+   **diferentes** (`ContadorDeServidorFora` + `AlvoDoEnvio`): o mesmo item falhando de novo não soma, e o lote de dias é um
+   alvo só. Aqui `Rodada.chamar` soma a cada chamada que falha, sem olhar de qual item veio. Caso real: gasto sem
+   `backendId` cujo POST de recuperação (`SyncEngine.kt`, ~l.847) e o `DELETE` seguinte (~l.741) falham de rede conta 2 de
+   uma vez; numa passada com `forcar`, o mesmo item que falhou de novo soma de novo. Resultado: o Android pode parar a rodada
+   com 2 itens, onde o iPhone espera 3. **Defeito do Android** (a regra do §4 já diz "itens diferentes"; o texto vale, o
+   código não). Vira tarefa (T1 abaixo).
+2. **Nota que não abre por falha do cofre: o iPhone espera, o Android falha.** iPhone: chave trancada = `aguardandoDesbloqueio`
+   (`pending`, +60 s, sem tentativa, sem mensagem; "nota não abre" levaria a tela a oferecer "Descartar nota" numa nota que
+   pode estar boa). Android: `NotaIndisponivelAgora` (Keystore ocupado) vira falha comum: `failed`, conta tentativa, espera
+   crescente e a frase "A nota não está disponível agora…" (teste `indisponivelFalhaComBackoffSemErroNotaNaoAbre`). Um soluço
+   do Keystore gasta tentativas, e a P4 (parar depois de 3) pararia um gasto que não tem nada de errado. **Decisão (16/12):
+   o Android passa a esperar 60 s sem contar tentativa e sem mensagem**, igual ao iPhone, reaproveitando
+   `EstadoSync.aguardandoLimite`. "Não abre" de verdade (`ERRO_NOTA_NAO_ABRE`) continua falha com backoff nos dois. Vira
+   tarefa (T1 abaixo, mesmo PR por mexer nos mesmos arquivos).
+3. **Fronteira de arquivos.** O iPhone (`PoliticaDeReenvio.swift` e `sync-em-partes.md` §2 e §3) cita `PoliticaDeReenvio.kt` e
+   `PoliticaDeReenvioTest.kt` no Android, e o `AGENTS.md` daqui pede o mesmo nome do arquivo Swift. Nenhum dos dois existe:
+   a regra está espalhada em `EstadoSync.backoff`, `ehLimitePorMinuto`, `ehNaoEncontradoDaApi`,
+   `ehFalhaDeTransporteOuServidor` e `Rodada.chamar`, e a tabela de casos do iPhone (classificar, estado do item, espera) não
+   existe como teste aqui (só `backoffDobraAteOTeto`, `EstadoDeSyncTest` com 2 casos de sorteio e os testes do motor). Vira
+   tarefa (T1).
+
+### 9.3 Diferenças aceitas (sem tarefa)
+
+- **`tokenTrancado` e `aguardandoDesbloqueio` por iPhone trancado:** só existem no iPhone (token `WhenUnlocked`). No Android a
+  chave do Keystore não depende da tela destravada (explicado em `network/APIError.kt`); qualquer falha de leitura do cofre já
+  é `LoginIlegivel`. O `PoliticaDeReenvio.kt` daqui não ganha `tokenTrancado`.
+- **Tipo do erro de transporte:** `URLError` no iPhone, `IOException` aqui. Mesmo papel.
+
+### 9.4 Tarefa gerada (a escrita completa está na nota do projeto)
+
+- **T1 [Devin], só Android:** criar `services/PoliticaDeReenvio.kt` (classificar, espera, `deveTentar`, `ContadorDeServidorFora` com
+  `AlvoDoEnvio`), fazer o `SyncEngine` usá-lo (freio por item) e a nota indisponível esperar 60 s sem contar, e escrever
+  `PoliticaDeReenvioTest.kt` com as tabelas do `PoliticaDeReenvioTests.swift` linha a linha. Antes da P4 (mexe nos mesmos
+  arquivos). **Gêmea no iPhone: nenhuma**, ele já tem tudo; ao concluir a T1, as referências de `sync-em-partes.md` passam
+  a ser verdadeiras.
