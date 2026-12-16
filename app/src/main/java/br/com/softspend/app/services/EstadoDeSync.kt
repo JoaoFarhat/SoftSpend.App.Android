@@ -11,7 +11,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.util.Objects
 import java.util.UUID
-import kotlin.math.roundToLong
 
 // O que o motor de envio grava em cada item (o protocolo `Syncavel` do iOS e
 // os `marcar*` do `SyncActor`) e as "fotos" do que foi enviado (T2,
@@ -43,8 +42,8 @@ data class EstadoSync(
         }
 
     companion object {
-        /** Espera fixa do 429 por minuto. */
-        val ESPERA_LIMITE: Duration = Duration.ofSeconds(60)
+        /** Espera fixa do 429 por minuto e da nota indisponível agora. */
+        val ESPERA_LIMITE: Duration = PoliticaDeReenvio.ESPERA_SEM_FALHA
 
         /** `marcarSucesso`: chegou e nada mudou. */
         fun sucesso() = EstadoSync(SyncStatus.SYNCED.valor, null, 0, null)
@@ -61,7 +60,11 @@ data class EstadoSync(
             return EstadoSync(SyncStatus.FAILED.valor, erro, tentativas, agora.plus(backoff(tentativas, sorteio)))
         }
 
-        /** 429 por minuto: não é falha. `pending`, sem erro na tela, sem contar tentativa, de novo em 60 s. */
+        /**
+         * 429 por minuto ou nota indisponível agora (Keystore ocupado): não é
+         * falha. `pending`, sem erro na tela, sem contar tentativa, de novo em
+         * 60 s a partir de [agora] (o início do `sync`).
+         */
         fun aguardandoLimite(atual: EstadoSync, agora: Instant) =
             EstadoSync(SyncStatus.PENDING.valor, null, atual.tentativas, agora.plus(ESPERA_LIMITE))
 
@@ -69,13 +72,9 @@ data class EstadoSync(
         fun aguardandoAssinatura(atual: EstadoSync) =
             EstadoSync(SyncStatus.PENDING.valor, SyncEngine.ERRO_ASSINATURA_NECESSARIA, atual.tentativas, null)
 
-        /** 60 s × min(2^tentativas, 60), com acréscimo de [sorteio] (0 a 0,2); o teto de 3600 s vale depois do sorteio. */
-        fun backoff(tentativas: Int, sorteio: () -> Double): Duration {
-            val multiplicador = if (tentativas >= 6) 60L else minOf(1L shl tentativas.coerceAtLeast(0), 60L)
-            val base = 60.0 * multiplicador
-            val comSorteio = base * (1.0 + sorteio())
-            return Duration.ofNanos((minOf(comSorteio, 3600.0) * 1_000_000_000.0).roundToLong())
-        }
+        /** A espera da falha nº [tentativas] ([PoliticaDeReenvio.espera]), com o [sorteio] de 0 a 0,2. */
+        fun backoff(tentativas: Int, sorteio: () -> Double): Duration =
+            PoliticaDeReenvio.espera(tentativas, sorteio())
     }
 }
 

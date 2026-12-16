@@ -6,6 +6,8 @@ import br.com.softspend.app.models.GastosDia
 import br.com.softspend.app.models.GastosDiaResponse
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.network.APIError
+import br.com.softspend.app.network.FakeSyncApi
+import br.com.softspend.app.network.FakeSyncApi.Endpoint.DELETE_GASTO
 import br.com.softspend.app.network.FakeSyncApi.Endpoint.POST_CICLO
 import br.com.softspend.app.network.FakeSyncApi.Endpoint.POST_DIAS_LOTE
 import br.com.softspend.app.network.FakeSyncApi.Endpoint.POST_GASTO
@@ -511,6 +513,100 @@ class SyncEngineTest {
         assertEquals(SyncStatus.PENDING, terceiro.syncStatus)
         assertEquals(0, terceiro.tentativas)
         assertNull(terceiro.proximaTentativaEm)
+    }
+
+    /**
+     * Dois gastos apagados no aparelho, já no servidor: A sem `backendId`
+     * depois de uma tentativa (POST de recuperação e, se achar, `DELETE`) e B
+     * só `DELETE`. Para o `sync` forçado rodar uma 2ª passada (que tenta A e B
+     * de novo) sem nenhum sucesso no meio (o sucesso zeraria a conta): um dia
+     * novo cuja viagem sumiu no servidor (404: sai do aparelho e os pendentes
+     * caem) e uma viagem nova sem assinatura (403: fica pendente, sem chamada
+     * na 2ª passada). Nenhum dos dois conta nem zera o freio.
+     */
+    private suspend fun prepararGastosApagados(): Pair<GastosDia, GastosDia> {
+        cenario.criarViagemOffline(comGasto = false)
+        assertEquals(0, cenario.sync())
+        val ciclo = cenario.ciclo()
+        val dia = cenario.dias().single()
+        val a = cenario.inserirGasto(dia.id, titulo = "Gasto A")
+        val b = cenario.inserirGasto(dia.id, titulo = "Gasto B")
+        cenario.alterarGasto(a.id) {
+            it.copy(deletadoEm = cenario.agora, tentativas = 1, syncStatusRaw = SyncStatus.FAILED.valor, syncError = "Falha simulada")
+        }
+        cenario.alterarGasto(b.id) { it.copy(deletadoEm = cenario.agora, backendId = 9_999) }
+        cenario.inserirDia(ciclo.id, data = cenario.hoje(1))
+        cenario.inserirCiclo(titulo = "Outra viagem")
+        api.falhar(POST_DIAS_LOTE, FakeSyncApi.naoEncontrado())
+        api.falhar(POST_CICLO, FakeSyncApi.semAssinatura())
+        api.limparChamadas()
+        return a to b
+    }
+
+    /**
+     * O POST de recuperação do mesmo gasto, falhando de rede na passada e de
+     * novo na passada forçada seguinte, conta 1: com 2 itens a rodada não
+     * para (antes, a 3ª chamada com falha parava a rodada antes do B).
+     */
+    @Test fun recuperacaoDoMesmoGastoFalhandoDeNovoNaoSomaNoFreio() = runTest {
+        val (a, b) = prepararGastosApagados()
+        api.falhar(POST_GASTO, IOException("sem rede"))
+        api.falhar(DELETE_GASTO, IOException("sem rede"))
+
+        assertEquals(1, cenario.sync(forcar = true))
+
+        assertEquals(
+            listOf(POST_CICLO, POST_DIAS_LOTE, POST_GASTO, DELETE_GASTO, POST_GASTO, DELETE_GASTO),
+            api.chamadas,
+        )
+        assertFalse(cenario.registros.any { it.startsWith("sync: servidor fora") })
+        assertEquals(3, checkNotNull(cenario.gasto(a.id)).tentativas)
+        assertEquals(2, checkNotNull(cenario.gasto(b.id)).tentativas)
+    }
+
+    /**
+     * POST de recuperação e `DELETE` do mesmo gasto são o mesmo alvo: o
+     * `DELETE` dele falhando de rede de novo na passada forçada não soma, e a
+     * rodada não para com 2 itens (antes, a 3ª falha parava antes do B).
+     */
+    @Test fun recuperacaoEDeleteDoMesmoGastoContamUmaFalhaSo() = runTest {
+        val (a, b) = prepararGastosApagados()
+        api.falhar(DELETE_GASTO, IOException("sem rede"))
+
+        assertEquals(1, cenario.sync(forcar = true))
+
+        assertEquals(
+            listOf(POST_CICLO, POST_DIAS_LOTE, POST_GASTO, DELETE_GASTO, DELETE_GASTO, DELETE_GASTO, DELETE_GASTO),
+            api.chamadas,
+        )
+        assertFalse(cenario.registros.any { it.startsWith("sync: servidor fora") })
+        val apagadoA = checkNotNull(cenario.gasto(a.id))
+        assertNotNull(apagadoA.backendId)
+        assertEquals(SyncStatus.FAILED, apagadoA.syncStatus)
+        assertEquals(3, apagadoA.tentativas)
+        assertEquals(2, checkNotNull(cenario.gasto(b.id)).tentativas)
+    }
+
+    /** Três `DELETE` de gastos diferentes falhando de rede continuam parando a rodada; o 4º não é chamado. */
+    @Test fun tresDeletesDeItensDiferentesInterrompemARodada() = runTest {
+        cenario.criarViagemOffline(comGasto = false)
+        assertEquals(0, cenario.sync())
+        val dia = cenario.dias().single()
+        val gastos = (1..4).map { cenario.inserirGasto(dia.id, titulo = "Gasto $it") }
+        gastos.forEachIndexed { i, gasto ->
+            cenario.alterarGasto(gasto.id) { it.copy(deletadoEm = cenario.agora, backendId = 9_000L + i) }
+        }
+        api.limparChamadas()
+        api.falhar(DELETE_GASTO, IOException("sem rede"))
+
+        cenario.sync(forcar = true)
+
+        assertEquals(listOf(DELETE_GASTO, DELETE_GASTO, DELETE_GASTO), api.chamadas)
+        assertTrue(cenario.registros.any { it == "sync: servidor fora (3 falhas seguidas), passadas restantes canceladas" })
+        val quarto = checkNotNull(cenario.gasto(gastos[3].id))
+        assertEquals(SyncStatus.PENDING, quarto.syncStatus)
+        assertEquals(0, quarto.tentativas)
+        assertNull(quarto.proximaTentativaEm)
     }
 
     @Test fun editarGastoJaEmBackoffMantemOMesmoRelogio() = runTest {

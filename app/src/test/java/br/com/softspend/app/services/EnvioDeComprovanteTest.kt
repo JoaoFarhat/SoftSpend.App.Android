@@ -12,7 +12,6 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -224,30 +223,63 @@ class EnvioDeComprovanteTest {
         assertFalse(fim.comprovanteParaRemover)
     }
 
-    /** Keystore ocupado: falha comum com backoff, **sem** `erroNotaNaoAbre`, e a nota fica. */
-    @Test fun indisponivelFalhaComBackoffSemErroNotaNaoAbre() = runTest {
+    /**
+     * Keystore ocupado: a nota pode estar boa. Espera 60 s a partir do início
+     * do `sync`, **sem** contar tentativa, **sem** erro (nem `erroNotaNaoAbre`),
+     * o gasto segue `pending` e a nota fica (o `aguardandoDesbloqueio` do iPhone).
+     */
+    @Test fun indisponivelEspera60sSemTentativaESemErro() = runTest {
         val gasto = c.subirGastoSemNota()
         c.repo.anexarComprovante(gasto.id, foto, "image/jpeg")
         val ponteiro = c.gasto().comprovanteDataCriptografado
         c.armazem.falhasDeLeitura = 2
+        val agora = c.s.agora
 
         assertEquals(1, c.sync())
 
         assertFalse(UPLOAD_COMPROVANTE in api.chamadas)
         val depois = c.gasto()
-        assertEquals(SyncStatus.FAILED, depois.syncStatus)
-        assertEquals(NotaIndisponivelAgora.MENSAGEM, depois.syncError)
-        assertNotEquals(SyncEngine.ERRO_NOTA_NAO_ABRE, depois.syncError)
-        assertEquals(1, depois.tentativas)
-        assertNotNull(depois.proximaTentativaEm)
+        assertEquals(SyncStatus.PENDING, depois.syncStatus)
+        assertNull(depois.syncError)
+        assertEquals(0, depois.tentativas)
+        assertEquals(agora.plusSeconds(60), depois.proximaTentativaEm)
         assertEquals(ponteiro, depois.comprovanteDataCriptografado)
         // A única chave é a criada ao anexar: o soluço não criou outra.
         assertEquals(1, c.armazem.adicionadas.get())
 
-        // O soluço passou: a nota sobe no sync forçado.
+        // Antes dos 60 s, sem forçar, nada é tentado.
         api.limparChamadas()
-        assertEquals(0, c.sync(forcar = true))
+        assertEquals(1, c.sync())
+        assertTrue(api.chamadas.isEmpty())
+
+        // O soluço passou e a espera venceu: a nota sobe.
+        c.s.relogio.avancar(60)
+        assertEquals(0, c.sync())
         assertArrayEquals(foto, api.uploads.single().bytes)
+        assertEquals(SyncStatus.SYNCED, c.gasto().syncStatus)
+    }
+
+    /** A nota indisponível não para a rodada: o gasto seguinte ainda sobe a nota dele. */
+    @Test fun indisponivelNaoParaARodada() = runTest {
+        c.s.criarViagemOffline()
+        val dia = c.s.dias().single()
+        val segundo = c.s.inserirGasto(dia.id, titulo = "Jantar")
+        assertEquals(0, c.sync())
+        val primeiro = c.s.gastos().first()
+        c.repo.anexarComprovante(primeiro.id, foto, "image/jpeg")
+        c.repo.anexarComprovante(segundo.id, foto, "image/jpeg")
+        api.limparChamadas()
+        // Só a primeira leitura da chave falha (as duas tentativas internas dela).
+        c.armazem.falhasDeLeitura = 2
+
+        assertEquals(1, c.sync())
+
+        assertEquals(1, api.uploads.size)
+        val esperando = checkNotNull(c.s.gasto(primeiro.id))
+        assertEquals(SyncStatus.PENDING, esperando.syncStatus)
+        assertEquals(0, esperando.tentativas)
+        assertNull(esperando.syncError)
+        assertEquals(SyncStatus.SYNCED, checkNotNull(c.s.gasto(segundo.id)).syncStatus)
     }
 
     // endregion
