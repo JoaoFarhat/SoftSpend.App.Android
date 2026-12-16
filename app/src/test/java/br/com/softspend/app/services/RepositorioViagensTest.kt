@@ -10,6 +10,7 @@ import br.com.softspend.app.models.GastosDiaResponse
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.contar
+import br.com.softspend.app.network.APIError
 import br.com.softspend.app.network.FakeListasAPI
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -27,6 +28,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -127,6 +129,7 @@ class RepositorioViagensTest {
         c = Cenario().apply { conectado = false }
         c.repo.atualizar()
         assertTrue(c.api.chamadasResumo.isEmpty())
+        assertFalse(c.repo.estadoDaLeitura.value.carregando)
         c.conectado = true
         c.api.paginasDeResumo = listOf(listOf(cicloResp(50)))
         c.repo.atualizar()
@@ -134,16 +137,23 @@ class RepositorioViagensTest {
         assertEquals(1, c.s.ciclos().size)
     }
 
-    @Test fun leituraComErroNaoMarcaComoLidoETentaDeNovo() = runTest {
+    @Test fun leituraComErroPropagaNaoMarcaComoLidoETentaDeNovo() = runTest {
         c = Cenario()
         c.api.erroNaChamadaResumo = 1
-        c.repo.atualizar()
+        try {
+            c.repo.atualizar()
+            fail("esperava APIError.ServerError")
+        } catch (e: APIError.ServerError) {
+            assertEquals(500, e.statusCode)
+        }
+        assertFalse(c.repo.estadoDaLeitura.value.carregando)
         assertEquals(1, c.api.chamadasResumo.size)
         c.api.erroNaChamadaResumo = null
         c.api.paginasDeResumo = listOf(listOf(cicloResp(50)))
         c.repo.atualizar()
         assertEquals(2, c.api.chamadasResumo.size)
         assertEquals(1, c.s.ciclos().size)
+        assertFalse(c.repo.estadoDaLeitura.value.carregando)
     }
 
     @Test fun puxarParaAtualizarReleOServidor() = runTest {
@@ -599,7 +609,13 @@ class RepositorioViagensTest {
         c.repo.atualizar()
         // A segunda página falha: a leitura morre no meio e o `antes_de` fica velho.
         c.api.erroNaChamadaResumo = 2
-        c.repo.carregarMaisViagens()
+        try {
+            c.repo.carregarMaisViagens()
+            fail("esperava APIError.ServerError")
+        } catch (e: APIError.ServerError) {
+            assertEquals(500, e.statusCode)
+        }
+        assertFalse(c.repo.estadoDaLeitura.value.carregando)
         c.api.erroNaChamadaResumo = null
         // A página que chega depois não é de uma leitura íntegra: só atualiza, não apaga.
         c.repo.carregarMaisViagens()

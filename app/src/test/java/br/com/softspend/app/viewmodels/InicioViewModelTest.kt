@@ -238,6 +238,27 @@ class InicioViewModelTest {
         assertNull(vm.estado.value.erro)
     }
 
+    @Test fun erroNaLeituraInicialMostraODialogo() {
+        repo.erroNaProximaAtualizacao = APIError.ServerError("Servidor fora", "req-1", 500)
+        val vm = vm()
+        assertEquals("Servidor fora", vm.estado.value.erro?.mensagem)
+        assertEquals("req-1", vm.estado.value.erro?.requestId)
+    }
+
+    @Test fun leituraInicialComSucessoNaoMostraErro() {
+        val vm = vm()
+        assertNull(vm.estado.value.erro)
+    }
+
+    @Test fun erroNoPuxarParaAtualizarMostraODialogo() {
+        val vm = vm()
+        repo.erroNaProximaAtualizacao = APIError.ServerError("Não carregou", "req-2", 500)
+        vm.puxarParaAtualizar()
+        scheduler.advanceUntilIdle()
+        assertEquals("Não carregou", vm.estado.value.erro?.mensagem)
+        assertEquals("req-2", vm.estado.value.erro?.requestId)
+    }
+
     @Test fun apagarGastoComFalhaMostraODialogo() {
         val viagem = viagemDeTeste(ida = dia(1), volta = dia(10))
         val hoje = viagem.dias.first { it.data == dia(5) }

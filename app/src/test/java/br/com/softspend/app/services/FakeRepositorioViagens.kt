@@ -42,9 +42,12 @@ internal class FakeRepositorioViagens : Repositorio {
             }
         }
 
+    var erroNaProximaAtualizacao: Exception? = null
+
     override suspend fun atualizar(forcar: Boolean) {
         chamadasAtualizar++
         if (forcar) chamadasAtualizarForcado++
+        erroNaProximaAtualizacao?.let { erroNaProximaAtualizacao = null; throw it }
     }
     override suspend fun carregarMaisViagens() { chamadasCarregarMais++ }
 

@@ -1,5 +1,6 @@
 package br.com.softspend.app.viewmodels
 
+import br.com.softspend.app.network.APIError
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.viagemDeTeste
@@ -15,6 +16,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 
@@ -78,6 +80,18 @@ class ViagensViewModelTest {
         vm.carregarMaisViagens()
         scheduler.advanceUntilIdle()
         assertEquals(1, repo.chamadasCarregarMais)
+    }
+
+    @Test fun erroNaLeituraInicialMostraODialogo() {
+        repo.erroNaProximaAtualizacao = APIError.ServerError("Servidor fora", "req-1", 500)
+        val vm = vm()
+        assertEquals("Servidor fora", vm.estado.value.erro?.mensagem)
+        assertEquals("req-1", vm.estado.value.erro?.requestId)
+    }
+
+    @Test fun leituraInicialComSucessoNaoMostraErro() {
+        val vm = vm()
+        assertNull(vm.estado.value.erro)
     }
 
     @Test fun abrirViagemNaoTrocaADoInicio() {

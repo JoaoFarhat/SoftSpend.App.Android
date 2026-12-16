@@ -437,6 +437,7 @@ class RepositorioViagens(
             } catch (e: Exception) {
                 // Leitura falha não conta: o próximo `atualizar` (ou puxar) tenta de novo.
                 leituraDeCiclos = null
+                throw e
             } finally {
                 _estadoDaLeitura.value = _estadoDaLeitura.value.copy(carregando = false)
             }
