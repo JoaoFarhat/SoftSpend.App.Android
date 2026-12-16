@@ -5,7 +5,6 @@ import br.com.softspend.app.models.PainelHoje
 import br.com.softspend.app.models.Viagem
 import java.io.File
 import java.time.LocalDate
-import java.time.ZoneId
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -28,11 +27,11 @@ import kotlinx.coroutines.withContext
  * só, em vez das chamadas espalhadas do iOS (`salvarLocal`, `loadCiclos`,
  * `registrar`, `scenePhase`).
  *
- * - Com usuário logado, coleta as viagens dele ([viagensDoUsuario], em
- *   produção o `observarViagens()` — que já emite depois de editar, lançar,
- *   sincronizar e ler do servidor), com espera de [espera] ms, junto com o
- *   [hoje] do app (o `RelogioDoDia`, que muda na volta ao primeiro plano e na
- *   virada do dia), e chama o [PainelHojeApp.atualizar].
+ * - Com usuário logado, coleta a viagem do início dele ([viagemDoInicio], em
+ *   produção o `observarViagemDoInicio()` — que já emite depois de editar,
+ *   lançar, sincronizar e ler do servidor), com espera de [espera] ms, junto
+ *   com o [hoje] do app (o `RelogioDoDia`, que muda na volta ao primeiro
+ *   plano e na virada do dia), e chama o [PainelHojeApp.atualizar].
  * - Sem usuário, apaga o arquivo na hora. Trocar de conta passa por aqui
  *   também: a coleta da conta anterior é cancelada antes da nova começar.
  * - Só avisa o widget ([avisador]) quando o conteúdo mudou.
@@ -45,21 +44,19 @@ import kotlinx.coroutines.withContext
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class PainelHojeAtualizador(
     private val usuario: Flow<String?>,
-    private val viagensDoUsuario: (String) -> Flow<List<Viagem>>,
+    private val viagemDoInicio: (String) -> Flow<Viagem?>,
     private val hoje: Flow<LocalDate>,
     private val arquivo: File,
     private val avisador: AvisadorDoWidget,
     /** O usuário logado agora (o `AuthService.usuarioAtual?.id`). */
     private val usuarioAtual: () -> String?,
-    /** O fuso do celular, lido a cada gravação (só para o ano do `periodo`; o dia não tem fuso). Sem padrão. */
-    private val fuso: () -> ZoneId,
     private val espera: Long = ESPERA_MS,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val registrar: (String) -> Unit = { Log.w(TAG, it) },
 ) {
     private sealed interface Pedido {
         data object Apagar : Pedido
-        class Gravar(val userId: String, val viagens: List<Viagem>, val hoje: LocalDate) : Pedido
+        class Gravar(val userId: String, val viagem: Viagem?, val hoje: LocalDate) : Pedido
     }
 
     /** Começa a coleta no [escopo] (o do app); cancelar o `Job` para. */
@@ -71,9 +68,9 @@ class PainelHojeAtualizador(
                     flowOf<Pedido>(Pedido.Apagar)
                 } else {
                     combine(
-                        viagensDoUsuario(id).debounce(espera),
+                        viagemDoInicio(id).debounce(espera),
                         hoje.distinctUntilChanged(),
-                    ) { viagens, dia -> Pedido.Gravar(id, viagens, dia) }
+                    ) { viagem, dia -> Pedido.Gravar(id, viagem, dia) }
                 }
             }
             .collect { pedido -> processar(pedido) }
@@ -85,11 +82,10 @@ class PainelHojeAtualizador(
                 when (pedido) {
                     Pedido.Apagar -> PainelHoje.apagar(arquivo)
                     is Pedido.Gravar -> PainelHojeApp.atualizar(
-                        viagens = pedido.viagens,
+                        viagem = pedido.viagem,
                         userId = pedido.userId,
                         hoje = pedido.hoje,
                         arquivo = arquivo,
-                        fuso = fuso(),
                         aindaVale = { usuarioAtual() == pedido.userId },
                     )
                 }
