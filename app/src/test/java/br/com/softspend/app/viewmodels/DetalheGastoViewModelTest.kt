@@ -11,10 +11,14 @@ import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.NotaFiscal
 import br.com.softspend.app.services.ResultadoLeitura
+import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
 import java.math.BigDecimal
+import java.time.Clock
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -73,11 +77,17 @@ class DetalheGastoViewModelTest {
     private fun Viagem.comGasto(gasto: Gasto): Viagem =
         copy(dias = dias.map { if (it.id == gasto.diaId) it.copy(gastos = listOf(gasto)) else it })
 
+    private fun relogioNoDia(n: Int) = RelogioDoDia(
+        relogio = Clock.fixed(Instant.parse("2026-07-${"%02d".format(n)}T12:00:00Z"), ZoneId.of("UTC")),
+        fuso = { ZoneId.of("America/Sao_Paulo") },
+    )
+
     private fun abrir(
         gastoId: UUID,
         lerNotaSalva: suspend (UUID) -> ResultadoLeitura? = { repo.lerComprovante(it) },
         baixarFoto: suspend (String) -> ByteArray? = { null },
         abrirArquivo: suspend (Uri) -> NotaFiscal.Arquivo = { NotaFiscal.Arquivo.Erro(NotaFiscal.ERRO_LER) },
+        relogio: RelogioDoDia = relogioNoDia(2),
     ): DetalheGastoViewModel =
         DetalheGastoViewModel(
             repo,
@@ -88,6 +98,7 @@ class DetalheGastoViewModelTest {
             baixarFoto = baixarFoto,
             codificar = { byteArrayOf(9) },
             trabalho = dispatcher,
+            relogio = relogio,
         ).also { scheduler.advanceUntilIdle() }
 
     @Test fun mostraOGastoComODiaEAViagem() {
@@ -179,6 +190,41 @@ class DetalheGastoViewModelTest {
         repo.segurarEscrita!!.complete(Unit)
         scheduler.advanceUntilIdle()
         assertEquals(1, repo.gastosApagados.size)
+    }
+
+    // MARK: Lançar de novo
+
+    @Test fun lancarDeNovoUsaAViagemDoGastoQuandoElaTemHoje() {
+        val (viagem, id) = viagemComGasto()
+        repo.viagens.value = listOf(viagem)
+        val vm = abrir(id, relogio = relogioNoDia(2))
+        vm.lancarDeNovo()
+        scheduler.advanceUntilIdle()
+        assertEquals("lancar/${viagem.id}?comFoto=false&copiarDe=$id", vm.estado.value.rotaLancarDeNovo)
+        assertNull(vm.estado.value.erro)
+
+        vm.lancarDeNovoNavegado()
+        assertNull(vm.estado.value.rotaLancarDeNovo)
+    }
+
+    @Test fun viagemEncerradaVaiParaAViagemDeHoje() {
+        val (antiga, id) = viagemComGasto()
+        val atual = viagemDeTeste(titulo = "Atual", ida = d(5), volta = d(7))
+        repo.viagens.value = listOf(antiga, atual)
+        val vm = abrir(id, relogio = relogioNoDia(5))
+        vm.lancarDeNovo()
+        scheduler.advanceUntilIdle()
+        assertEquals("lancar/${atual.id}?comFoto=false&copiarDe=$id", vm.estado.value.rotaLancarDeNovo)
+    }
+
+    @Test fun semViagemHojeMostraAFraseENaoNavega() {
+        val (antiga, id) = viagemComGasto()
+        repo.viagens.value = listOf(antiga)
+        val vm = abrir(id, relogio = relogioNoDia(5))
+        vm.lancarDeNovo()
+        scheduler.advanceUntilIdle()
+        assertNull(vm.estado.value.rotaLancarDeNovo)
+        assertEquals("Crie a viagem desta data para lançar", vm.estado.value.erro?.mensagem)
     }
 
     // MARK: A nota do bloco do topo (§8.4)
