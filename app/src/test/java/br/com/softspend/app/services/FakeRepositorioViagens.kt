@@ -238,9 +238,12 @@ internal fun gastoDeTeste(
     comprovantePdf: Boolean = false,
     comprovanteUrl: String? = null,
     syncStatus: SyncStatus = SyncStatus.SYNCED,
+    categoria: Categoria = Categoria.ALIMENTACAO,
+    moedaOriginal: String? = null,
 ) = br.com.softspend.app.models.Gasto(
     id = UUID.randomUUID(), backendId = null, diaId = diaId, titulo = titulo, valor = valor,
-    categoria = Categoria.ALIMENTACAO, criadoEm = criadoEm, syncStatus = syncStatus, syncError = null,
+    categoria = categoria, criadoEm = criadoEm, syncStatus = syncStatus, syncError = null,
     comprovanteAnexado = comComprovante, syncErrorDaViagem = null,
     comprovantePdf = comprovantePdf, comprovanteUrl = comprovanteUrl,
+    moedaOriginal = moedaOriginal,
 )

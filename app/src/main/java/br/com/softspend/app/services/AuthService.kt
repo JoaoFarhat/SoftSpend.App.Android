@@ -142,6 +142,12 @@ class AuthService(
      */
     private val desligarBloqueio: () -> Unit = {},
     /**
+     * Esvazia a nota recebida pelo "Compartilhar" (`NotaRecebida`, regra 8 do
+     * plano): toda saída de sessão chama — ela é da conta que saiu e não pode
+     * aparecer para a próxima.
+     */
+    private val esvaziarNotaRecebida: () -> Unit = {},
+    /**
      * O marcador "apagar dados de <userId> pendente" (docs/exclusao-de-conta.md):
      * gravado antes do `DELETE /auth/conta`, só sai quando a limpeza local
      * terminou sem falha. No aparelho é um arquivo em `noBackupFilesDir`
@@ -282,6 +288,8 @@ class AuthService(
 
         apagarTokensDoCofre()
         usuario.apagar()
+        // A nota compartilhada que ainda esperava era da sessão que terminou.
+        runCatching { esvaziarNotaRecebida() }
         // O relatório baixado tem dado financeiro da conta que saiu (§7.4).
         runCatching { apagarRelatorios() }
         // Os avisos de diária têm valor de gasto: não ficam na bandeja de quem saiu.
@@ -595,6 +603,7 @@ class AuthService(
             contexto: Context,
             avisadorDoWidget: AvisadorDoWidget = AvisadorDoWidget.Nenhum,
             desligarBloqueio: () -> Unit = {},
+            esvaziarNotaRecebida: () -> Unit = {},
         ): AuthService {
             val escopo = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
             val cofre = CofreKeystore(contexto)
@@ -623,14 +632,22 @@ class AuthService(
                 // Banco, arquivos e preferências: fora da thread principal.
                 apagarDadosLocais = { userId ->
                     withContext(Dispatchers.IO) {
-                        ApagarDadosLocais.apagar(userId, contexto, cofre, avisadorDoWidget = avisadorDoWidget) {
+                        ApagarDadosLocais.apagar(
+                            userId, contexto, cofre,
+                            avisadorDoWidget = avisadorDoWidget,
+                            esvaziarNotaRecebida = esvaziarNotaRecebida,
+                        ) {
                             BancoLocal.abertura(contexto)
                         }
                     }
                 },
                 apagarDadosDaConta = { userId ->
                     withContext(Dispatchers.IO) {
-                        ApagarDadosLocais.apagar(userId, contexto, cofre, somenteDaConta = true) {
+                        ApagarDadosLocais.apagar(
+                            userId, contexto, cofre,
+                            somenteDaConta = true,
+                            esvaziarNotaRecebida = esvaziarNotaRecebida,
+                        ) {
                             BancoLocal.abertura(contexto)
                         }
                     }
@@ -655,6 +672,7 @@ class AuthService(
                     escopo.launch { runCatching { avisadorDoWidget.avisar() } }
                 },
                 desligarBloqueio = desligarBloqueio,
+                esvaziarNotaRecebida = esvaziarNotaRecebida,
                 relogio = relogio,
             )
             return auth

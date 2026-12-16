@@ -98,7 +98,7 @@ object Rotas {
     const val TODOS_GASTOS = "todos_gastos?filtro={filtro}&cicloId={cicloId}"
     const val GASTO = "gasto/{gastoId}"
     /** "+"/"Lançar sem foto" abre `lancar/{id}`; "Fotografar comprovante" abre `lancar/{id}?comFoto=true`. */
-    const val LANCAR = "lancar/{cicloId}?comFoto={comFoto}"
+    const val LANCAR = "lancar/{cicloId}?comFoto={comFoto}&copiarDe={copiarDe}"
     const val LANCAR_EDITAR = "lancar/{cicloId}/{gastoId}"
     const val FECHAR_VIAGEM = "fechar_viagem/{cicloId}"
     /** "Importar fatura do cartão" do menu da viagem: tela cheia, sem a barra de abas. */
@@ -396,6 +396,7 @@ private fun NavGraphBuilder.telasCompartilhadas(
         arguments = listOf(
             navArgument(LancarGastoViewModel.ARG_CICLO_ID) { type = NavType.StringType },
             navArgument(LancarGastoViewModel.ARG_COM_FOTO) { type = NavType.BoolType; defaultValue = false },
+            navArgument(LancarGastoViewModel.ARG_COPIAR_DE) { type = NavType.StringType; nullable = true; defaultValue = null },
         ),
     ) {
         val vm: LancarGastoViewModel = viewModel(factory = fabrica)

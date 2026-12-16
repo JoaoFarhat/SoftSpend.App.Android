@@ -74,17 +74,35 @@ Já anotado nas sugestões do iOS: `comparar` ordenava só por `fim`; duas viage
 mudavam quais entram nas 5 da mediana e nas 10 da lista. Desempatar pelo `cicloId` em minúsculas, **no iOS e no Android**, com um
 teste cada. O desempate já entrou; a tarefa 11a fica só com o `ComparacaoViewModel`.
 
-### 2.6 Tarefas [Devin]
+### 2.6 Respostas de 15/12 e o que o iPhone já fez (conferido em 16/12)
 
-- **11a:** `viewmodels/ComparacaoViagensViewModel.kt` (estado puro, sem Compose) e `viagemIncompletaParaComparacao` em
-  `ComparacaoViagens`, com seus testes.
-- **11b** (depende de 11a): `scenes/CompararViagensView.kt`, rota `comparar_viagens`, botão "Comparar" em `ViagensView`
-  (aparece com `ModeloComparacaoViagens.montar(...).comparavel`, que já tira as incompletas), aviso `avisoIncompletas`,
-  descrições de acessibilidade, testes Compose.
-- **11c** (depende de 11a, paralela à 11b): sugestão com "Usar" em `NewCicloView`, pela
-  `ComparacaoViagens.sugestaoDiaria(viagens, hoje)` (sem as incompletas), com os testes da §2.4.
-- Gate de cada tarefa: `./gradlew testDebugUnitTest assembleDebug lintDebug` verde; nenhum `Double` nas contas de dinheiro;
-  nenhuma cor solta; PR lista os arquivos tocados e o que ficou sem teste em aparelho.
+Respostas: P1 o Comparar sai junto nos dois apps (paridade); P2 o Dividir começa pelo servidor; P3 "Acertado" só na tela na v1;
+P4 textos da §2.1 aprovados. **O iPhone já tem as telas** (#319 "Comparar viagens", #320 sugestão na Nova viagem; o
+`AcertoViagem.swift` é igual ao daqui). Como o Android segue o iOS, onde o iPhone ficou diferente desta especificação **vale o
+iPhone** (nomes dos arquivos e textos iguais):
+
+- O botão "Comparar" em Viagens fica **sempre visível** (no iPhone, ao lado do "+"); com menos de 2 viagens a tela mostra o
+  estado vazio. A frase de "só aparece com 2 ou mais" da §2.1 não vale.
+- Nome do ViewModel: `ComparacaoViagensViewModel` (não `ComparacaoViewModel`); título curto = `nomeCidade(titulo)` (ou o título
+  inteiro se vazio), não o `EncurtarViagem`.
+- A linha da sugestão é "Nas suas últimas viagens: R$ 175 por dia", **sem ponto final**; o botão é "Usar".
+- Linha da tabela: "Média R$ 200,00 por dia" (não "…/dia"); no estado de erro, "Não foi possível ler suas viagens agora. Tente
+  de novo." com o botão "Tentar de novo".
+- Regra que a §2.1 não tinha: viagem encerrada cujos gastos no aparelho não somam o `gastoTotal` gravado fica **fora** da
+  comparação e da sugestão, com o aviso "1 viagem ficou de fora porque os dados dela ainda não estão completos neste celular."
+  (plural: "N viagens ficaram de fora porque os dados delas ainda não estão completos neste celular."). Evita uma média errada
+  quando a viagem veio do servidor sem os dias.
+
+### 2.7 Tarefas [Devin]
+
+- **11a:** `services/ComparacaoViagens.kt` ganha `viagemIncompletaParaComparacao` e `sugestaoDiaria(viagens, hoje)`;
+  `viewmodels/ComparacaoViagensViewModel.kt` (modelo e estado puros, sem Compose) com seus testes.
+- **11b** (depende de 11a): `scenes/CompararViagensView.kt`, rota `comparar_viagens`, botão "Comparar" em `ViagensView`,
+  descrições de acessibilidade, testes de tela.
+- **11c** (depende de 11a, paralela à 11b): `viewmodels/SugestaoDiariaNovaViagem.kt` e a linha com "Usar" em `NewCicloView`.
+- Gate de cada tarefa: `./gradlew testDebugUnitTest assembleDebug lintDebug` verde; nenhum `Double` nas contas de dinheiro (só
+  na altura das barras, no desenho); nenhuma cor solta; PR lista os arquivos tocados e o que ficou sem teste em aparelho.
+- O iPhone não precisa de tarefa gêmea: já tem as três peças.
 
 ## 3. Fase 12: Dividir com amigos
 
@@ -144,7 +162,7 @@ campos reais vêm do servidor.
 - **12f** (12e): acessibilidade e testes instrumentados da fase.
 - **12g** (12b): `ComparacaoViagens` contando a sua parte (regra 4 do plano) + teste.
 
-## 4. Perguntas para o usuário
+## 4. Perguntas para o usuário (respondidas em 15/12: P1 não, saem juntos; P2 sim; P3 só na tela; P4 aprovados, ver §2.6)
 
 - **P1 (fase 11):** o Android pode lançar o "Comparar viagens" **antes** do iPhone (a regra e os textos estão fechados aqui e não
   dependem de servidor)? Recomendo sim; o iPhone copia os mesmos textos depois.

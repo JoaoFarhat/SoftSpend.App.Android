@@ -160,9 +160,9 @@ O `AuthService` continua dono da sessão (entrar, sair, apagar conta): o `Perfil
 
 ### 4.1 Lógica pura (sem Android, a mais testada)
 
-Portada do iOS para funções e classes Kotlin puras em `models/` e `services/`, com **os mesmos nomes de teste** do Swift:
+Portada do iOS para funções e classes Kotlin puras em `models/` e `services/`, com **os mesmos nomes de teste** do Swift; a linha da previsão é a exceção nova, primeiro no Android:
 
-| Kotlin | iOS (arquivo) | Testes do iOS |
+| Kotlin | iOS (arquivo) | Testes |
 |---|---|---|
 | `ResumoViagem`, `DiaResumo`, `EstadoViagem`, `intervaloViagem`, `intervaloDoPeriodo`, `cicloDoInicio`, `cicloIdDoInicio`, `IntervaloDeViagem`, `comecouAntes` | `Tema/ResumoViagem.swift` | `ResumoViagemTests` (todos) |
 | `ValoresViagem` (`diaria`, `total`; arredonda a 2 casas, `HALF_UP`), `codigoCidade`, `nomeCidade` | `ResumoViagem.swift`, `CartaoPassagem.swift` | `ResumoViagemTests` (`valores`, `codigos`) |
@@ -174,6 +174,7 @@ Portada do iOS para funções e classes Kotlin puras em `models/` e `services/`,
 | `fraseFechamento`, `nomeArquivoExportacao` | `FecharViagemView.swift`, `CiclosViewModel.swift` | `NomeArquivoExportacaoTests` (os 5 puros) |
 | `sobraDepois`, `LimiteTexto`, `LimiteValor` | `LancamentoGasto.swift`, `LimiteTexto.swift` | `LimiteTituloTests`, `LancamentoGastoTests` (a parte sem foto) |
 | `formatarBRLCurto`, `formatarValorSemSimbolo`, `diaPorExtenso`, `diaDaSemana`, `periodoPorExtenso`, `dataCurta`, `horaCurta` | `ValorMonetario.swift`, `BarrasPorDia.swift`, `CartaoPassagem.swift`, `LinhaGasto.swift`, `AvisoDiaria.swift` | `FormatacaoTests` |
+| `previsaoDoFim`, `frasePrevisao`, `ResumoViagem.saldoPrevisto` | — (regra nova, primeiro no Android) | `PrevisaoViagemTest` |
 
 Regras que um erro aqui quebra sem barulho:
 - **Dinheiro é `BigDecimal` do começo ao fim**, nunca `Double` (nem para a barra: a proporção da barra é a única conta em
@@ -183,6 +184,11 @@ Regras que um erro aqui quebra sem barulho:
   o `NumberFormat` do Java usa `U+00A0`, trocar igual).
 - Um dia vale pela **data do dia** (`dia.data`), não pelo horário em que o gasto foi criado (`gastoAs2350ContaNoDia`).
 - `ResumoViagem.semComprovante` conta a remoção pendente como "sem comprovante" (`remocaoPendenteDoComprovanteContaComoSemComprovante`).
+- `previsaoDoFim` só vale durante a viagem, a partir do 2º dia e com total maior que zero. Os dias são contínuos do primeiro
+  ao último e um dia ausente vale zero. A média é a soma dos dias antes de hoje dividida pela quantidade deles; hoje e cada
+  dia que falta entram pelo maior entre essa média e o que já está lançado neles. O saldo previsto é total menos essa
+  previsão, arredondado para o real inteiro (`HALF_UP`). `frasePrevisao` tem só: "No ritmo atual, você termina com
+  {BRLCurto} sobrando.", "No ritmo atual, você passa {BRLCurto} do total." e "No ritmo atual, você gasta o total certinho."
 - Gasto, dia ou viagem com `deletadoEm` **não existem** para nenhuma tela nem para nenhuma conta (`deletadoNaoContaEmNada`).
 
 ## 5. Tema, cores, tamanhos e componentes
@@ -304,6 +310,8 @@ Cartão `superficie`, raio 20 (`Raio.passagem`), com os dois recortes laterais e
 - Linha do período à direita: durante "{dia}º de {de} dias"; antes: vazio; depois: "1 dia" ou "N dias".
 - **Durante**: "Ainda dá para gastar hoje" + valor em destaque; se passou da diária, no lugar: "Passou {valor} hoje" em `estouro`
   (uma linha só, encolhe em vez de quebrar). Abaixo: "Você gastou {BRL} dos {BRLCurto} de hoje" e as barras por dia.
+  Com `saldoPrevisto != null`, a frase de `frasePrevisao` fica abaixo das barras, em 13 sp; na falta ela usa `estouro`,
+  nas outras `textoFraco`.
 - **Antes**: "Começa" (ou "Começa em") e "amanhã" ou "{n} dias" em destaque; "{total} para {N dias}, {diária} por dia".
 - **Encerrada**: "Viagem encerrada" e "Você gastou {BRL} dos {BRLCurto}".
 
@@ -440,6 +448,13 @@ Título curto na barra e o botão **"Editar"** (abre `lancar/{cicloId}/{gastoId}
 - Lista de 4 linhas (cada uma um único elemento de acessibilidade, "rótulo valor"): **"Data"** ("23/07, 13:42": `dataCurta` +
   `horaCurta` do `criadoEm`), **"Categoria"**, **"Comprovante"** ("anexado" com check em `ok`; sem foto: "sem foto" em
   `textoFraco` na fase 4; a fase 5 põe o botão "Adicionar comprovante"), **"Envio"** (§6.2, com o texto de detalhe embaixo).
+- Botão **"Lançar de novo"** (`marcaTexto`, altura mínima 48 dp) acima de "Apagar gasto"; escondido quando o gasto tem
+  `moedaOriginal` (outra moeda). Ao tocar: se a viagem do gasto tem o dia de hoje, o destino é ela; senão o destino é o
+  `ViagemDoDia.viagemEDia(hoje, viagens, fuso)`. Sem destino, o diálogo **"Não deu certo"** mostra **"Crie a viagem desta
+  data para lançar"** e nada navega. Com destino, abre uma vez
+  `lancar/{cicloId}?comFoto=false&copiarDe={gastoId}`: o rascunho copia descrição, valor em reais e categoria
+  (`RascunhoGasto.copiando`), sem comprovante, sem virar edição e sem marcar campos como digitados; o dia é o de hoje
+  (sem cair no primeiro dia) e salvar chama `criarGasto` sem mexer no gasto de origem.
 - Botão **"Apagar gasto"** (destrutivo, em `estouro`, altura mínima 48 dp), desligado enquanto apaga. Pede confirmação:
   título **"Apagar este gasto?"**, mensagem "{título}, {BRL}. O gasto sai da viagem.", botões **"Apagar gasto"** e **"Cancelar"**.
   Sucesso: volta. Falha: diálogo **"Não deu certo"** com **"Não foi possível apagar o gasto. Tente novamente."** e **"OK"**

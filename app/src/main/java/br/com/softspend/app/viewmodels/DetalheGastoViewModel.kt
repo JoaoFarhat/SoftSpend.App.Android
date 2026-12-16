@@ -13,7 +13,10 @@ import br.com.softspend.app.models.ResultadoComprovante
 import br.com.softspend.app.services.ErroSemEspaco
 import br.com.softspend.app.services.NotaFiscal
 import br.com.softspend.app.services.Repositorio
+import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.ResultadoLeitura
+import br.com.softspend.app.services.ViagemDoDia
+import br.com.softspend.app.services.fusoDoCelular
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -22,6 +25,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -80,6 +84,8 @@ data class EstadoDetalheGasto(
     val erro: MensagemDeErro? = null,
     /** Apagou: a tela volta. */
     val concluido: Boolean = false,
+    /** Rota do formulário de "Lançar de novo"; consumida pela tela para navegar uma vez. */
+    val rotaLancarDeNovo: String? = null,
 )
 
 /**
@@ -108,6 +114,8 @@ class DetalheGastoViewModel(
     private val codificar: (Bitmap) -> ByteArray? = { NotaFiscal.codificar(it) },
     /** Onde roda o que é pesado (decodificar, codificar, cifrar e gravar a nota). */
     private val trabalho: CoroutineDispatcher = Dispatchers.Default,
+    /** O "hoje" e o fuso do celular, para achar a viagem do relançamento. */
+    private val relogio: RelogioDoDia = RelogioDoDia(fuso = ::fusoDoCelular),
 ) : ViewModel() {
 
     private val gastoId: UUID? = salvo.get<String>(ARG_GASTO_ID)?.let { runCatching { UUID.fromString(it) }.getOrNull() }
@@ -144,6 +152,9 @@ class DetalheGastoViewModel(
     private var urlFalhou: String? = null
     private var download: Job? = null
     private var urlEmDownload: String? = null
+
+    /** Um "Lançar de novo" em andamento: o segundo toque não navega de novo. */
+    private var lancandoDeNovo = false
 
     private val _estado = MutableStateFlow(EstadoDetalheGasto(carregando = gastoId != null))
     val estado: StateFlow<EstadoDetalheGasto> = _estado.asStateFlow()
@@ -357,6 +368,49 @@ class DetalheGastoViewModel(
         }
     }
 
+    // MARK: Lançar de novo
+
+    /**
+     * "Lançar de novo": abre o formulário de gasto novo copiando este. Se a
+     * viagem dele tem o dia de hoje, o destino é ela; senão vale a viagem que
+     * contém hoje (`ViagemDoDia`, com a escolha de sobreposição já dela). Sem
+     * viagem para hoje, nada navega e a tela mostra a frase no diálogo.
+     */
+    fun lancarDeNovo() {
+        val item = _estado.value.gasto ?: return
+        if (item.gasto.moedaOriginal != null || lancandoDeNovo) return
+        lancandoDeNovo = true
+        viewModelScope.launch {
+            val destino = try {
+                destinoDeCopia(item)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            lancandoDeNovo = false
+            if (destino == null) {
+                _estado.update { it.copy(erro = ERRO_SEM_VIAGEM_HOJE) }
+            } else {
+                val rota = "lancar/${destino.viagem.id}?comFoto=false&copiarDe=${item.gasto.id}"
+                _estado.update { it.copy(rotaLancarDeNovo = rota) }
+            }
+        }
+    }
+
+    private suspend fun destinoDeCopia(item: GastoComViagem): ViagemDoDia.Destino? {
+        val hoje = relogio.hoje.value
+        item.viagem.dias.firstOrNull { it.data == hoje }?.let { return ViagemDoDia.Destino(item.viagem, it) }
+        val fuso = relogio.fusoAgora()
+        val viagens = repositorio.observarViagens().first()
+        return ViagemDoDia.viagemEDia(hoje, viagens, fuso)
+    }
+
+    /** A tela já navegou para a rota desta emissão: limpa para não navegar de novo na recomposição. */
+    fun lancarDeNovoNavegado() {
+        _estado.update { it.copy(rotaLancarDeNovo = null) }
+    }
+
     // MARK: Apagar gasto
 
     /** "Apagar gasto": pede confirmação antes. */
@@ -398,6 +452,11 @@ class DetalheGastoViewModel(
         val ERRO_AO_APAGAR = MensagemDeErro(
             titulo = "Não deu certo",
             mensagem = "Não foi possível apagar o gasto. Tente novamente.",
+        )
+
+        val ERRO_SEM_VIAGEM_HOJE = MensagemDeErro(
+            titulo = "Não deu certo",
+            mensagem = "Crie a viagem desta data para lançar",
         )
 
         const val ERRO_LER_IMAGEM = "Não foi possível ler a imagem do comprovante."

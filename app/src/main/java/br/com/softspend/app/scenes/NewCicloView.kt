@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -58,6 +59,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -245,6 +247,10 @@ fun NewCicloView(vm: NovaViagemViewModel, aoVoltar: () -> Unit) {
                     },
                 )
 
+                estado.textoSugestao?.let { texto ->
+                    LinhaSugestaoDiaria(texto = texto, aoUsar = { vm.usarSugestao() })
+                }
+
                 estado.erroSalvar?.let { erro ->
                     Text(
                         text = erro,
@@ -313,6 +319,38 @@ fun NewCicloView(vm: NovaViagemViewModel, aoVoltar: () -> Unit) {
                     }
                 },
             )
+        }
+    }
+}
+
+/** Linha da sugestão de diária, só na criação e só com o campo vazio. */
+@Composable
+private fun LinhaSugestaoDiaria(texto: String, aoUsar: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Espaco.m),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 2.dp),
+    ) {
+        Text(
+            text = texto,
+            fontSize = 13.sp,
+            color = coresTema.textoFraco,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(
+            onClick = aoUsar,
+            modifier = Modifier
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                .semantics {
+                    onClick(label = "Preenche a diária com a sugestão") {
+                        aoUsar()
+                        true
+                    }
+                },
+        ) {
+            Text("Usar", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = coresTema.marca)
         }
     }
 }

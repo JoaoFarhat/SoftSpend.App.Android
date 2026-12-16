@@ -25,12 +25,16 @@ import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.ResultadoLeitura
+import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
 import br.com.softspend.app.tema.SoftSpendTema
 import br.com.softspend.app.viewmodels.DetalheGastoViewModel
 import java.math.BigDecimal
+import java.time.Clock
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -62,22 +66,29 @@ class DetalheGastoViewTest {
         comprovantePdf: Boolean = false,
         comprovanteUrl: String? = null,
         status: SyncStatus = SyncStatus.SYNCED,
+        moedaOriginal: String? = null,
     ): Viagem {
         val base = viagemDeTeste(ida = d(1), volta = d(3))
         val gasto = gastoDeTeste(
             titulo = "Almoço", valor = BigDecimal("80"), diaId = base.dias[1].id,
             comComprovante = comFoto, comprovantePdf = comprovantePdf, comprovanteUrl = comprovanteUrl,
-            syncStatus = status,
+            syncStatus = status, moedaOriginal = moedaOriginal,
         )
         return base.copy(dias = base.dias.map { if (it.id == gasto.diaId) it.copy(gastos = listOf(gasto)) else it })
     }
 
     private fun Viagem.gasto() = dias[1].gastos.single()
 
+    private fun relogioDeTeste() = RelogioDoDia(
+        relogio = Clock.fixed(Instant.parse("2026-07-02T12:00:00Z"), ZoneId.of("UTC")),
+        fuso = { ZoneId.of("America/Sao_Paulo") },
+    )
+
     private fun desenhar(
         repo: FakeRepositorioViagens,
         gastoId: String,
         fontScale: Float = 1f,
+        relogio: RelogioDoDia = relogioDeTeste(),
         lerNotaSalva: suspend (UUID) -> ResultadoLeitura? = { repo.lerComprovante(it) },
         decodificar: (ByteArray) -> Bitmap? = { bitmap },
         baixarFoto: suspend (String) -> ByteArray? = { null },
@@ -91,6 +102,7 @@ class DetalheGastoViewTest {
             decodificar = decodificar,
             baixarFoto = baixarFoto,
             trabalho = Dispatchers.Unconfined,
+            relogio = relogio,
         )
         regra.setContent {
             SoftSpendTema {
@@ -118,6 +130,7 @@ class DetalheGastoViewTest {
         regra.onNode(hasText("Categoria") and hasText("Alimentação")).performScrollTo().assertIsDisplayed()
         regra.onNode(hasText("Comprovante") and hasText("anexado")).performScrollTo().assertIsDisplayed()
         regra.onNode(hasText("Envio") and hasText("Enviado")).performScrollTo().assertIsDisplayed()
+        regra.onNodeWithText("Lançar de novo").performScrollTo().assertIsDisplayed()
         regra.onNodeWithText("Apagar gasto").performScrollTo().assertIsDisplayed()
         regra.onNodeWithText("Editar").assertIsDisplayed()
     }
@@ -295,6 +308,28 @@ class DetalheGastoViewTest {
     }
 
     // MARK: O resto da tela (§7.6 / §9.10–§9.12)
+
+    @Test fun lancarDeNovoNavegaParaOLancarDeCopia() {
+        val repo = FakeRepositorioViagens()
+        val v = viagem()
+        repo.viagens.value = listOf(v)
+        val rotas = mutableListOf<String>()
+        desenhar(repo, v.gasto().id.toString(), irPara = { rotas += it })
+
+        regra.onNodeWithText("Lançar de novo").performScrollTo().performClick()
+        regra.waitUntil(5_000) { rotas.isNotEmpty() }
+        assertEquals(listOf("lancar/${v.id}?comFoto=false&copiarDe=${v.gasto().id}"), rotas)
+    }
+
+    @Test fun botaoLancarDeNovoSomeEmGastoDeOutraMoeda() {
+        val repo = FakeRepositorioViagens()
+        val v = viagem(moedaOriginal = "EUR")
+        repo.viagens.value = listOf(v)
+        desenhar(repo, v.gasto().id.toString())
+
+        assertTrue(regra.onAllNodesWithText("Lançar de novo").fetchSemanticsNodes().isEmpty())
+        regra.onNodeWithText("Apagar gasto").performScrollTo().assertIsDisplayed()
+    }
 
     @Test fun editarAbreOLancarDoGasto() {
         val repo = FakeRepositorioViagens()

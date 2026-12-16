@@ -19,6 +19,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -27,6 +28,8 @@ data class EstadoNovaViagem(
     val editando: Boolean,
     /** `null` só ao editar, enquanto a viagem ainda não chegou do banco. */
     val formulario: FormularioViagem? = null,
+    /** Linha da diária sugerida; `null` a esconde. */
+    val textoSugestao: String? = null,
     /** Aviso perto do botão (validação, trava ou falha ao salvar), em `estouro`. */
     val erroSalvar: String? = null,
     /** Campo que recebe o foco quando [erroSalvar] é de validação; `null` nos outros erros. */
@@ -59,6 +62,9 @@ class NovaViagemViewModel(
     /** O fuso do relógio, lido na hora (só o ano do `periodo` de viagem sem dias). */
     private val fusoAgora: () -> ZoneId = relogio::fusoAgora
 
+    /** O "Usar" fica no [SavedStateHandle]: girar ou morrer não faz a linha voltar. */
+    private val sugestao = SugestaoDiariaNovaViagem(usada = salvo.get<Boolean>(K_SUGESTAO_USADA) == true)
+
     private val _estado = MutableStateFlow(
         EstadoNovaViagem(editando = cicloId != null, formulario = restaurar() ?: formularioNovo()),
     )
@@ -86,6 +92,8 @@ class NovaViagemViewModel(
                     }
                 }
             }
+        } else {
+            carregarSugestao()
         }
     }
 
@@ -96,6 +104,19 @@ class NovaViagemViewModel(
     fun mudarVolta(data: LocalDate) = editar { it.mudarVolta(data) }
     fun editarTotal(texto: String) = editar { it.editarTotal(texto) }
     fun editarDiaria(texto: String) = editar { it.editarDiaria(texto) }
+
+    /**
+     * "Usar" da sugestão: passa pela mesma edição da diária digitada (mudar as
+     * datas recalcula o total) e marca o uso no [SavedStateHandle]. Com a
+     * diária já preenchida, [SugestaoDiariaNovaViagem.usar] não mexe nela.
+     */
+    fun usarSugestao() {
+        if (cicloId != null || _estado.value.salvando) return
+        val form = _estado.value.formulario ?: return
+        val novo = sugestao.usar(form)
+        if (sugestao.usada) salvo[K_SUGESTAO_USADA] = true
+        if (novo != form) mudarFormulario(novo, limparErro = true)
+    }
 
     /** Ao sair de um campo de valor: reformata ("2.700,00"). Não limpa o aviso. */
     fun formatarCampos() {
@@ -213,6 +234,31 @@ class NovaViagemViewModel(
 
     // MARK: Privado
 
+    /**
+     * Uma leitura só do banco local ao criar (`first`, sem `atualizar` e sem
+     * rede). Erro de leitura só esconde a sugestão — nunca vira aviso do
+     * formulário. A edição nem chama esta leitura.
+     */
+    private fun carregarSugestao() {
+        viewModelScope.launch {
+            try {
+                sugestao.carregar(hoje) { repositorio.observarViagens().first() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Sem aviso: a sugestão é um extra.
+            }
+            atualizarTextoSugestao()
+        }
+    }
+
+    private fun textoSugestao(form: FormularioViagem?): String? =
+        form?.let { sugestao.texto(criando = cicloId == null, diariaTexto = it.diariaTexto) }
+
+    private fun atualizarTextoSugestao() {
+        _estado.update { it.copy(textoSugestao = textoSugestao(it.formulario)) }
+    }
+
     private fun pedirDias(id: UUID) {
         viewModelScope.launch {
             try {
@@ -235,7 +281,12 @@ class NovaViagemViewModel(
     private fun mudarFormulario(form: FormularioViagem, limparErro: Boolean) {
         guardar(form)
         _estado.update {
-            if (limparErro) it.copy(formulario = form, erroSalvar = null, campoErro = null) else it.copy(formulario = form)
+            val base = if (limparErro) {
+                it.copy(formulario = form, erroSalvar = null, campoErro = null)
+            } else {
+                it.copy(formulario = form)
+            }
+            base.copy(textoSugestao = textoSugestao(form))
         }
     }
 
@@ -266,7 +317,7 @@ class NovaViagemViewModel(
     }
 
     private fun limparSalvo() {
-        for (k in listOf(K_DESTINO, K_IDA, K_VOLTA, K_TOTAL, K_DIARIA, K_ULTIMO, K_IDA_ORIGINAL, K_VOLTA_ORIGINAL)) {
+        for (k in listOf(K_DESTINO, K_IDA, K_VOLTA, K_TOTAL, K_DIARIA, K_ULTIMO, K_IDA_ORIGINAL, K_VOLTA_ORIGINAL, K_SUGESTAO_USADA)) {
             salvo.remove<Any>(k)
         }
     }
@@ -303,5 +354,6 @@ class NovaViagemViewModel(
         private const val K_ULTIMO = "form_ultimo"
         private const val K_IDA_ORIGINAL = "form_ida_original"
         private const val K_VOLTA_ORIGINAL = "form_volta_original"
+        private const val K_SUGESTAO_USADA = "sugestao_diaria_usada"
     }
 }
