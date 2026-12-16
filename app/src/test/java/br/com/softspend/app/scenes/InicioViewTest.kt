@@ -143,6 +143,23 @@ class InicioViewTest {
         regra.onNode(lancarSemFoto).assertIsDisplayed()
     }
 
+    @Test fun duranteMostraPrevisaoDoFim() {
+        val repo = FakeRepositorioViagens()
+        val viagem = viagemDeTeste(ida = LocalDate.of(2026, 7, 1), volta = LocalDate.of(2026, 7, 10))
+        val primeiro = viagem.dias.first()
+        repo.viagens.value = listOf(
+            viagem.copy(dias = viagem.dias.map {
+                if (it.id == primeiro.id) {
+                    it.copy(gastos = listOf(gastoDeTeste(valor = BigDecimal("100"), diaId = it.id)))
+                } else {
+                    it
+                }
+            }),
+        )
+        desenhar(vm(repo, 5))
+        regra.onNodeWithText("No ritmo atual", substring = true).performScrollTo().assertIsDisplayed()
+    }
+
     /** "Lançar sem foto": o "+" redondo (rótulo) lado a lado, ou a pílula com o texto em coluna. */
     private val lancarSemFoto =
         (hasText("Lançar sem foto") or hasContentDescription("Lançar sem foto")) and hasClickAction()
