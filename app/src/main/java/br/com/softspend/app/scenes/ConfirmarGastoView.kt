@@ -366,6 +366,9 @@ private fun BarraVoltar(rotulo: String, aoVoltar: () -> Unit) {
     }
 }
 
+/** Acima disto o símbolo grande da moeda e o valor não cabem lado a lado: passam para coluna. */
+private const val ESCALA_VALOR_EM_COLUNA = 1.3f
+
 /** Miniatura do comprovante, o status (com a leitura) e o valor grande com o seletor de moeda. */
 @Composable
 private fun Cabecalho(
@@ -398,32 +401,49 @@ private fun Cabecalho(
                 }
                 Text(textoStatusLancar(estado), fontSize = 15.sp, color = coresTema.textoFraco)
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val estilo = TextStyle(fontSize = tamanhoValor, fontWeight = FontWeight.Bold, color = coresTema.texto)
-                SeletorMoeda(estado, estilo, aoTrocarMoeda)
-                BasicTextField(
-                    value = estado.rascunho.valorTexto,
-                    onValueChange = aoMudarValor,
-                    singleLine = true,
-                    textStyle = estilo,
-                    cursorBrush = SolidColor(coresTema.marcaTexto),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
-                    decorationBox = { campo ->
-                        Box(contentAlignment = Alignment.CenterStart) {
-                            if (estado.rascunho.valorTexto.isEmpty()) {
-                                Text("0,00", style = estilo.copy(color = coresTema.textoFraco), maxLines = 1)
-                            }
-                            campo()
-                        }
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .semantics { contentDescription = rotuloCampoValor(estado) },
-                )
+            val estilo = TextStyle(fontSize = tamanhoValor, fontWeight = FontWeight.Bold, color = coresTema.texto)
+            if (escala > ESCALA_VALOR_EM_COLUNA) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxWidth()) {
+                    SeletorMoeda(estado, estilo, aoTrocarMoeda)
+                    CampoValor(estado, estilo, aoMudarValor, modifier = Modifier.fillMaxWidth())
+                }
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SeletorMoeda(estado, estilo, aoTrocarMoeda)
+                    CampoValor(estado, estilo, aoMudarValor, modifier = Modifier.weight(1f))
+                }
             }
         }
     }
+}
+
+/** O valor grande editável do cabeçalho. */
+@Composable
+private fun CampoValor(
+    estado: EstadoLancarGasto,
+    estilo: TextStyle,
+    aoMudarValor: (String) -> Unit,
+    modifier: Modifier,
+) {
+    BasicTextField(
+        value = estado.rascunho.valorTexto,
+        onValueChange = aoMudarValor,
+        singleLine = true,
+        textStyle = estilo,
+        cursorBrush = SolidColor(coresTema.marcaTexto),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+        decorationBox = { campo ->
+            Box(contentAlignment = Alignment.CenterStart) {
+                if (estado.rascunho.valorTexto.isEmpty()) {
+                    Text("0,00", style = estilo.copy(color = coresTema.textoFraco), maxLines = 1)
+                }
+                campo()
+            }
+        },
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .semantics { contentDescription = rotuloCampoValor(estado) },
+    )
 }
 
 /**
