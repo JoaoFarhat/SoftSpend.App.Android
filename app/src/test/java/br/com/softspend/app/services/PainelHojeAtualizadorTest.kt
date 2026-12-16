@@ -8,6 +8,7 @@ import br.com.softspend.app.models.CicloSoftex
 import br.com.softspend.app.models.DiaSoftex
 import br.com.softspend.app.models.PainelHoje
 import br.com.softspend.app.models.SoftSpendDatabase
+import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.bancoEmMemoria
 import br.com.softspend.app.network.FakeListasAPI
 import java.io.File
@@ -20,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
@@ -35,8 +37,8 @@ import org.robolectric.annotation.Config
 /**
  * O [PainelHojeAtualizador] (D4 e §7.2 de docs/paridade-android.md) sobre o
  * [RepositorioViagens] real, com Room em memória e a [FakeListasAPI]: o
- * resumo acompanha o `observarViagens()` — lançar, ler do servidor — e a
- * troca de conta.
+ * resumo acompanha o `observarViagemDoInicio()` — lançar, ler do servidor —
+ * e a troca de conta.
  *
  * O atualizador roda num escopo de verdade (o Room emite das threads dele), e
  * os testes esperam a condição com prazo, em vez de tempo virtual.
@@ -75,7 +77,7 @@ class PainelHojeAtualizadorTest {
     private fun iniciar() {
         PainelHojeAtualizador(
             usuario = usuario,
-            viagensDoUsuario = { _ -> repo.observarViagens().onEach { emissoes.incrementAndGet() } },
+            viagemDoInicio = { _ -> repo.observarViagemDoInicio(hoje).onEach { emissoes.incrementAndGet() } },
             hoje = hoje,
             arquivo = arquivo,
             avisador = object : AvisadorDoWidget {
@@ -84,10 +86,18 @@ class PainelHojeAtualizadorTest {
                 }
             },
             usuarioAtual = { usuario.value },
-            fuso = { fuso },
             espera = ESPERA,
             registrar = {},
         ).iniciar(escopo)
+    }
+
+    /** Repositório que denuncia qualquer volta ao caminho da lista inteira. */
+    private class RepositorioSemObservarViagens(
+        base: FakeRepositorioViagens,
+    ) : Repositorio by base {
+        override fun observarViagens(): Flow<List<Viagem>> {
+            throw AssertionError("observarViagens() não pode ser chamado")
+        }
     }
 
     /** Viagem de 3 dias (10–12/07/2026), diária 180, do [dono]; devolve o dia 11. */
@@ -121,6 +131,31 @@ class PainelHojeAtualizadorTest {
             if (System.currentTimeMillis() > limite) fail("não aconteceu: $descricao")
             Thread.sleep(10)
         }
+    }
+
+    /** O painel sai pelo caminho da viagem do início sem passar pela lista inteira. */
+    @Test fun atualizadorNaoObservaTodasAsViagens() = runBlocking {
+        val base = FakeRepositorioViagens()
+        val repositorio = RepositorioSemObservarViagens(base)
+        val esperada = viagemDeTeste(
+            titulo = "Cuiabá, MT",
+            ida = LocalDate.of(2026, 7, 10),
+            volta = LocalDate.of(2026, 7, 12),
+        )
+        base.viagens.value = listOf(esperada)
+
+        PainelHojeAtualizador(
+            usuario = usuario,
+            viagemDoInicio = { _ -> repositorio.observarViagemDoInicio(hoje) },
+            hoje = hoje,
+            arquivo = arquivo,
+            avisador = AvisadorDoWidget.Nenhum,
+            usuarioAtual = { usuario.value },
+            espera = ESPERA,
+            registrar = {},
+        ).iniciar(escopo)
+
+        esperarAte("resumo gravado sem observarViagens") { lido()?.cicloId == esperada.id }
     }
 
     @Test fun lancarUmGastoRegravaOResumoComOGastoDoDia() = runBlocking {

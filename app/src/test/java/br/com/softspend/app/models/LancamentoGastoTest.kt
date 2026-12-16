@@ -108,6 +108,20 @@ class LancamentoGastoTest {
         assertEquals(d(5), r.dataOriginal)
     }
 
+    @Test fun copiarComecaComoGastoNovoSemCamposEditados() {
+        val gasto = gastoDeTeste(
+            titulo = "Táxi", valor = dec("1183.5"), diaId = UUID.randomUUID(), categoria = Categoria.TRANSPORTE,
+        )
+        val r = RascunhoGasto.copiando(gasto)
+        assertFalse(r.editando)
+        assertNull(r.gastoId)
+        assertNull(r.diaId)
+        assertTrue(r.camposEditados.isEmpty())
+        assertEquals("Táxi", r.titulo)
+        assertEquals("1.183,50", r.valorTexto)
+        assertEquals(Categoria.TRANSPORTE, r.categoria)
+    }
+
     // endregion
 
     // region diasValidos / diaDeHoje

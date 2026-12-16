@@ -107,4 +107,26 @@ object ComparacaoViagens {
         // (33,33 / 5), e as médias nunca são negativas.
         return mediana.divide(CINCO, 0, RoundingMode.CEILING).multiply(CINCO)
     }
+
+    /**
+     * Sugestão a partir das viagens do aparelho, com a mesma leitura da tela
+     * "Comparar viagens": antes de comparar, saem as viagens encerradas
+     * incompletas no aparelho ([viagemIncompletaParaComparacao]).
+     */
+    fun sugestaoDiaria(viagens: List<Viagem>, hoje: LocalDate): BigDecimal? =
+        sugestaoDiaria(comparar(viagens.filterNot { viagemIncompletaParaComparacao(it, hoje) }, hoje))
+
+    /**
+     * Viagem encerrada cuja soma dos gastos vivos no aparelho não bate com o
+     * `gasto_total` gravado ([Viagem.gastoTotal]) fica fora da comparação: a
+     * leitura local está incompleta e a média calculada com ela não é a da
+     * viagem. A soma é a do [ResumoViagem] — gastos vivos de dias vivos. Gasto
+     * local ainda não enviado já entrou no `gasto_total`, então não vira
+     * divergência. Comparação por `compareTo` (100 e 100.00 batem).
+     */
+    fun viagemIncompletaParaComparacao(viagem: Viagem, hoje: LocalDate): Boolean {
+        val resumo = ResumoViagem(viagem, hoje)
+        if (resumo.estado != EstadoViagem.Encerrada) return false
+        return resumo.gastoTotal.compareTo(viagem.gastoTotal) != 0
+    }
 }

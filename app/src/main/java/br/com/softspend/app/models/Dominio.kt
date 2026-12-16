@@ -66,6 +66,8 @@ data class Gasto(
     val comprovanteUrl: String? = null,
     /** O ponteiro da nota cifrada no aparelho; no domínio só marca quando a nota mudou. */
     val ponteiroDoComprovante: ComprovanteCifrado? = null,
+    /** Moeda original do gasto (ISO 4217); `null` = gasto em reais. */
+    val moedaOriginal: String? = null,
 ) {
     /** `EstadoEnvio.de` do iOS, derivado só de leitura. */
     val estadoEnvio: EstadoEnvio

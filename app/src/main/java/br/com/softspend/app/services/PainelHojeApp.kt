@@ -31,38 +31,64 @@ interface AvisadorDoWidget {
 object PainelHojeApp {
 
     /**
-     * Resumo da viagem do início (a que contém hoje; senão a próxima, senão a
-     * última — [cicloDoInicio]), com os dias e gastos do [ResumoViagem].
-     * `null` sem usuário ou sem viagem — o chamador decide entre gravar e
-     * apagar ([atualizar]).
+     * Resumo da viagem já escolhida para o início, com os dias e gastos do
+     * [ResumoViagem]. `null` sem usuário ou sem viagem — o chamador decide
+     * entre gravar e apagar ([atualizar]).
      *
-     * Diferente do iOS, não filtra apagados nem `userId` aqui: [viagens] já
-     * chega só com o que é vivo e do usuário logado (`observarViagens()` do
-     * `RepositorioViagens`).
+     * Diferente do iOS, não filtra apagados nem `userId` aqui: a viagem já
+     * chega só com o que é vivo e do usuário logado (`observarViagemDoInicio()`
+     * do `RepositorioViagens`).
      */
     fun montar(
-        viagens: List<Viagem>,
+        viagem: Viagem?,
         userId: String,
         hoje: LocalDate,
-        fuso: ZoneId,
     ): PainelHoje? {
         if (userId.isEmpty()) return null
-        val viagem = cicloDoInicio(viagens, hoje, fuso) ?: return null
-        val resumo = ResumoViagem(viagem, hoje)
+        val escolhida = viagem ?: return null
+        val resumo = ResumoViagem(escolhida, hoje)
         return PainelHoje(
             userId = userId,
-            cicloId = viagem.id,
-            cidade = viagem.titulo,
+            cicloId = escolhida.id,
+            cidade = escolhida.titulo,
             diaria = resumo.diaria,
             dias = resumo.dias.map { DiaPainel(it.data, it.gasto) },
         )
     }
 
     /**
-     * Regrava o resumo, ou o apaga quando o [montar] dá `null` (sem viagem,
-     * sem usuário), para o widget não mostrar dado velho. Devolve `true`
-     * quando o conteúdo mudou — é quando o widget precisa ser avisado.
-     * [aindaVale] vai para o [PainelHoje.gravar] (conferido dentro da trava).
+     * Resumo da viagem do início (a que contém hoje; senão a próxima, senão a
+     * última — [cicloDoInicio]) escolhida da [viagens]. Mantido para quem já
+     * tem a lista; o caminho leve do app passa a viagem escolhida ao [montar].
+     */
+    fun montar(
+        viagens: List<Viagem>,
+        userId: String,
+        hoje: LocalDate,
+        fuso: ZoneId,
+    ): PainelHoje? = montar(cicloDoInicio(viagens, hoje, fuso), userId, hoje)
+
+    /**
+     * Regrava o resumo da viagem já escolhida, ou o apaga quando o [montar]
+     * dá `null` (sem viagem, sem usuário), para o widget não mostrar dado
+     * velho. Devolve `true` quando o conteúdo mudou — é quando o widget
+     * precisa ser avisado. [aindaVale] vai para o [PainelHoje.gravar]
+     * (conferido dentro da trava).
+     */
+    fun atualizar(
+        viagem: Viagem?,
+        userId: String,
+        hoje: LocalDate,
+        arquivo: File,
+        aindaVale: () -> Boolean = { true },
+    ): Boolean {
+        val painel = montar(viagem, userId, hoje) ?: return PainelHoje.apagar(arquivo)
+        return PainelHoje.gravar(painel, arquivo, aindaVale)
+    }
+
+    /**
+     * Versão com a lista de viagens do [atualizar]: escolhe a do início e
+     * chama o caminho da viagem já escolhida.
      */
     fun atualizar(
         viagens: List<Viagem>,
@@ -71,8 +97,5 @@ object PainelHojeApp {
         arquivo: File,
         fuso: ZoneId,
         aindaVale: () -> Boolean = { true },
-    ): Boolean {
-        val painel = montar(viagens, userId, hoje, fuso) ?: return PainelHoje.apagar(arquivo)
-        return PainelHoje.gravar(painel, arquivo, aindaVale)
-    }
+    ): Boolean = atualizar(cicloDoInicio(viagens, hoje, fuso), userId, hoje, arquivo, aindaVale)
 }
