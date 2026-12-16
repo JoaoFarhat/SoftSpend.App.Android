@@ -62,7 +62,10 @@ interface EnvioEmAndamento {
 
 /**
  * A nota não abriu agora porque o Keystore não respondeu (não é "não abre"):
- * o motor marca falha comum com backoff e os bytes ficam. A frase é a da tela.
+ * o motor espera 60 s (`EstadoSync.aguardandoLimite`: `pending`, sem erro e
+ * sem contar tentativa) e segue a rodada; os bytes ficam. Igual ao
+ * `aguardandoDesbloqueio` do iPhone (docs/tratamento-erros-rede.md §9.2 item 2).
+ * A [MENSAGEM] não vai para o `syncError`.
  */
 class NotaIndisponivelAgora(causa: Throwable) : Exception(MENSAGEM, causa) {
     companion object {
@@ -81,7 +84,8 @@ class NotaIndisponivelAgora(causa: Throwable) : Exception(MENSAGEM, causa) {
  *    precisa da chave e vem antes dos ramos de "não abre";
  * 3. **não abre**: `ERRO_NOTA_NAO_ABRE` com backoff; os bytes ficam e a tela
  *    oferece "Descartar nota";
- * 4. **indisponível**: lança [NotaIndisponivelAgora] (falha comum com backoff), bytes ficam.
+ * 4. **indisponível** (Keystore ocupado): lança [NotaIndisponivelAgora]; o
+ *    motor espera 60 s sem contar tentativa e sem erro, e a rodada segue. Bytes ficam.
  */
 class EnvioDeComprovanteDoAparelho(
     private val api: SyncApi,
@@ -138,7 +142,7 @@ class EnvioDeComprovanteDoAparelho(
             throw e
         } catch (e: Exception) {
             // 404 com `request_id`: a nota já não está lá. 404 sem `request_id` é falha comum.
-            if (!SyncEngine.ehNaoEncontradoDaApi(e)) throw e
+            if (PoliticaDeReenvio.classificar(e) != ClasseDoErro.NaoEncontrado) throw e
         }
         // O 404 engolido também passa por aqui: com outra conta logada, ele não prova nada.
         if (!envio.mesmoUsuario()) return

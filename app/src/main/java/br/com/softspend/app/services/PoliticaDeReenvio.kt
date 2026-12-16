@@ -1,0 +1,156 @@
+package br.com.softspend.app.services
+
+import br.com.softspend.app.network.APIError
+import java.io.IOException
+import java.time.Duration
+import java.time.Instant
+import java.util.UUID
+import kotlin.math.pow
+import kotlin.math.roundToLong
+
+/** Que tipo de erro voltou de uma chamada à API (o `ClasseDoErro` de `PoliticaDeReenvio.swift`). */
+sealed interface ClasseDoErro {
+    /**
+     * Todo pedido seguinte daria o mesmo erro: o `sync` inteiro para (as
+     * etapas não chamam mais a API e as passadas restantes não rodam).
+     */
+    val paraOSync: Boolean get() = false
+
+    /** `429` do limite por minuto (com ou sem `request_id`): esperar 60 s resolve. */
+    data object LimitePorMinuto : ClasseDoErro {
+        override val paraOSync: Boolean get() = true
+    }
+
+    /** `403 subscription_required`. */
+    data object AssinaturaNecessaria : ClasseDoErro
+
+    /** `404` **vindo da API** (com `request_id`): o item ou o pai sumiu lá. */
+    data object NaoEncontrado : ClasseDoErro
+
+    /**
+     * Todo o resto: rede, 5xx, `429 daily_ai_limit`, 403 outro, 404 sem
+     * `request_id` (rota inexistente: não prova que o item sumiu).
+     */
+    data class Falha(val mensagem: String) : ClasseDoErro
+}
+
+/**
+ * A regra de reenvio do sync, sem rede, banco nem Android: como cada erro é
+ * classificado, quanto o item espera e o freio "servidor fora". É a mesma
+ * fronteira do iPhone (`Services/Sync/PoliticaDeReenvio.swift`), com a mesma
+ * tabela de casos (`PoliticaDeReenvioTest` ↔ `PoliticaDeReenvioTests.swift`).
+ *
+ * Diferença aceita (docs/tratamento-erros-rede.md §9.3): não existe o
+ * `tokenTrancado` do iPhone; no Android a chave não depende da tela.
+ * O estado gravado em cada item fica no [EstadoSync], que usa [espera].
+ */
+object PoliticaDeReenvio {
+    /** Primeira espera depois de uma falha comum. */
+    val ESPERA_BASE: Duration = Duration.ofSeconds(60)
+
+    /** Teto da espera crescente (aplicado depois do sorteio). */
+    val ESPERA_MAXIMA: Duration = Duration.ofSeconds(3600)
+
+    /** Espera fixa dos casos que não são falha (429 por minuto, nota indisponível). */
+    val ESPERA_SEM_FALHA: Duration = Duration.ofSeconds(60)
+
+    /** Falhas seguidas de transporte/5xx, em alvos diferentes, que caracterizam servidor ou rede fora. */
+    const val FALHAS_SEGUIDAS_PARA_SERVIDOR_FORA = 3
+
+    // region Classificar o erro
+
+    fun classificar(erro: Throwable): ClasseDoErro {
+        if (erro is APIError) {
+            if (erro.assinaturaNecessaria) return ClasseDoErro.AssinaturaNecessaria
+            if (erro is APIError.ServerError) {
+                if (erro.statusCode == 429 && !erro.limiteDiarioIA) return ClasseDoErro.LimitePorMinuto
+                if (erro.statusCode == 404 && erro.requestId != "-") return ClasseDoErro.NaoEncontrado
+            }
+        }
+        return ClasseDoErro.Falha(mensagem(erro))
+    }
+
+    /**
+     * Falha que indica servidor ou rede fora: erro de transporte
+     * (`IOException`, inclusive timeout) ou resposta 5xx. 4xx (inclusive 404
+     * e 429) não conta para o freio, mas também não zera a sequência.
+     */
+    fun ehFalhaDeTransporteOuServidor(erro: Throwable): Boolean =
+        erro is IOException || (erro is APIError.ServerError && erro.statusCode in 500..599)
+
+    /** O texto do erro que vai no `syncError` (o `localizedDescription` do iOS). Nunca vai para o log. */
+    fun mensagem(erro: Throwable): String = erro.message ?: erro.javaClass.simpleName
+
+    // endregion
+
+    // region Espera
+
+    /**
+     * Espera depois da falha número [tentativas]: 60 s × 2^tentativas ×
+     * (1 + [sorteio]), com o teto de 3600 s aplicado depois do acréscimo.
+     * [sorteio] (0 a 0,2) espalha as retentativas de itens que falharam juntos.
+     */
+    fun espera(tentativas: Int, sorteio: Double = 0.0): Duration {
+        val base = ESPERA_BASE.seconds * 2.0.pow(tentativas.coerceAtLeast(0))
+        val segundos = minOf(base * (1.0 + sorteio), ESPERA_MAXIMA.seconds.toDouble())
+        return Duration.ofNanos((segundos * 1_000_000_000.0).roundToLong())
+    }
+
+    /**
+     * O item já pode ser tentado? [forcar] (abrir o app, a rede voltar, a
+     * compra da assinatura) ignora qualquer espera; senão, sem prazo ou prazo
+     * já vencido (`<= agora`).
+     */
+    fun deveTentar(proximaTentativaEm: Instant?, agora: Instant, forcar: Boolean): Boolean =
+        forcar || proximaTentativaEm == null || !proximaTentativaEm.isAfter(agora)
+
+    // endregion
+
+    // region Freio "servidor fora"
+
+    /**
+     * O alvo de um pedido para a contagem do freio. O lote de dias é um alvo
+     * só: quando o pedido inteiro falha, conta 1, não uma falha por dia.
+     */
+    sealed interface AlvoDoEnvio {
+        /** Uma viagem, um dia ou um gasto (o `id` local): envio, recuperação do id e `DELETE`. */
+        data class Item(val id: UUID) : AlvoDoEnvio
+
+        /** Um `POST .../dias/lote` da viagem [cicloId] (o `backendId`) com os dias [ids]. */
+        data class LoteDias(val cicloId: Long, val ids: List<UUID>) : AlvoDoEnvio
+    }
+
+    /**
+     * Conta as falhas seguidas de transporte/5xx de uma rodada. A sequência é
+     * de alvos **diferentes**: o mesmo item falhando de novo (numa passada
+     * forçada, ou no POST de recuperação seguido do `DELETE`) não aumenta a
+     * conta. Qualquer sucesso zera; erro que não é transporte nem 5xx não
+     * conta nem zera.
+     */
+    class ContadorDeServidorFora {
+        var seguidas: Int = 0
+            private set
+
+        private val alvosNaSequencia = mutableSetOf<AlvoDoEnvio>()
+
+        val servidorFora: Boolean get() = seguidas >= FALHAS_SEGUIDAS_PARA_SERVIDOR_FORA
+
+        fun registrarSucesso() {
+            seguidas = 0
+            alvosNaSequencia.clear()
+        }
+
+        /**
+         * Registra uma falha e devolve `true` quando ela completa a 3ª seguida.
+         * Só soma se [erro] é de transporte/5xx **e** [alvo] ainda não está na sequência.
+         */
+        fun registrarFalha(erro: Throwable, alvo: AlvoDoEnvio): Boolean {
+            if (!ehFalhaDeTransporteOuServidor(erro)) return false
+            if (!alvosNaSequencia.add(alvo)) return false
+            seguidas++
+            return servidorFora
+        }
+    }
+
+    // endregion
+}
