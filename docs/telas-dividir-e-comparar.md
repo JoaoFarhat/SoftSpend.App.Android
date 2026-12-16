@@ -25,8 +25,8 @@ isso é uma mudança pequena em `ComparacaoViagens` (tarefa 12g), não bloqueia 
 ### 2.1 Telas e navegação
 
 - **Entrada:** na aba Viagens, ao lado do título, botão de texto "Comparar" (rota nova `comparar_viagens`, empilhada sobre as
-  abas, como `viagem/{cicloId}`). Só aparece quando `ComparacaoViagens.comparar(...)` devolve **2 ou mais** viagens; com 0 ou 1
-  o botão some (não há o que comparar) e a tela, se aberta por link antigo, mostra o estado vazio abaixo.
+  abas, como `viagem/{cicloId}`). **Sempre visível**, como no iPhone (revisto na 11b): com menos de 2 viagens comparáveis a
+  tela mostra o estado vazio abaixo. O toque passa por `acesso.exigirAcesso()` antes de abrir a rota.
 - **Tela "Comparar viagens"** (barra superior com voltar):
   1. **Gráfico:** uma barra empilhada por viagem (no máximo 10, da mais recente à esquerda), segmentos por categoria com as cores
      `coresSoftSpend` das categorias (`catAlimentacao`… `catOutros`, nunca `Color(0xFF…)` solto). Desenhado à mão em Compose
@@ -58,9 +58,12 @@ não vão para log (regra do `AGENTS.md`). Sem "exportar" nesta versão.
 
 ### 2.4 Testes
 
-- **ViewModel** (`ComparacaoViewModelTest`, JVM): lista vazia/1/2/11 viagens (corta em 10); destaque liga/desliga; porcentagens
-  somam 100 (caso 1/3 cada); singular/plural dos dias; texto da sugestão e o "Usar" que só preenche com campo vazio.
-- **Compose** (instrumentado): botão "Comparar" some com 1 viagem e aparece com 2; toque na barra mostra as porcentagens; estado
+- **ViewModel** (`ComparacaoViagensViewModelTest`, JVM): lista vazia/1/2/11 viagens (corta em 10); destaque liga/desliga;
+  porcentagens somam 100 (caso 1/3 cada); singular/plural dos dias; viagem incompleta fora com o aviso; erro de leitura e
+  "tentar de novo". O texto da sugestão e o "Usar" ficam com a 11c (`NovaViagemViewModelTest`).
+- **Viagem incompleta** (gêmea do iPhone): encerrada cuja soma dos gastos no aparelho não bate com o `gasto_total` fica fora
+  da comparação e da sugestão (`viagemIncompletaParaComparacao` em `ComparacaoViagensTest`).
+- **Compose** (Robolectric, 11b): botão "Comparar" aparece com 0, 1 e 2 viagens; toque na linha mostra as porcentagens; estado
   vazio; semântica (descrição da barra) presente; tema escuro e fonte 200%.
 - **Nova viagem:** sugestão aparece só ao criar, some depois do "Usar", não aparece ao editar nem com a diária preenchida.
 - **Regressão do cálculo:** os 11 testes de `ComparacaoViagensTest` continuam; novo teste de desempate (§2.5).
@@ -73,10 +76,13 @@ teste cada. O desempate já entrou; a tarefa 11a fica só com o `ComparacaoViewM
 
 ### 2.6 Tarefas [Devin]
 
-- **11a:** `ComparacaoViewModel` (estado puro, sem Compose) com seus testes.
-- **11b** (depende de 11a): `scenes/CompararViagensView.kt`, rota `comparar_viagens`, botão "Comparar" em `ViagensView`,
+- **11a:** `viewmodels/ComparacaoViagensViewModel.kt` (estado puro, sem Compose) e `viagemIncompletaParaComparacao` em
+  `ComparacaoViagens`, com seus testes.
+- **11b** (depende de 11a): `scenes/CompararViagensView.kt`, rota `comparar_viagens`, botão "Comparar" em `ViagensView`
+  (aparece com `ModeloComparacaoViagens.montar(...).comparavel`, que já tira as incompletas), aviso `avisoIncompletas`,
   descrições de acessibilidade, testes Compose.
-- **11c** (depende de 11a, paralela à 11b): sugestão com "Usar" em `NewCicloView`, com os testes da §2.4.
+- **11c** (depende de 11a, paralela à 11b): sugestão com "Usar" em `NewCicloView`, pela
+  `ComparacaoViagens.sugestaoDiaria(viagens, hoje)` (sem as incompletas), com os testes da §2.4.
 - Gate de cada tarefa: `./gradlew testDebugUnitTest assembleDebug lintDebug` verde; nenhum `Double` nas contas de dinheiro;
   nenhuma cor solta; PR lista os arquivos tocados e o que ficou sem teste em aparelho.
 

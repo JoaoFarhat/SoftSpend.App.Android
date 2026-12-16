@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -302,4 +303,62 @@ class ComparacaoViagensTest {
         assertEquals("R0", lista.first().titulo)
         assertValor("160", ComparacaoViagens.sugestaoDiaria(lista))
     }
+
+    // region Viagem incompleta no aparelho (gêmeo de `viagemIncompletaParaComparacao` do iOS)
+
+    /** Viagem pura com [gastos] no primeiro dia e o `gasto_total` gravado [gastoTotal] (padrão: a soma). */
+    private fun viagemPura(
+        ida: LocalDate,
+        volta: LocalDate,
+        gastos: List<String>,
+        gastoTotal: String? = null,
+        titulo: String = "V",
+    ): Viagem {
+        val base = viagemDeTeste(titulo = titulo, ida = ida, volta = volta, diaria = dec("100"))
+        val soma = gastos.fold(BigDecimal.ZERO) { acc, v -> acc.add(dec(v)) }
+        return base.copy(
+            gastoTotal = gastoTotal?.let { dec(it) } ?: soma,
+            dias = base.dias.mapIndexed { i, dia ->
+                if (i == 0) dia.copy(gastos = gastos.map { gastoDeTeste(valor = dec(it), diaId = dia.id) }) else dia
+            },
+        )
+    }
+
+    @Test fun encerradaQueNaoBateComOGastoTotalEIncompleta() {
+        val v = viagemPura(d("01/07"), d("03/07"), listOf("100"), gastoTotal = "150")
+        assertTrue(ComparacaoViagens.viagemIncompletaParaComparacao(v, d("20/07")))
+    }
+
+    @Test fun encerradaQueBateNaoEIncompletaMesmoComOutraEscala() {
+        val v = viagemPura(d("01/07"), d("03/07"), listOf("60", "40"), gastoTotal = "100.00")
+        assertFalse(ComparacaoViagens.viagemIncompletaParaComparacao(v, d("20/07")))
+    }
+
+    @Test fun emAndamentoEProximaNuncaSaoIncompletas() {
+        val andamento = viagemPura(d("18/07"), d("25/07"), listOf("10"), gastoTotal = "999")
+        val proxima = viagemPura(d("01/08"), d("03/08"), emptyList(), gastoTotal = "999")
+        assertFalse(ComparacaoViagens.viagemIncompletaParaComparacao(andamento, d("20/07")))
+        assertFalse(ComparacaoViagens.viagemIncompletaParaComparacao(proxima, d("20/07")))
+    }
+
+    @Test fun sugestaoDasViagensNaoERebaixadaPorViagemIncompleta() {
+        val a = viagemPura(d("01/06"), d("04/06"), listOf("600"), titulo = "A")     // média 150
+        val b = viagemPura(d("07/06"), d("10/06"), listOf("688"), titulo = "B")     // média 172
+        // A mais recente só tem R$ 20 no aparelho de R$ 500 gravados: média 10, que puxaria a mediana para baixo.
+        val incompleta = viagemPura(d("01/07"), d("02/07"), listOf("20"), gastoTotal = "500", titulo = "C")
+        val viagens = listOf(a, b, incompleta)
+
+        // Sem o filtro a mediana de 10, 150 e 172 seria 150.
+        assertValor("150", ComparacaoViagens.sugestaoDiaria(ComparacaoViagens.comparar(viagens, d("20/07"))))
+        // Com o filtro: mediana de 150 e 172 = 161, arredondada para 165.
+        assertValor("165", ComparacaoViagens.sugestaoDiaria(viagens, d("20/07")))
+    }
+
+    @Test fun sugestaoDasViagensComUmaSoCompletaDaNil() {
+        val a = viagemPura(d("01/06"), d("04/06"), listOf("600"))
+        val incompleta = viagemPura(d("01/07"), d("02/07"), listOf("20"), gastoTotal = "500")
+        assertNull(ComparacaoViagens.sugestaoDiaria(listOf(a, incompleta), d("20/07")))
+    }
+
+    // endregion
 }
