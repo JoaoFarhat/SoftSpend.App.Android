@@ -1,5 +1,6 @@
 package br.com.softspend.app.widget
 
+import androidx.compose.ui.unit.dp
 import br.com.softspend.app.models.SituacaoHoje
 import java.math.BigDecimal
 import org.junit.Assert.assertEquals
@@ -160,6 +161,13 @@ class TextoDoWidgetTest {
         assertFalse(t.passouDaDiaria)
         assertEquals("SoftSpend. Abra o app para ver.", t.descricao)
         assertTrue(t.ehAvisoDePrivacidade)
+    }
+
+    @Test fun previsaoSoApareceComAlturaELarguraSuficientes() {
+        assertFalse(deveMostrarPrevisao(119.dp, 160.dp))
+        assertFalse(deveMostrarPrevisao(120.dp, 159.dp))
+        assertTrue(deveMostrarPrevisao(120.dp, 160.dp))
+        assertTrue(deveMostrarPrevisao(121.dp, 161.dp))
     }
 
     @Test fun avisoDePrivacidadeQuebraAntesDasDuasUltimasPalavras() {

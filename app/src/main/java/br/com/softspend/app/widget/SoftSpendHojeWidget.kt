@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
@@ -151,7 +152,7 @@ class SoftSpendHojeWidget : GlanceAppWidget() {
                 )
             }
             val previsao = textos.previsao
-            if (previsao != null && altura >= ALTURA_PARA_PREVISAO && largura >= LARGURA_PARA_PREVISAO) {
+            if (previsao != null && deveMostrarPrevisao(altura, largura)) {
                 Text(
                     text = previsao,
                     maxLines = 1,
@@ -185,10 +186,14 @@ class SoftSpendHojeWidget : GlanceAppWidget() {
 
     private companion object {
         val ALTURA_PARA_GASTO = 100.dp
-        val ALTURA_PARA_PREVISAO = 120.dp
-        val LARGURA_PARA_PREVISAO = 160.dp
     }
 }
+
+private val ALTURA_PARA_PREVISAO = 120.dp
+private val LARGURA_PARA_PREVISAO = 160.dp
+
+internal fun deveMostrarPrevisao(altura: Dp, largura: Dp): Boolean =
+    altura >= ALTURA_PARA_PREVISAO && largura >= LARGURA_PARA_PREVISAO
 
 /**
  * Sinal no processo de que o widget precisa reler o resumo e o relógio. O

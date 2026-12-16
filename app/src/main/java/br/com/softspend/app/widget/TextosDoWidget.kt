@@ -2,10 +2,10 @@ package br.com.softspend.app.widget
 
 import br.com.softspend.app.models.SituacaoHoje
 import br.com.softspend.app.models.nomeCidade
+import br.com.softspend.app.models.sinalEInteiroDoSaldo
 import br.com.softspend.app.tema.formatarBRL
 import br.com.softspend.app.tema.formatarBRLCurto
 import java.math.BigDecimal
-import java.math.RoundingMode
 
 // Os textos do widget "quanto posso gastar hoje" (§3.4 de
 // docs/paridade-android.md). O iOS ainda não tem o desenho do widget: estes
@@ -128,10 +128,10 @@ fun textosDoWidget(
 }
 
 internal fun previsaoCurta(saldo: BigDecimal): String {
-    val inteiro = saldo.setScale(0, RoundingMode.HALF_UP)
+    val (sinal, inteiro) = sinalEInteiroDoSaldo(saldo)
     return when {
-        inteiro.signum() > 0 -> "Fim da viagem: sobra ${formatarBRLCurto(inteiro)}"
-        inteiro.signum() < 0 -> "Fim da viagem: passa ${formatarBRLCurto(inteiro.negate())}"
+        sinal > 0 -> "Fim da viagem: sobra ${formatarBRLCurto(inteiro)}"
+        sinal < 0 -> "Fim da viagem: passa ${formatarBRLCurto(inteiro)}"
         else -> "Fim da viagem: total certinho"
     }
 }
