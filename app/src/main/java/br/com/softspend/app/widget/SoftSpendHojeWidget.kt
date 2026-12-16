@@ -163,11 +163,12 @@ class SoftSpendHojeWidget : GlanceAppWidget() {
                 )
             }
             val previsao = textos.previsao
-            if (previsao != null && deveMostrarPrevisao(altura, largura)) {
+            val previsaoCabeNaLinha = previsao?.let { previsaoCabe(it, largura, escalaDaFonte) } == true
+            if (previsao != null && deveMostrarPrevisao(altura, largura) && previsaoCabeNaLinha) {
                 Text(
                     text = previsao,
                     maxLines = 1,
-                    style = TextStyle(color = Paleta.textoFraco, fontSize = 11.sp),
+                    style = TextStyle(color = Paleta.textoFraco, fontSize = TAMANHO_PREVISAO),
                 )
             }
         }
