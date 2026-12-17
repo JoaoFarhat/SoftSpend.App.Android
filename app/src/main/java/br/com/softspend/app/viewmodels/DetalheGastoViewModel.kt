@@ -165,7 +165,7 @@ class DetalheGastoViewModel(
         if (id != null) {
             viewModelScope.launch {
                 repositorio.observarGasto(id)
-                    .capturarErroDeLeitura { _estado.update { it.copy(erro = ERRO_LER_DADOS) } }
+                    .capturarErroDeLeitura { _estado.update { it.copy(carregando = false, erro = ERRO_LER_DADOS) } }
                     .collect { atual ->
                         val (nota, urlPendente) = if (atual == null) {
                             limparNotaLida()
