@@ -191,11 +191,17 @@ class SyncEngine(
          * Faz a chamada contando a sequência de servidor fora por [alvo]: o
          * mesmo item falhando de novo (a recuperação do id e o `DELETE`, ou a
          * passada forçada seguinte) não soma, e o lote de dias é um alvo só.
+         * [houveRequisicao] distingue um sucesso local sem rede (a nota que
+         * não abre): ele não zera o freio.
          */
-        private suspend fun <T> chamar(alvo: AlvoDoEnvio, chamada: suspend () -> T): Resultado<T> {
+        private suspend fun <T> chamar(
+            alvo: AlvoDoEnvio,
+            houveRequisicao: (T) -> Boolean = { true },
+            chamada: suspend () -> T,
+        ): Resultado<T> {
             val resultado = executarChamada(chamada)
             when (resultado) {
-                is Resultado.Ok -> contadorDeServidorFora.registrarSucesso()
+                is Resultado.Ok -> if (houveRequisicao(resultado.valor)) contadorDeServidorFora.registrarSucesso()
                 is Resultado.Erro -> contadorDeServidorFora.registrarFalha(resultado.erro, alvo)
             }
             return resultado
@@ -646,7 +652,7 @@ class SyncEngine(
                 if (deveParar) break
                 val gasto = item.gasto
                 val backendId = gasto.backendId ?: continue
-                val resultado = chamar(AlvoDoEnvio.Item(gasto.id)) {
+                val resultado = chamar(AlvoDoEnvio.Item(gasto.id), houveRequisicao = { it }) {
                     envioDeComprovante.sincronizar(gasto, backendId, FotoGasto(gasto), this)
                 }
                 if (resultado is Resultado.Erro) {
