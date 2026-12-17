@@ -375,6 +375,21 @@ class LancarGastoViewModelTest {
         assertEquals(d(5), e.diaEscolhido?.data)
     }
 
+    @Test fun copiarOutraMoedaTrazMoedaEValorOriginalEPedeCotacaoNova() {
+        val (viagem, origem) = viagemComOrigem()
+        val emEuro = origem.copy(moedaOriginal = "EUR", valorOriginal = dec("12.50"), cotacao = dec("6.21"))
+        val emOutraMoeda = viagem.copy(
+            dias = viagem.dias.map { dia -> if (dia.id == origem.diaId) dia.copy(gastos = listOf(emEuro)) else dia },
+        )
+
+        val e = copiar(emOutraMoeda, origem.id).estado.value
+
+        assertEquals("EUR", e.rascunho.moeda)
+        assertEquals("12,50", e.rascunho.valorTexto)
+        assertEquals("", e.rascunho.cotacaoTexto)
+        assertTrue(e.rascunho.precisaDeSugestao)
+    }
+
     @Test fun copiarSemDiaDeHojeNaoCaiNoPrimeiroDia() {
         val base = viagemDeTeste(ida = d(20), volta = d(25))
         val origem = gastoDeTeste(titulo = "Táxi", diaId = base.dias[0].id)

@@ -22,6 +22,9 @@ object MoedaNaTela {
     /** Casas da cotação, as mesmas que o servidor guarda. */
     const val CASAS_COTACAO = 6
 
+    /** Teto do campo digitado: evita que um texto colado enorme vire uma conta pesada. */
+    const val MAX_CARACTERES_COTACAO = 14
+
     private val ptBr: Locale = Locale.forLanguageTag("pt-BR")
     private val soNumero = Regex("^[0-9]*\\.?[0-9]*$")
 
@@ -37,7 +40,7 @@ object MoedaNaTela {
      */
     fun lerCotacao(texto: String): BigDecimal? {
         var s = texto.filter { !it.isWhitespace() }
-        if (s.isEmpty()) return null
+        if (s.isEmpty() || s.length > MAX_CARACTERES_COTACAO) return null
         if (s.contains(',')) {
             // pt-BR: o ponto só pode ser de milhar.
             s = s.replace(".", "").replace(",", ".")

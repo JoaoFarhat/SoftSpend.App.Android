@@ -122,6 +122,19 @@ class LancamentoGastoTest {
         assertEquals(Categoria.TRANSPORTE, r.categoria)
     }
 
+    @Test fun copiarDeOutraMoedaCopiaMoedaEValorOriginalSemCotacao() {
+        val gasto = gastoDeTeste(
+            titulo = "Jantar", valor = dec("77.63"), diaId = UUID.randomUUID(),
+        ).copy(moedaOriginal = "EUR", valorOriginal = dec("12.50"), cotacao = dec("6.21"))
+
+        val r = RascunhoGasto.copiando(gasto)
+
+        assertEquals("EUR", r.moeda)
+        assertEquals("12,50", r.valorTexto)
+        assertEquals("", r.cotacaoTexto)
+        assertFalse(r.cotacaoFixada)
+    }
+
     // endregion
 
     // region diasValidos / diaDeHoje
