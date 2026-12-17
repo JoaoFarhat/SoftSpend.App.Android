@@ -298,6 +298,12 @@ class FormularioViagemTest {
         assertNull(lerValorDigitado(""))
         assertNull(lerValorDigitado("abc"))
         assertNull(lerValorDigitado("1,2,3"))
+        assertNull(lerValorDigitado("9".repeat(15)))
+    }
+
+    @Test fun campoDeValorCortaTextoColadoEm14Caracteres() {
+        assertEquals(14, formulario().editarTotal("1".repeat(100)).totalTexto.length)
+        assertEquals(14, formulario().editarDiaria("1".repeat(100)).diariaTexto.length)
     }
 
     // endregion

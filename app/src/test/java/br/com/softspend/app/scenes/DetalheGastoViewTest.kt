@@ -321,13 +321,13 @@ class DetalheGastoViewTest {
         assertEquals(listOf("lancar/${v.id}?comFoto=false&copiarDe=${v.gasto().id}"), rotas)
     }
 
-    @Test fun botaoLancarDeNovoSomeEmGastoDeOutraMoeda() {
+    @Test fun botaoLancarDeNovoApareceEmGastoDeOutraMoeda() {
         val repo = FakeRepositorioViagens()
         val v = viagem(moedaOriginal = "EUR")
         repo.viagens.value = listOf(v)
         desenhar(repo, v.gasto().id.toString())
 
-        assertTrue(regra.onAllNodesWithText("Lançar de novo").fetchSemanticsNodes().isEmpty())
+        regra.onNodeWithText("Lançar de novo").performScrollTo().assertIsDisplayed()
         regra.onNodeWithText("Apagar gasto").performScrollTo().assertIsDisplayed()
     }
 

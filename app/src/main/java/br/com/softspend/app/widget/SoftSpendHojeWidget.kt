@@ -111,7 +111,7 @@ class SoftSpendHojeWidget : GlanceAppWidget() {
         val textos = leitura.textos
         val altura = LocalSize.current.height
         val largura = LocalSize.current.width
-        val larguraDoValor = largura - MARGEM_HORIZONTAL * 2
+        val larguraDoValor = larguraDaLinha(largura)
         val escalaDaFonte = LocalContext.current.resources.configuration.fontScale
         val principal = if (textos.ehAvisoDePrivacidade) {
             quebrarAvisoDePrivacidade(textos.principal)
@@ -163,8 +163,7 @@ class SoftSpendHojeWidget : GlanceAppWidget() {
                 )
             }
             val previsao = textos.previsao
-            val previsaoCabeNaLinha = previsao?.let { previsaoCabe(it, largura, escalaDaFonte) } == true
-            if (previsao != null && deveMostrarPrevisao(altura, largura) && previsaoCabeNaLinha) {
+            if (previsao != null && deveDesenharPrevisao(previsao, altura, largura, escalaDaFonte)) {
                 Text(
                     text = previsao,
                     maxLines = 1,
@@ -198,15 +197,26 @@ class SoftSpendHojeWidget : GlanceAppWidget() {
 
     private companion object {
         val ALTURA_PARA_GASTO = 100.dp
-        val MARGEM_HORIZONTAL = 12.dp
     }
 }
 
+private val MARGEM_HORIZONTAL = 12.dp
 private val ALTURA_PARA_PREVISAO = 120.dp
 private val LARGURA_PARA_PREVISAO = 160.dp
 
+private fun larguraDaLinha(larguraDoWidget: Dp): Dp = larguraDoWidget - MARGEM_HORIZONTAL * 2
+
 internal fun deveMostrarPrevisao(altura: Dp, largura: Dp): Boolean =
     altura >= ALTURA_PARA_PREVISAO && largura >= LARGURA_PARA_PREVISAO
+
+internal fun deveDesenharPrevisao(
+    previsao: String,
+    altura: Dp,
+    largura: Dp,
+    escalaDaFonte: Float,
+): Boolean =
+    deveMostrarPrevisao(altura, largura) &&
+        previsaoCabe(previsao, larguraDaLinha(largura), escalaDaFonte)
 
 /**
  * Sinal no processo de que o widget precisa reler o resumo e o relógio. O

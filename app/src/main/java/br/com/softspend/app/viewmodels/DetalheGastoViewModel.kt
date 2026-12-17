@@ -11,6 +11,7 @@ import br.com.softspend.app.models.Gasto
 import br.com.softspend.app.models.GastoComViagem
 import br.com.softspend.app.models.MensagemDeErro
 import br.com.softspend.app.models.ResultadoComprovante
+import br.com.softspend.app.models.diasValidos
 import br.com.softspend.app.services.ErroSemEspaco
 import br.com.softspend.app.services.NotaFiscal
 import br.com.softspend.app.services.Repositorio
@@ -381,7 +382,7 @@ class DetalheGastoViewModel(
      */
     fun lancarDeNovo() {
         val item = _estado.value.gasto ?: return
-        if (item.gasto.moedaOriginal != null || lancandoDeNovo) return
+        if (lancandoDeNovo) return
         lancandoDeNovo = true
         viewModelScope.launch {
             val destino = try {
@@ -389,7 +390,9 @@ class DetalheGastoViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                null
+                lancandoDeNovo = false
+                _estado.update { it.copy(erro = ERRO_LER_VIAGENS) }
+                return@launch
             }
             lancandoDeNovo = false
             if (destino == null) {
@@ -403,7 +406,7 @@ class DetalheGastoViewModel(
 
     private suspend fun destinoDeCopia(item: GastoComViagem): ViagemDoDia.Destino? {
         val hoje = relogio.hoje.value
-        item.viagem.dias.firstOrNull { it.data == hoje }?.let { return ViagemDoDia.Destino(item.viagem, it) }
+        diasValidos(item.viagem).firstOrNull { it.data == hoje }?.let { return ViagemDoDia.Destino(item.viagem, it) }
         val fuso = relogio.fusoAgora()
         val viagens = repositorio.observarViagens().first()
         return ViagemDoDia.viagemEDia(hoje, viagens, fuso)
@@ -459,7 +462,12 @@ class DetalheGastoViewModel(
 
         val ERRO_SEM_VIAGEM_HOJE = MensagemDeErro(
             titulo = "Não deu certo",
-            mensagem = "Crie a viagem desta data para lançar",
+            mensagem = "Hoje não está em nenhuma viagem. Crie a viagem para lançar este gasto de novo.",
+        )
+
+        val ERRO_LER_VIAGENS = MensagemDeErro(
+            titulo = "Não deu certo",
+            mensagem = "Não foi possível ler suas viagens agora. Tente de novo.",
         )
 
         const val ERRO_LER_IMAGEM = "Não foi possível ler a imagem do comprovante."
