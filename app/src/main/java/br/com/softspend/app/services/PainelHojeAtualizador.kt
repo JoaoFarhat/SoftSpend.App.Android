@@ -12,13 +12,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -67,10 +72,19 @@ class PainelHojeAtualizador(
                 if (id == null) {
                     flowOf<Pedido>(Pedido.Apagar)
                 } else {
+                    var esperaDoErro = ESPERA_ERRO_INICIAL_MS
                     combine(
-                        viagemDoInicio(id).debounce(espera),
+                        flow<Viagem?> { emitAll(viagemDoInicio(id)) }.debounce(espera),
                         hoje.distinctUntilChanged(),
                     ) { viagem, dia -> Pedido.Gravar(id, viagem, dia) }
+                        .onEach { esperaDoErro = ESPERA_ERRO_INICIAL_MS }
+                        .retryWhen { erro, _ ->
+                            if (erro is CancellationException) throw erro
+                            registrar("Viagem do início do widget falhou: ${erro::class.simpleName}")
+                            delay(esperaDoErro)
+                            esperaDoErro = (esperaDoErro * 2).coerceAtMost(ESPERA_ERRO_TETO_MS)
+                            true
+                        }
                 }
             }
             .collect { pedido -> processar(pedido) }
@@ -113,5 +127,8 @@ class PainelHojeAtualizador(
 
         /** A espera da §3.2: rajadas de escrita (lançar, sincronizar) viram uma gravação. */
         const val ESPERA_MS = 300L
+
+        private const val ESPERA_ERRO_INICIAL_MS = 1_000L
+        private const val ESPERA_ERRO_TETO_MS = 60_000L
     }
 }
