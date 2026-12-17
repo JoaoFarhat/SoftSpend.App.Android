@@ -99,10 +99,24 @@ internal class GastoDaoContador(private val base: GastoDao) : GastoDao() {
     override suspend fun listarDaViagem(cicloId: UUID, userId: String): List<GastosDia> =
         contando("listarDaViagem") { base.listarDaViagem(cicloId, userId) }
 
-    override suspend fun inserir(gasto: GastosDia, userId: String): Boolean = contando("inserir") { base.inserir(gasto, userId) }
+    /**
+     * Roda logo depois do `inserir`/`atualizar` de verdade, ainda dentro da
+     * transação: o teste cancela aqui o `Job` de quem chamou (a tela fechando).
+     */
+    @Volatile var depoisDeGravar: (() -> Unit)? = null
+
+    /** Lançado no lugar do `inserir`/`atualizar` (a transação que falha de verdade). */
+    @Volatile var falhaAoGravar: Throwable? = null
+
+    private suspend fun gravando(nome: String, bloco: suspend () -> Boolean): Boolean = contando(nome) {
+        falhaAoGravar?.let { throw it }
+        bloco().also { depoisDeGravar?.invoke() }
+    }
+
+    override suspend fun inserir(gasto: GastosDia, userId: String): Boolean = gravando("inserir") { base.inserir(gasto, userId) }
 
     override suspend fun atualizar(gasto: GastosDia, userId: String): Boolean =
-        contando("atualizar") { base.atualizar(gasto, userId) }
+        gravando("atualizar") { base.atualizar(gasto, userId) }
 
     override suspend fun apagar(id: UUID, userId: String): Int = contando("apagar") { base.apagar(id, userId) }
 

@@ -44,6 +44,7 @@ import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,6 +58,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * O que as telas precisam do repositório (docs/telas-android.md §9 — nos
@@ -1029,6 +1031,27 @@ class RepositorioViagens(
     ) {
         garantirGravavel()
         val userId = usuarioAtual() ?: throw APIError.ServerError("Usuario nao esta logado", "-", 401)
+        // Nota, transação e limpeza sem cancelamento no meio: sair da tela logo
+        // depois do commit não pode apagar a nota de um gasto já gravado. O
+        // cancelamento só vale depois; o envio é pedido fora do NonCancellable.
+        withContext(NonCancellable) {
+            gravarGastoComNota(userId, diaId, titulo, valor, categoria, comprovante, criadoEm, moedaOriginal, valorOriginal, cotacao)
+        }
+        pedirEnvio()
+    }
+
+    private suspend fun gravarGastoComNota(
+        userId: String,
+        diaId: UUID,
+        titulo: String,
+        valor: BigDecimal,
+        categoria: Categoria,
+        comprovante: ComprovanteParaGravar?,
+        criadoEm: Instant?,
+        moedaOriginal: String?,
+        valorOriginal: BigDecimal?,
+        cotacao: BigDecimal?,
+    ) {
         // A nota primeiro (arquivo cifrado): se não deu para proteger, nenhum
         // gasto é salvo sem a nota que a pessoa anexou (como o iOS).
         val ponteiro = comprovante?.let { exigirNotas().gravar(userId, it.bytes) }
@@ -1059,13 +1082,18 @@ class RepositorioViagens(
             throw e
         }
         if (!gravou) ponteiro?.let { notas?.apagar(userId, it) }
-        pedirEnvio()
     }
 
     override suspend fun anexarComprovante(gastoId: UUID, bytes: ByteArray, mime: String) {
         garantirGravavel()
         val userId = usuarioAtual() ?: throw APIError.ServerError("Usuario nao esta logado", "-", 401)
         val notas = exigirNotas()
+        // Como no criarGasto: o cancelamento não interrompe nota, transação e limpeza.
+        withContext(NonCancellable) { trocarNota(userId, notas, gastoId, bytes, mime) }
+        pedirEnvio()
+    }
+
+    private suspend fun trocarNota(userId: String, notas: NotasCifradas, gastoId: UUID, bytes: ByteArray, mime: String) {
         val novo = notas.gravar(userId, bytes)
         var anterior: ComprovanteCifrado? = null
         try {
@@ -1087,7 +1115,6 @@ class RepositorioViagens(
         }
         // A nota anterior ainda não enviada sai só depois de a linha apontar para a nova.
         anterior?.let { notas.apagar(userId, it) }
-        pedirEnvio()
     }
 
     override suspend fun removerComprovante(gastoId: UUID) {
