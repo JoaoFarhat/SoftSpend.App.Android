@@ -379,7 +379,7 @@ class DetalheGastoViewModel(
      */
     fun lancarDeNovo() {
         val item = _estado.value.gasto ?: return
-        if (item.gasto.moedaOriginal != null || lancandoDeNovo) return
+        if (lancandoDeNovo) return
         lancandoDeNovo = true
         viewModelScope.launch {
             val destino = try {
