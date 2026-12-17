@@ -8,8 +8,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.Dia
+import br.com.softspend.app.models.ERRO_LER_DADOS
 import br.com.softspend.app.models.FaixaDiaria
 import br.com.softspend.app.models.Gasto
+import br.com.softspend.app.models.MensagemDeErro
 import br.com.softspend.app.models.MoedaDoGasto
 import br.com.softspend.app.network.CotacaoApi
 import br.com.softspend.app.services.GastoEmMoeda
@@ -99,6 +101,8 @@ data class EstadoLancarGasto(
     val gastoNaoEncontrado: Boolean = false,
     /** Salvou: a tela fecha. */
     val concluido: Boolean = false,
+    /** Falha ao ler a viagem no banco: o diálogo de erro comum. */
+    val erro: MensagemDeErro? = null,
     /** A etapa aberta: consentimento → câmera → confirmar (o "+" abre direto no confirmar). */
     val etapa: EtapaLancar = EtapaLancar.CONFIRMAR,
     /** Começou por "Fotografar comprovante": o voltar do confirmar é "Refazer foto". */
@@ -221,6 +225,7 @@ class LancarGastoViewModel(
         } else {
             viewModelScope.launch {
                 combine(repositorio.observarViagem(id), relogio.hoje) { viagem, hoje -> viagem to hoje }
+                    .capturarErroDeLeitura { _estado.update { it.copy(erro = ERRO_LER_DADOS) } }
                     .collect { (viagem, hoje) -> aoMudarViagem(viagem, hoje) }
             }
         }
@@ -477,6 +482,10 @@ class LancarGastoViewModel(
             avisarSeForDeHoje(diaId)
             _estado.update { it.copy(rascunho = it.rascunho.copy(salvando = false), concluido = true) }
         }
+    }
+
+    fun erroLido() {
+        _estado.update { it.copy(erro = null) }
     }
 
     // MARK: Privado
