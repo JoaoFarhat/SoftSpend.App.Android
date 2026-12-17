@@ -459,6 +459,7 @@ private fun SeletorMoeda(estado: EstadoLancarGasto, estilo: TextStyle, aoTrocar:
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             modifier = Modifier
+                .widthIn(min = 48.dp)
                 .heightIn(min = 48.dp)
                 .clickable(role = Role.Button, onClickLabel = "lançar em outra moeda", enabled = !estado.rascunho.salvando) {
                     aberto = true
@@ -499,7 +500,12 @@ private fun LinhaCotacao(estado: EstadoLancarGasto, aoMudar: (String) -> Unit) {
             .background(coresTema.superficie)
             .padding(horizontal = Espaco.g, vertical = Espaco.m),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
             Text("Cotação", fontSize = 17.sp, color = coresTema.textoFraco, modifier = Modifier.clearAndSetSemantics { })
             BasicTextField(
                 value = r.cotacaoTexto,
@@ -529,7 +535,7 @@ private fun LinhaCotacao(estado: EstadoLancarGasto, aoMudar: (String) -> Unit) {
                 )
             }
             textoConvertido(estado)?.let {
-                Text(it, fontSize = 17.sp, color = coresTema.texto, maxLines = 1)
+                Text(it, fontSize = 17.sp, color = coresTema.texto)
             }
         }
         // Região ao vivo (educada): "Buscando…", "Digite a cotação…" e "Última cotação…" são anunciados.
