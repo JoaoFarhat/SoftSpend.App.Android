@@ -4,11 +4,16 @@ import androidx.lifecycle.SavedStateHandle
 import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.FaixaDiaria
 import br.com.softspend.app.models.Gasto
+import br.com.softspend.app.models.GastoComViagem
+import br.com.softspend.app.models.MoedaDoGasto
 import br.com.softspend.app.models.Viagem
+import br.com.softspend.app.network.CotacaoApi
+import br.com.softspend.app.network.CotacaoSugerida
 import br.com.softspend.app.services.BancadaDeAvisos
 import br.com.softspend.app.services.ErroSemEspaco
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.RelogioDoDia
+import br.com.softspend.app.services.Repositorio
 import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
 import java.math.BigDecimal
@@ -21,6 +26,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.resetMain
@@ -45,6 +51,26 @@ class LancarGastoViewModelTest {
     private val fuso: ZoneId = ZoneId.of("America/Sao_Paulo")
     private val scheduler = TestCoroutineScheduler()
     private val repo = FakeRepositorioViagens()
+
+    private class CotacaoContada : CotacaoApi {
+        val pedidas = mutableListOf<String>()
+
+        override suspend fun cotacao(moeda: String): CotacaoSugerida {
+            pedidas += moeda
+            return CotacaoSugerida(moeda, BigDecimal("6.21"), "2026-07-04")
+        }
+    }
+
+    private class RepositorioComCopia(
+        base: Repositorio,
+        private val copia: GastoComViagem,
+        private val esperaCopia: CompletableDeferred<Unit>? = null,
+    ) : Repositorio by base {
+        override fun observarGasto(gastoId: UUID) = flow {
+            esperaCopia?.await()
+            emit(copia.takeIf { it.gasto.id == gastoId })
+        }
+    }
 
     /** "Hoje" = 5 de julho de 2026. */
     private val relogio by lazy {
@@ -85,11 +111,11 @@ class LancarGastoViewModelTest {
         return LancarGastoViewModel(repo, relogio, salvo).also { scheduler.advanceUntilIdle() }
     }
 
-    /** Viagem de 1 a 10/07 com o gasto de origem ("Táxi", R$ 1.183,50, Transporte) no dia 3. */
-    private fun viagemComOrigem(): Pair<Viagem, Gasto> {
+    /** Viagem de 1 a 10/07 com o gasto de origem ("Táxi", Transporte) no dia 3. */
+    private fun viagemComOrigem(valor: BigDecimal = dec("1183.5")): Pair<Viagem, Gasto> {
         val base = viagemDeTeste(ida = d(1), volta = d(10))
         val origem = gastoDeTeste(
-            titulo = "Táxi", valor = dec("1183.5"), diaId = base.dias[2].id, categoria = Categoria.TRANSPORTE,
+            titulo = "Táxi", valor = valor, diaId = base.dias[2].id, categoria = Categoria.TRANSPORTE,
         )
         return base.copy(
             dias = base.dias.map { dia -> if (dia.id == origem.diaId) dia.copy(gastos = listOf(origem)) else dia },
@@ -373,6 +399,66 @@ class LancarGastoViewModelTest {
         assertEquals(Categoria.TRANSPORTE, e.rascunho.categoria)
         assertTrue(e.rascunho.camposEditados.isEmpty())
         assertEquals(d(5), e.diaEscolhido?.data)
+    }
+
+    private fun copiarComMoeda(
+        viagem: Viagem,
+        origem: Gasto,
+        repositorio: Repositorio,
+        api: CotacaoContada,
+    ): LancarGastoViewModel {
+        val salvo = SavedStateHandle()
+        salvo[LancarGastoViewModel.ARG_CICLO_ID] = viagem.id.toString()
+        salvo[LancarGastoViewModel.ARG_COPIAR_DE] = origem.id.toString()
+        return LancarGastoViewModel(repositorio, relogio, salvo, cotacaoApi = api)
+    }
+
+    private fun copiaDaViagem(viagem: Viagem, origem: Gasto): GastoComViagem =
+        GastoComViagem(origem, viagem.dias.first { it.id == origem.diaId }, viagem)
+
+    private fun conferirCopiaEmReais(vm: LancarGastoViewModel, origem: Gasto, api: CotacaoContada) {
+        val r = vm.estado.value.rascunho
+        assertEquals("BRL", r.moeda)
+        assertEquals("49,90", r.valorTexto)
+        assertEquals(0, origem.valor.compareTo(r.valor))
+        assertTrue(api.pedidas.isEmpty())
+
+        vm.salvar()
+        scheduler.advanceUntilIdle()
+        assertEquals(MoedaDoGasto.Reais, repo.moedasGravadas.single())
+        assertEquals(0, origem.valor.compareTo(repo.gastosGravados.single().valor))
+        assertTrue(api.pedidas.isEmpty())
+    }
+
+    @Test fun copiarEmViagemEmEuroComViagemChegandoAntesMantemReais() {
+        val (base, origem) = viagemComOrigem(valor = dec("49.90"))
+        val viagem = base.copy(moeda = "EUR")
+        repo.viagens.value = listOf(viagem)
+        val esperaCopia = CompletableDeferred<Unit>()
+        val api = CotacaoContada()
+        val repositorio = RepositorioComCopia(repo, copiaDaViagem(viagem, origem), esperaCopia)
+        val vm = copiarComMoeda(viagem, origem, repositorio, api)
+        scheduler.advanceUntilIdle()
+
+        esperaCopia.complete(Unit)
+        scheduler.advanceUntilIdle()
+
+        conferirCopiaEmReais(vm, origem, api)
+    }
+
+    @Test fun copiarEmViagemEmEuroComViagemChegandoDepoisMantemReais() {
+        val (base, origem) = viagemComOrigem(valor = dec("49.90"))
+        val viagem = base.copy(moeda = "EUR")
+        val api = CotacaoContada()
+        val repositorio = RepositorioComCopia(repo, copiaDaViagem(viagem, origem))
+        val vm = copiarComMoeda(viagem, origem, repositorio, api)
+        scheduler.advanceUntilIdle()
+        assertEquals("Táxi", vm.estado.value.rascunho.titulo)
+
+        repo.viagens.value = listOf(viagem)
+        scheduler.advanceUntilIdle()
+
+        conferirCopiaEmReais(vm, origem, api)
     }
 
     @Test fun copiarSemDiaDeHojeNaoCaiNoPrimeiroDia() {

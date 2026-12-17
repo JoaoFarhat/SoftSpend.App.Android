@@ -655,8 +655,9 @@ class LancarGastoViewModel(
                 rascunho = rascunho.copy(diaId = diaPadrao?.id)
             }
             // A moeda que vem marcada é a da viagem (padrão Real); o rascunho
-            // que o processo morto deixou já tem a dele.
-            if (!restaurado) rascunho = rascunho.trocarMoeda(viagem.moeda)
+            // que o processo morto deixou já tem a dele. "Lançar de novo" fica
+            // com a moeda da cópia (reais), não com a da viagem.
+            if (!restaurado && copiarDe == null) rascunho = rascunho.trocarMoeda(viagem.moeda)
             iniciado = true
         }
         if (rascunho != _estado.value.rascunho) guardar(rascunho)
@@ -700,7 +701,9 @@ class LancarGastoViewModel(
         if (RascunhoGasto.Campo.TITULO in atual.camposEditados) novo = novo.copy(titulo = atual.titulo)
         if (RascunhoGasto.Campo.VALOR in atual.camposEditados) novo = novo.copy(valorTexto = atual.valorTexto)
         if (RascunhoGasto.Campo.CATEGORIA in atual.camposEditados) novo = novo.copy(categoria = atual.categoria)
-        mudarRascunho(novo.copy(camposEditados = atual.camposEditados))
+        val copiado = novo.copy(camposEditados = atual.camposEditados)
+        if (copiado.emReais) pararBuscaCotacao()
+        mudarRascunho(copiado)
     }
 
     /** Editar: a miniatura da nota do aparelho ou, sem nota local, a foto do servidor (falha = fica o ícone). */
