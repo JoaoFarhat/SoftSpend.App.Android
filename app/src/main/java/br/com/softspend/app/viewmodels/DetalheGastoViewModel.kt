@@ -6,6 +6,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import br.com.softspend.app.models.ComprovanteCifrado
+import br.com.softspend.app.models.ERRO_LER_DADOS
 import br.com.softspend.app.models.Gasto
 import br.com.softspend.app.models.GastoComViagem
 import br.com.softspend.app.models.MensagemDeErro
@@ -164,19 +165,21 @@ class DetalheGastoViewModel(
         val id = gastoId
         if (id != null) {
             viewModelScope.launch {
-                repositorio.observarGasto(id).collect { atual ->
-                    val (nota, urlPendente) = if (atual == null) {
-                        limparNotaLida()
-                        EstadoNotaDetalhe.Carregando to null
-                    } else {
-                        if (trocouAChaveDaNota(atual.gasto)) {
-                            _estado.update { it.copy(gasto = atual, carregando = false, nota = EstadoNotaDetalhe.Carregando) }
+                repositorio.observarGasto(id)
+                    .capturarErroDeLeitura { _estado.update { it.copy(erro = ERRO_LER_DADOS) } }
+                    .collect { atual ->
+                        val (nota, urlPendente) = if (atual == null) {
+                            limparNotaLida()
+                            EstadoNotaDetalhe.Carregando to null
+                        } else {
+                            if (trocouAChaveDaNota(atual.gasto)) {
+                                _estado.update { it.copy(gasto = atual, carregando = false, nota = EstadoNotaDetalhe.Carregando) }
+                            }
+                            notaPara(atual.gasto)
                         }
-                        notaPara(atual.gasto)
+                        _estado.update { it.copy(gasto = atual, carregando = false, nota = nota) }
+                        urlPendente?.let(::iniciarDownload)
                     }
-                    _estado.update { it.copy(gasto = atual, carregando = false, nota = nota) }
-                    urlPendente?.let(::iniciarDownload)
-                }
             }
         }
     }
