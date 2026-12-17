@@ -1,6 +1,7 @@
 package br.com.softspend.app.widget
 
 import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.util.Log
@@ -58,6 +59,10 @@ class SoftSpendHojeReceiver(
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         val acao = intent.action ?: return
+        // O receptor precisa ser exportado para o widget; a ação da virada só
+        // vale no intent explícito do próprio alarme. Sem isto, qualquer app
+        // poderia mandar a ação e causar um redesenho extra.
+        if (acao == ACAO_VIRADA_DO_DIA && intent.component != ComponentName(context, SoftSpendHojeReceiver::class.java)) return
         if (acao != ACAO_VIRADA_DO_DIA && acao !in ACOES_DE_RELOGIO) return
         if (acao == Intent.ACTION_TIMEZONE_CHANGED) {
             // Mesmo cache do `RelogioDoDia`: sem limpar, o fuso velho pode

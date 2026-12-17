@@ -170,6 +170,16 @@ class TextoDoWidgetTest {
         assertTrue(deveMostrarPrevisao(121.dp, 161.dp))
     }
 
+    @Test fun previsaoQueCabeNaLarguraTotalMasNaoNaLinhaNaoEDesenha() {
+        val previsao = "Fim da viagem: sobra R$ 210"
+        val larguraTotal = 190.dp
+
+        assertTrue(previsaoCabe(previsao, larguraTotal, 1.0f))
+        assertFalse(previsaoCabe(previsao, larguraTotal - 24.dp, 1.0f))
+        assertFalse(deveDesenharPrevisao(previsao, 120.dp, larguraTotal, 1.0f))
+        assertTrue(deveDesenharPrevisao(previsao, 120.dp, larguraTotal + 24.dp, 1.0f))
+    }
+
     @Test fun avisoDePrivacidadeQuebraAntesDasDuasUltimasPalavras() {
         assertEquals("Abra o app\npara ver", quebrarAvisoDePrivacidade("Abra o app para ver"))
     }

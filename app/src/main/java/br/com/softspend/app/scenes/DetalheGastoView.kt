@@ -155,7 +155,6 @@ fun DetalheGastoView(
                     aoAdicionar = { adicionando = true },
                     aoOpcoes = { opcoes = true },
                     aoDescartar = { vm.pedirDescarte() },
-                    mostrarLancarDeNovo = item.gasto.moedaOriginal == null,
                     aoLancarDeNovo = { vm.lancarDeNovo() },
                     aoApagar = { vm.pedirApagar() },
                 )
@@ -238,7 +237,6 @@ private fun Conteudo(
     aoAdicionar: () -> Unit,
     aoOpcoes: () -> Unit,
     aoDescartar: () -> Unit,
-    mostrarLancarDeNovo: Boolean,
     aoLancarDeNovo: () -> Unit,
     aoApagar: () -> Unit,
 ) {
@@ -313,15 +311,13 @@ private fun Conteudo(
         }
 
         Spacer(Modifier.height(Espaco.g))
-        if (mostrarLancarDeNovo) {
-            TextButton(
-                onClick = aoLancarDeNovo,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp),
-            ) {
-                Text("Lançar de novo", fontSize = 17.sp, color = coresTema.marcaTexto)
-            }
+        TextButton(
+            onClick = aoLancarDeNovo,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp),
+        ) {
+            Text("Lançar de novo", fontSize = 17.sp, color = coresTema.marcaTexto)
         }
         TextButton(
             onClick = aoApagar,
