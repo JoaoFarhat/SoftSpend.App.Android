@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.softspend.app.componentes.BotaoPrincipalCarregando
 import br.com.softspend.app.componentes.CampoFormulario
+import br.com.softspend.app.componentes.DialogoDeErro
 import br.com.softspend.app.componentes.MenuDeMoedas
 import br.com.softspend.app.componentes.larguraLegivel
 import br.com.softspend.app.models.FormularioViagem
@@ -312,6 +313,8 @@ fun NewCicloView(vm: NovaViagemViewModel, aoVoltar: () -> Unit) {
             )
         }
     }
+
+    DialogoDeErro(erro = estado.erro, aoFechar = { vm.erroLido() })
 
     // Encurtar com gastos fora das novas datas: confirma antes de excluir.
     if (estado.gastosEmRisco > 0) {

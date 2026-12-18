@@ -61,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.softspend.app.componentes.BarraDeNavegacao
+import br.com.softspend.app.componentes.DialogoDeErro
 import br.com.softspend.app.componentes.IconeCategoria
 import br.com.softspend.app.componentes.IconeEstadoEnvio
 import br.com.softspend.app.componentes.ValorMonetario
@@ -140,6 +141,8 @@ fun TodosGastosView(
             item(key = "fim") { Spacer(Modifier.height(Espaco.g)) }
         }
     }
+
+    DialogoDeErro(erro = estado.erro, aoFechar = { vm.erroLido() })
 }
 
 /** "Buscar gasto ou local": lupa (decorativa), campo e o "x" "Limpar busca" quando há texto. */

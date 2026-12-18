@@ -2,6 +2,7 @@ package br.com.softspend.app.viewmodels
 
 import android.os.Looper
 import br.com.softspend.app.models.Categoria
+import br.com.softspend.app.models.ERRO_LER_DADOS
 import br.com.softspend.app.models.EstadoViagem
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.network.APIError
@@ -349,7 +350,7 @@ class InicioViewModelTest {
         val estado = vm.estado.value
         assertFalse(estado.filaAberta)
         assertTrue(estado.destinosCompras.isEmpty())
-        assertEquals(InicioViewModel.ERRO_AO_LER_VIAGENS, estado.erro)
+        assertEquals(ERRO_LER_DADOS, estado.erro)
         assertEquals("Não deu certo", estado.erro?.titulo)
         assertEquals("Não foi possível ler suas viagens agora. Tente de novo.", estado.erro?.mensagem)
     }
