@@ -77,7 +77,7 @@ class TodosGastosViewModel(
         }
         viewModelScope.launch {
             fonte
-                .capturarErroDeLeitura { _estado.update { it.copy(erro = ERRO_LER_DADOS) } }
+                .capturarErroDeLeitura { _estado.update { it.copy(carregando = false, erro = ERRO_LER_DADOS) } }
                 .collect { viagem -> _estado.update { recalcular(it.copy(viagem = viagem, carregando = false)) } }
         }
     }

@@ -1,15 +1,19 @@
 package br.com.softspend.app.viewmodels
 
+import android.database.sqlite.SQLiteException
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
 import br.com.softspend.app.models.ComprovanteCifrado
+import br.com.softspend.app.models.ERRO_LER_DADOS
 import br.com.softspend.app.models.Gasto
+import br.com.softspend.app.models.GastoComViagem
 import br.com.softspend.app.models.ResultadoComprovante
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.NotaFiscal
+import br.com.softspend.app.services.Repositorio
 import br.com.softspend.app.services.ResultadoLeitura
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.gastoDeTeste
@@ -23,6 +27,7 @@ import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.resetMain
@@ -84,13 +89,14 @@ class DetalheGastoViewModelTest {
 
     private fun abrir(
         gastoId: UUID,
-        lerNotaSalva: suspend (UUID) -> ResultadoLeitura? = { repo.lerComprovante(it) },
+        repositorio: Repositorio = repo,
+        lerNotaSalva: suspend (UUID) -> ResultadoLeitura? = { repositorio.lerComprovante(it) },
         baixarFoto: suspend (String) -> ByteArray? = { null },
         abrirArquivo: suspend (Uri) -> NotaFiscal.Arquivo = { NotaFiscal.Arquivo.Erro(NotaFiscal.ERRO_LER) },
         relogio: RelogioDoDia = relogioNoDia(2),
     ): DetalheGastoViewModel =
         DetalheGastoViewModel(
-            repo,
+            repositorio,
             SavedStateHandle(mapOf(DetalheGastoViewModel.ARG_GASTO_ID to gastoId.toString())),
             lerNotaSalva = lerNotaSalva,
             abrirArquivo = abrirArquivo,
@@ -116,6 +122,25 @@ class DetalheGastoViewModelTest {
         val e = abrir(UUID.randomUUID()).estado.value
         assertFalse(e.carregando)
         assertNull(e.gasto)
+    }
+
+    @Test fun erroDoBancoNaPrimeiraLeituraEncerraOCarregando() {
+        val (_, id) = viagemComGasto()
+        val quebrado = object : Repositorio by repo {
+            override fun observarGasto(gastoId: UUID) = flow<GastoComViagem?> {
+                throw SQLiteException("página corrompida")
+            }
+        }
+
+        val vm = abrir(id, repositorio = quebrado)
+        val e = vm.estado.value
+        assertFalse(e.carregando)
+        assertEquals(ERRO_LER_DADOS, e.erro)
+        assertEquals("Não foi possível ler suas viagens agora. Tente de novo.", e.erro?.mensagem)
+
+        vm.erroLido()
+        assertNull(vm.estado.value.erro)
+        assertFalse(vm.estado.value.carregando)
     }
 
     /** O sync apagou o gasto (404 em outro aparelho) com a tela aberta. */

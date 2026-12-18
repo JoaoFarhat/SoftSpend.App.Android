@@ -1,11 +1,14 @@
 package br.com.softspend.app.viewmodels
 
+import android.database.sqlite.SQLiteException
 import androidx.lifecycle.SavedStateHandle
 import br.com.softspend.app.models.Categoria
+import br.com.softspend.app.models.ERRO_LER_DADOS
 import br.com.softspend.app.models.FiltroGastos
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.RelogioDoDia
+import br.com.softspend.app.services.Repositorio
 import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
 import java.math.BigDecimal
@@ -15,22 +18,30 @@ import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * §9.7 de `docs/telas-android.md` (ViewModel): a viagem do Início na raiz da
  * aba e a do `cicloId` quando vem de outra tela, o filtro da rota, a busca,
  * "Sem foto (N)" e os dois vazios.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 @OptIn(ExperimentalCoroutinesApi::class)
 class TodosGastosViewModelTest {
 
@@ -73,6 +84,26 @@ class TodosGastosViewModelTest {
         assertEquals("Cuiabá · 1 a 10 de julho", e.subtitulo)
         assertEquals(listOf(d(3), d(2)), e.secoes.map { it.data })
         assertEquals(1, e.semFoto)
+    }
+
+    @Test fun erroDoBancoNaPrimeiraLeituraEncerraOCarregando() {
+        val quebrado = object : Repositorio by repo {
+            override fun observarViagemDoInicio(hoje: Flow<LocalDate>) = flow<Viagem?> {
+                throw SQLiteException("página corrompida")
+            }
+        }
+
+        val vm = TodosGastosViewModel(quebrado, relogio, SavedStateHandle())
+        scheduler.advanceUntilIdle()
+
+        val e = vm.estado.value
+        assertFalse(e.carregando)
+        assertEquals(ERRO_LER_DADOS, e.erro)
+        assertEquals("Não foi possível ler suas viagens agora. Tente de novo.", e.erro?.mensagem)
+
+        vm.erroLido()
+        assertNull(vm.estado.value.erro)
+        assertFalse(vm.estado.value.carregando)
     }
 
     @Test fun comCicloIdMostraAquelaViagem() {
