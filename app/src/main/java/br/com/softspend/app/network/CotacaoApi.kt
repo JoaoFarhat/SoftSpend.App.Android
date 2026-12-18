@@ -1,6 +1,7 @@
 package br.com.softspend.app.network
 
 import java.math.BigDecimal
+import java.time.LocalDate
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -12,9 +13,17 @@ import kotlinx.serialization.Serializable
 data class CotacaoSugerida(
     val moeda: String,
     val cotacao: BigDecimal,
-    /** Dia da cotação (`"yyyy-MM-dd"`), quando o servidor diz. */
-    val data: String? = null,
+    /** Dia da cotação lido do `"yyyy-MM-dd"` do servidor, quando ele vem legível. Nunca passa por fuso. */
+    val data: LocalDate? = null,
 )
+
+private val formatoDaDataDaCotacao = Regex("^\\d{4}-\\d{2}-\\d{2}$")
+
+/** `"yyyy-MM-dd"` da cotação → dia de calendário; ausente, fora do formato ou impossível = `null`. */
+internal fun lerDiaDaCotacao(texto: String?): LocalDate? {
+    if (texto == null || !formatoDaDataDaCotacao.matches(texto)) return null
+    return runCatching { LocalDate.parse(texto) }.getOrNull()
+}
 
 /**
  * Busca da cotação sugerida (`GET /cotacao/{moeda}`), e só ela
@@ -45,7 +54,11 @@ internal data class CotacaoResponse(
     /** A sugestão, ou `null` quando a cotação veio ausente, ilegível ou não positiva. */
     fun sugestao(moedaPedida: String): CotacaoSugerida? {
         val valor = cotacao?.takeIf { it > BigDecimal.ZERO } ?: return null
-        return CotacaoSugerida(moeda = moeda ?: moedaPedida, cotacao = valor, data = data ?: dataCotacao)
+        return CotacaoSugerida(
+            moeda = moeda ?: moedaPedida,
+            cotacao = valor,
+            data = lerDiaDaCotacao(data ?: dataCotacao),
+        )
     }
 
     companion object {

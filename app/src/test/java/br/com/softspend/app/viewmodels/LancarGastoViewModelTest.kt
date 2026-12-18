@@ -59,7 +59,7 @@ class LancarGastoViewModelTest {
 
         override suspend fun cotacao(moeda: String): CotacaoSugerida {
             pedidas += moeda
-            return CotacaoSugerida(moeda, BigDecimal("6.21"), "2026-07-04")
+            return CotacaoSugerida(moeda, BigDecimal("6.21"), LocalDate.of(2026, 7, 4))
         }
     }
 
