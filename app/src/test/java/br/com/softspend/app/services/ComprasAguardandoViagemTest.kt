@@ -367,6 +367,36 @@ class ComprasAguardandoViagemTest {
         assertEquals(LocalDate.of(2026, 11, 14), destino?.dia?.data)
     }
 
+    /** Duplicata antiga na mesma data: vale o dia que já está no servidor, mesmo depois na lista. */
+    @Test fun viagemEDiaComDuplicataDevolveODoServidor() {
+        val data = LocalDate.of(2026, 11, 14)
+        val base = viagemDeTeste(ida = LocalDate.of(2026, 11, 13), volta = LocalDate.of(2026, 11, 15))
+        val semServidor = base.dias[1].copy(id = UUID.randomUUID(), backendId = null)
+        val doServidor = base.dias[1].copy(backendId = 22L)
+        val viagem = base.copy(dias = listOf(base.dias[0], semServidor, doServidor, base.dias[2]))
+
+        val destino = ViagemDoDia.viagemEDia(data, listOf(viagem), fuso)
+
+        assertEquals(doServidor.id, destino?.dia?.id)
+    }
+
+    /** Sem `backendId` nas duas cópias, vale a que já tem mais gastos. */
+    @Test fun viagemEDiaComDuplicataSemBackendDevolveAQueTemMaisGastos() {
+        val data = LocalDate.of(2026, 11, 14)
+        val base = viagemDeTeste(ida = LocalDate.of(2026, 11, 13), volta = LocalDate.of(2026, 11, 15))
+        val vazia = base.dias[1].copy(id = UUID.randomUUID(), backendId = null)
+        val comGastos = base.dias[1].copy(
+            backendId = null,
+            gastos = listOf(gastoDeTeste(diaId = base.dias[1].id)),
+        )
+        val viagem = base.copy(dias = listOf(base.dias[0], vazia, comGastos, base.dias[2]))
+
+        val destino = ViagemDoDia.viagemEDia(data, listOf(viagem), fuso)
+
+        assertEquals(comGastos.id, destino?.dia?.id)
+        assertEquals(1, destino?.dia?.gastos?.size)
+    }
+
     /** Sobreposição: a que começou primeiro (`comecouAntes` — como `cicloDoInicio`). */
     @Test fun viagemEDiaSobreposicaoEscolheAQueComecouPrimeiro() {
         val primeira = viagemDeTeste(ida = LocalDate.of(2026, 11, 10), volta = LocalDate.of(2026, 11, 15))
