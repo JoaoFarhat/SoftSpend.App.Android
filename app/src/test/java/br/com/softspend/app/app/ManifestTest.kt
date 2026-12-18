@@ -266,7 +266,7 @@ class ManifestTest {
 
     /**
      * A porta de entrada: exportada, fora dos recentes, sem histórico e sem
-     * tarefa própria, com um filtro só — `SEND` + `DEFAULT` para `image/*` e
+     * tarefa própria, com um filtro só — `SEND` + `DEFAULT` para imagens (`image/` qualquer tipo) e
      * `application/pdf`. Sem `SEND_MULTIPLE` e sem texto.
      */
     @Test fun receberNotaSoComOFiltroDeUmArquivo() {
