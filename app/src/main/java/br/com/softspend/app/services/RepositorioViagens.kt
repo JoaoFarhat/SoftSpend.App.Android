@@ -344,8 +344,8 @@ class RepositorioViagens(
 
     /**
      * O `intervaloViagem` sem dias: primeiro ao último dia vivo (datas de
-     * calendário, sem fuso); sem eles, o `periodo` no ano do `criadoEm` (um
-     * instante de verdade) lido no fuso do celular agora.
+     * calendário, sem fuso); sem eles, o `periodo` com o ano escolhido a
+     * partir do `criadoEm` (um instante de verdade) lido no fuso do celular agora.
      */
     private fun CicloComIntervalo.paraIntervaloDeViagem(): IntervaloDeViagem {
         val intervalo = if (primeiroDia != null && ultimoDia != null) {
@@ -680,7 +680,8 @@ class RepositorioViagens(
     /**
      * Os dias e gastos que já vêm na lista (o `CicloSoftex(from:)` do iOS):
      * sem eles, a viagem recém-chegada ao aparelho não tem datas e o
-     * `intervaloDoPeriodo` tiraria o ano do `criadoEm` (a hora da instalação).
+     * `intervaloDoPeriodo` escolheria o ano a partir do `criadoEm` (a hora
+     * da instalação).
      * Só para a viagem sem nenhum dia no aparelho (vivo ou apagado) e sem
      * alteração local; a que já tem dias segue com o `abrirViagem`
      * reconciliando. Nada é apagado aqui.
