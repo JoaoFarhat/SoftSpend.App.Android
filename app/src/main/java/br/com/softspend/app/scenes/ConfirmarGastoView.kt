@@ -77,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.softspend.app.componentes.BotaoPrincipalCarregando
 import br.com.softspend.app.componentes.CampoFormulario
+import br.com.softspend.app.componentes.DialogoDeErro
 import br.com.softspend.app.componentes.MenuDeMoedas
 import br.com.softspend.app.componentes.cor
 import br.com.softspend.app.componentes.icone
@@ -193,6 +194,8 @@ fun LancarGastoView(
             )
         }
     }
+
+    DialogoDeErro(erro = estado.erro, aoFechar = { vm.erroLido() })
 }
 
 /**

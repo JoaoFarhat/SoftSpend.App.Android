@@ -191,8 +191,11 @@ data class RascunhoGasto(
     }
 
     /** Cotação digitada: fica fixa, a sugestão que chegar depois não a troca. */
-    fun editarCotacao(texto: String): RascunhoGasto =
-        copy(cotacaoTexto = texto, cotacaoFixada = true, origemCotacao = OrigemCotacao.DIGITADA)
+    fun editarCotacao(texto: String): RascunhoGasto = copy(
+        cotacaoTexto = texto.take(MoedaNaTela.MAX_CARACTERES_COTACAO),
+        cotacaoFixada = true,
+        origemCotacao = OrigemCotacao.DIGITADA,
+    )
 
     /** Em outra moeda, sem cotação fixada e com o campo vazio: a tela pede a sugestão. */
     val precisaDeSugestao: Boolean get() = !emReais && !cotacaoFixada && cotacaoTexto.isEmpty()
@@ -251,13 +254,20 @@ data class RascunhoGasto(
         /**
          * O rascunho de "Lançar de novo": copia descrição, valor e categoria,
          * mas nasce gasto novo (`gastoId` e `diaId` vazios) e sem nenhum campo
-         * marcado como digitado — a leitura da nota ainda pode trocá-los.
+         * marcado como digitado — a leitura da nota ainda pode trocá-los. Em
+         * outra moeda vêm a moeda e o valor nela; a cotação é pedida de novo.
          */
-        fun copiando(gasto: Gasto): RascunhoGasto = RascunhoGasto(
-            titulo = gasto.titulo,
-            valorTexto = textoValorBRL(gasto.valor),
-            categoria = gasto.categoria,
-        )
+        fun copiando(gasto: Gasto): RascunhoGasto {
+            val codigo = GastoEmMoeda.moeda(gasto.moedaOriginal)?.codigo
+            val original = gasto.valorOriginal
+            val emOutraMoeda = codigo != null && codigo != MoedaNaTela.REAL && original != null
+            return RascunhoGasto(
+                titulo = gasto.titulo,
+                valorTexto = textoValorBRL(if (emOutraMoeda) original else gasto.valor),
+                categoria = gasto.categoria,
+                moeda = if (emOutraMoeda) codigo else MoedaNaTela.REAL,
+            )
+        }
     }
 }
 

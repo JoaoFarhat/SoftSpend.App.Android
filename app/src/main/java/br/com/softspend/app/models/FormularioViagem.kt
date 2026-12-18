@@ -12,6 +12,9 @@ import java.time.temporal.ChronoUnit
 // §7.3). Lógica pura, sem Android: datas de calendário em [LocalDate],
 // dinheiro em [BigDecimal].
 
+/** Teto do campo digitado, como o da cotação: texto colado enorme não vira conta pesada. */
+private const val MAX_CARACTERES_VALOR = 14
+
 /**
  * Lê um valor em reais digitado em pt-BR ("2.700,00", "R$ 1.183", "450"),
  * independente do idioma do aparelho. Aceita também o ponto decimal do
@@ -20,7 +23,7 @@ import java.time.temporal.ChronoUnit
  */
 fun lerValorDigitado(texto: String): BigDecimal? {
     var s = texto.replace("R$", "").filter { !it.isWhitespace() }
-    if (s.isEmpty()) return null
+    if (s.isEmpty() || s.length > MAX_CARACTERES_VALOR) return null
     val pontos = s.count { it == '.' }
     if (s.contains(',')) {
         s = s.replace(".", "").replace(",", ".")
@@ -213,8 +216,9 @@ data class FormularioViagem(
 
         private val CENTAVO = BigDecimal("0.01")
 
-        /** Só algarismos, vírgula e ponto (o que o teclado decimal digita ou se cola). */
-        private fun limpar(texto: String): String = texto.filter { it in '0'..'9' || it == ',' || it == '.' }
+        /** Só algarismos, vírgula e ponto (o que o teclado decimal digita ou se cola), até o teto do campo. */
+        private fun limpar(texto: String): String =
+            texto.filter { it in '0'..'9' || it == ',' || it == '.' }.take(MAX_CARACTERES_VALOR)
 
         /**
          * O `init` do iOS: com [total] (editar viagem), começa pelo total e

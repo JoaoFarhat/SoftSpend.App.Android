@@ -2,6 +2,7 @@ package br.com.softspend.app.viewmodels
 
 import android.os.Looper
 import br.com.softspend.app.models.Categoria
+import br.com.softspend.app.models.ERRO_LER_DADOS
 import br.com.softspend.app.models.EstadoViagem
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.network.APIError
@@ -109,6 +110,7 @@ class InicioViewModelTest {
 
         @Volatile var resultadoDaRemocao = true
         @Volatile var erroAoRemover: Exception? = null
+        @Volatile var erroAoContem: Exception? = null
 
         private fun registrar(metodo: String) {
             chamadas.add(ChamadaDaFila(metodo, Looper.myLooper() == Looper.getMainLooper()))
@@ -121,6 +123,7 @@ class InicioViewModelTest {
 
         override fun contem(id: UUID): Boolean {
             registrar("contem")
+            erroAoContem?.let { throw it }
             return synchronized(trava) { compras.any { it.id == id } }
         }
 
@@ -347,7 +350,7 @@ class InicioViewModelTest {
         val estado = vm.estado.value
         assertFalse(estado.filaAberta)
         assertTrue(estado.destinosCompras.isEmpty())
-        assertEquals(InicioViewModel.ERRO_AO_LER_VIAGENS, estado.erro)
+        assertEquals(ERRO_LER_DADOS, estado.erro)
         assertEquals("Não deu certo", estado.erro?.titulo)
         assertEquals("Não foi possível ler suas viagens agora. Tente de novo.", estado.erro?.mensagem)
     }
@@ -493,6 +496,28 @@ class InicioViewModelTest {
         } finally {
             io.close()
         }
+    }
+
+    /** A fila não leu nem para conferir a compra: o gasto não nasce e o diálogo traz a frase dela. */
+    @Test fun lancarComContemIlegivelMostraErroSemGravar() {
+        val compra = compraDaFila()
+        val viagem = viagemDeTeste(ida = dia(1), volta = dia(10))
+        repo.viagens.value = listOf(viagem)
+        val gastosAntes = repo.gastosGravados.size
+        val fila = FilaFalsa(listOf(compra)).apply { erroAoContem = IOException("falha na leitura") }
+        val vm = vmComFilaFalsa(fila, dispatcher)
+        vm.abrirFila()
+        scheduler.advanceUntilIdle()
+        assertTrue(compra.id in vm.estado.value.destinosCompras)
+
+        vm.lancar(compra)
+        scheduler.advanceUntilIdle()
+
+        val estado = vm.estado.value
+        assertEquals("Não foi possível ler esta compra agora. Tente de novo.", estado.erro?.mensagem)
+        assertEquals(gastosAntes, repo.gastosGravados.size)
+        assertEquals(0, fila.quantas("remover"))
+        assertEquals(listOf(compra), estado.comprasFila)
     }
 
     @Test fun tocarNaMesmaBarraEsconde() {

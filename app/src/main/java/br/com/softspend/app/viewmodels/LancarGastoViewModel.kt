@@ -8,8 +8,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.Dia
+import br.com.softspend.app.models.ERRO_LER_DADOS
 import br.com.softspend.app.models.FaixaDiaria
 import br.com.softspend.app.models.Gasto
+import br.com.softspend.app.models.MensagemDeErro
 import br.com.softspend.app.models.MoedaDoGasto
 import br.com.softspend.app.network.CotacaoApi
 import br.com.softspend.app.services.GastoEmMoeda
@@ -99,6 +101,8 @@ data class EstadoLancarGasto(
     val gastoNaoEncontrado: Boolean = false,
     /** Salvou: a tela fecha. */
     val concluido: Boolean = false,
+    /** Falha ao ler a viagem no banco: o diálogo de erro comum. */
+    val erro: MensagemDeErro? = null,
     /** A etapa aberta: consentimento → câmera → confirmar (o "+" abre direto no confirmar). */
     val etapa: EtapaLancar = EtapaLancar.CONFIRMAR,
     /** Começou por "Fotografar comprovante": o voltar do confirmar é "Refazer foto". */
@@ -185,6 +189,9 @@ class LancarGastoViewModel(
     /** O gasto de "Lançar de novo" já foi lido (uma vez só). */
     private var copiaIniciada = false
 
+    /** A cópia chegou: a moeda dela não é trocada pela moeda padrão da viagem. */
+    private var copiaAplicada = false
+
     /** A leitura do comprovante em andamento: cancelada ao salvar, ao "Refazer foto" e ao sair. */
     private var leitura: Job? = null
 
@@ -221,6 +228,7 @@ class LancarGastoViewModel(
         } else {
             viewModelScope.launch {
                 combine(repositorio.observarViagem(id), relogio.hoje) { viagem, hoje -> viagem to hoje }
+                    .capturarErroDeLeitura { _estado.update { it.copy(erro = ERRO_LER_DADOS) } }
                     .collect { (viagem, hoje) -> aoMudarViagem(viagem, hoje) }
             }
         }
@@ -479,6 +487,10 @@ class LancarGastoViewModel(
         }
     }
 
+    fun erroLido() {
+        _estado.update { it.copy(erro = null) }
+    }
+
     // MARK: Privado
 
     private fun etapaInicial(): EtapaLancar {
@@ -656,7 +668,7 @@ class LancarGastoViewModel(
             }
             // A moeda que vem marcada é a da viagem (padrão Real); o rascunho
             // que o processo morto deixou já tem a dele.
-            if (!restaurado) rascunho = rascunho.trocarMoeda(viagem.moeda)
+            if (!restaurado && !copiaAplicada) rascunho = rascunho.trocarMoeda(viagem.moeda)
             iniciado = true
         }
         if (rascunho != _estado.value.rascunho) guardar(rascunho)
@@ -696,11 +708,15 @@ class LancarGastoViewModel(
         copiaIniciada = true
         val atual = _estado.value.rascunho
         if (atual.salvando) return
+        copiaAplicada = gasto != null
         var novo = (gasto?.let(RascunhoGasto::copiando) ?: RascunhoGasto()).copy(diaId = atual.diaId)
         if (RascunhoGasto.Campo.TITULO in atual.camposEditados) novo = novo.copy(titulo = atual.titulo)
         if (RascunhoGasto.Campo.VALOR in atual.camposEditados) novo = novo.copy(valorTexto = atual.valorTexto)
         if (RascunhoGasto.Campo.CATEGORIA in atual.camposEditados) novo = novo.copy(categoria = atual.categoria)
         mudarRascunho(novo.copy(camposEditados = atual.camposEditados))
+        // Em outra moeda a cópia traz moeda e valor original, mas não a cotação: busca a sugestão de hoje.
+        pararBuscaCotacao()
+        prepararCotacao()
     }
 
     /** Editar: a miniatura da nota do aparelho ou, sem nota local, a foto do servidor (falha = fica o ícone). */

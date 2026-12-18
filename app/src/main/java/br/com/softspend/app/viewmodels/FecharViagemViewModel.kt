@@ -3,6 +3,7 @@ package br.com.softspend.app.viewmodels
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import br.com.softspend.app.models.ERRO_LER_DADOS
 import br.com.softspend.app.models.FormatoExportacao
 import br.com.softspend.app.models.MensagemDeErro
 import br.com.softspend.app.models.ResumoViagem
@@ -113,6 +114,7 @@ class FecharViagemViewModel(
         if (id != null) {
             viewModelScope.launch {
                 combine(repositorio.observarViagem(id), hoje) { viagem, dia -> viagem to dia }
+                    .capturarErroDeLeitura { _estado.update { it.copy(erro = ERRO_LER_DADOS) } }
                     .collect { (viagem, dia) -> _estado.update { it.comViagem(viagem, dia) } }
             }
         }

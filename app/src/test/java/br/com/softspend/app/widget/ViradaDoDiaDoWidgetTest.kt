@@ -118,6 +118,18 @@ class ViradaDoDiaDoWidgetTest {
         )
     }
 
+    /** A mesma ação sem o componente do alarme (um broadcast de fora) não agenda nem redesenha. */
+    @Test fun acaoDaViradaSemComponenteEhIgnorada() {
+        val receptor = receptorEm(Instant.parse("2026-07-20T15:00:00Z"))
+
+        comReceptorRegistrado(receptor) {
+            contexto.sendBroadcast(Intent(ACAO_VIRADA_DO_DIA))
+            ShadowLooper.idleMainLooper()
+        }
+
+        assertTrue(alarmes().isEmpty())
+    }
+
     /** O primeiro widget agenda e a saída do último cancela. */
     @Test fun onEnabledAgendaEOnDisabledCancela() {
         val receptor = receptorEm(Instant.parse("2026-07-20T15:00:00Z"))
@@ -146,7 +158,7 @@ class ViradaDoDiaDoWidgetTest {
     }
 
     private fun mandarAcaoDaVirada(receptor: SoftSpendHojeReceiver) = comReceptorRegistrado(receptor) {
-        contexto.sendBroadcast(Intent(ACAO_VIRADA_DO_DIA))
+        contexto.sendBroadcast(Intent(contexto, SoftSpendHojeReceiver::class.java).setAction(ACAO_VIRADA_DO_DIA))
         ShadowLooper.idleMainLooper()
     }
 
