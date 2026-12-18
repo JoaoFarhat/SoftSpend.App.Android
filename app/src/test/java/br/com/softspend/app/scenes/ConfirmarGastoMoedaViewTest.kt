@@ -41,22 +41,27 @@ class ConfirmarGastoMoedaViewTest {
         fuso = { ZoneId.of("America/Sao_Paulo") },
     )
 
-    private class Cotacao(private val falhar: Boolean) : CotacaoApi {
+    private class Cotacao(private val falhar: Boolean, private val data: LocalDate?) : CotacaoApi {
         override suspend fun cotacao(moeda: String): CotacaoSugerida {
             if (falhar) throw IOException("sem internet")
-            return CotacaoSugerida(moeda, BigDecimal("6.21"))
+            return CotacaoSugerida(moeda, BigDecimal("6.21"), data)
         }
     }
 
-    private fun desenhar(moedaDaViagem: String, falhar: Boolean = false): LancarGastoViewModel {
+    private fun desenhar(
+        moedaDaViagem: String,
+        falhar: Boolean = false,
+        data: LocalDate? = LocalDate.of(2026, 12, 14),
+        relogioDoDia: RelogioDoDia = relogio,
+    ): LancarGastoViewModel {
         val repo = FakeRepositorioViagens()
         val viagem = viagemDeTeste(ida = LocalDate.of(2026, 7, 1), volta = LocalDate.of(2026, 7, 10)).copy(moeda = moedaDaViagem)
         repo.viagens.value = listOf(viagem)
         val vm = LancarGastoViewModel(
             repositorio = repo,
-            relogio = relogio,
+            relogio = relogioDoDia,
             salvo = SavedStateHandle(mapOf(LancarGastoViewModel.ARG_CICLO_ID to viagem.id.toString())),
-            cotacaoApi = Cotacao(falhar),
+            cotacaoApi = Cotacao(falhar, data),
         )
         regra.setContent { SoftSpendTema { LancarGastoView(vm = vm, aoVoltar = {}) } }
         regra.waitForIdle()
@@ -72,8 +77,34 @@ class ConfirmarGastoMoedaViewTest {
         regra.onNode(hasContentDescription("Cotação, reais por 1 euro")).assertIsDisplayed()
         regra.onNodeWithText("6,21").assertIsDisplayed()
         regra.onNodeWithText("· = R$ 77,63").assertIsDisplayed()
-        regra.onNodeWithText("Cotação do Banco Central, sem IOF; ajuste se quiser.").assertIsDisplayed()
+        regra.onNodeWithText("PTAX de 14/12, sem IOF; ajuste se quiser.").assertIsDisplayed()
+        regra.onNode(hasContentDescription("PTAX de 14/12, sem IOF; ajuste se quiser.")).assertIsDisplayed()
         regra.onNodeWithText("Salvar gasto").assertIsEnabled()
+    }
+
+    @Test fun ptaxSemDataMostraOTextoSemDiaNaTelaENoTalkBack() {
+        desenhar("EUR", data = null)
+        regra.onNodeWithText("PTAX, sem IOF; ajuste se quiser.").assertIsDisplayed()
+        regra.onNode(hasContentDescription("PTAX, sem IOF; ajuste se quiser.")).assertIsDisplayed()
+    }
+
+    @Test fun sabadoMostraASextaFeiraQueVeioNaResposta() {
+        val relogioSabado = RelogioDoDia(
+            relogio = Clock.fixed(Instant.parse("2026-12-12T12:00:00Z"), ZoneId.of("UTC")),
+            fuso = { ZoneId.of("America/Sao_Paulo") },
+        )
+        desenhar("EUR", data = LocalDate.of(2026, 12, 11), relogioDoDia = relogioSabado)
+        regra.onNodeWithText("PTAX de 11/12, sem IOF; ajuste se quiser.").assertIsDisplayed()
+        regra.onNode(hasContentDescription("PTAX de 11/12, sem IOF; ajuste se quiser.")).assertIsDisplayed()
+    }
+
+    @Test fun digitarCotacaoTiraAMarcaPtaxDaTelaEDoTalkBack() {
+        desenhar("EUR")
+        regra.onNodeWithText("PTAX de 14/12, sem IOF; ajuste se quiser.").assertIsDisplayed()
+        regra.onNode(hasContentDescription("Cotação, reais por 1 euro")).performTextInput("6,30")
+        regra.waitForIdle()
+        regra.onNodeWithText("PTAX de 14/12, sem IOF; ajuste se quiser.").assertDoesNotExist()
+        regra.onNode(hasContentDescription("PTAX de 14/12, sem IOF; ajuste se quiser.")).assertDoesNotExist()
     }
 
     @Test fun semCotacaoOSalvarFicaDesligadoSemErro() {

@@ -1,6 +1,7 @@
 package br.com.softspend.app.network
 
 import java.math.BigDecimal
+import java.time.LocalDate
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -103,6 +104,22 @@ class CotacaoAPITest {
         assertEquals("Bearer token-velho", pedido.getHeader("Authorization"))
         assertEquals("EUR", sugestao.moeda)
         assertEquals(BigDecimal("6.21"), sugestao.cotacao)
-        assertEquals("2026-07-04", sugestao.data)
+        assertEquals(LocalDate.of(2026, 7, 4), sugestao.data)
+    }
+
+    @Test fun dataAusenteOuIlegivelNaoDerrubaASugestao() {
+        val corpos = listOf(
+            """{"moeda":"EUR","cotacao":"6.21"}""",
+            """{"moeda":"EUR","cotacao":"6.21","data":null}""",
+            """{"moeda":"EUR","cotacao":"6.21","data":"hoje"}""",
+            """{"moeda":"EUR","cotacao":"6.21","data":"2026-02-30"}""",
+            """{"moeda":"EUR","cotacao":"6.21","data":"2026-7-4"}""",
+        )
+
+        for (corpo in corpos) {
+            val sugestao = lerResposta(corpo).sugestao("EUR")!!
+            assertEquals(corpo, BigDecimal("6.21"), sugestao.cotacao)
+            assertNull(corpo, sugestao.data)
+        }
     }
 }
