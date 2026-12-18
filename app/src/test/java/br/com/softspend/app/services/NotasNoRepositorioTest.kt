@@ -234,12 +234,14 @@ class NotasNoRepositorioTest {
         assertEquals(1, c.arquivosDeNota().size)
         assertArrayEquals(foto, abrir(gasto))
         assertValor("25", c.s.ciclo().gastoTotal)
+        assertEquals(1, c.envios)
     }
 
     /** O mesmo ao trocar a nota: a linha aponta para a nova, que abre, e a anterior sai. */
     @Test fun anexarCanceladoNaTransacaoGuardaANovaEApagaAAnterior() = runTest {
         val gasto = c.subirGastoSemNota()
         c.repo.anexarComprovante(gasto.id, foto, "image/jpeg")
+        c.envios = 0
         val primeiro = c.gasto().comprovanteDataCriptografado
         val nova = CenarioDeNota.foto("SEGUNDA")
         lateinit var chamada: Job
@@ -254,6 +256,25 @@ class NotasNoRepositorioTest {
         assertEquals("application/pdf", depois.comprovanteMime)
         assertArrayEquals(nova, abrir(depois))
         assertEquals(1, c.arquivosDeNota().size)
+        assertEquals(1, c.envios)
+    }
+
+    @Test fun removerCanceladoNaTransacaoTiraOPonteiroEApagaOArquivo() = runTest {
+        val gasto = c.subirGastoSemNota()
+        c.repo.anexarComprovante(gasto.id, foto, "image/jpeg")
+        c.envios = 0
+        lateinit var chamada: Job
+        c.gastoDao.depoisDeGravar = { chamada.cancel() }
+
+        chamada = launch { c.repo.removerComprovante(gasto.id) }
+        chamada.join()
+
+        assertTrue(chamada.isCancelled)
+        val depois = c.gasto()
+        assertNull(depois.comprovanteDataCriptografado)
+        assertTrue(depois.comprovanteParaRemover)
+        assertEquals(emptyList<File>(), c.arquivosDeNota())
+        assertEquals(1, c.envios)
     }
 
     /** A transação que falha de verdade (erro do SQLite) continua apagando a nota nova. */
@@ -284,6 +305,21 @@ class NotasNoRepositorioTest {
         assertEquals(antes, c.gasto())
         assertArrayEquals(foto, abrir(antes))
         assertEquals(1, c.arquivosDeNota().size)
+    }
+
+    @Test fun removerComTransacaoQueFalhaMantemPonteiroENota() = runTest {
+        val gasto = c.subirGastoSemNota()
+        c.repo.anexarComprovante(gasto.id, foto, "image/jpeg")
+        val antes = c.gasto()
+        val envios = c.envios
+        c.gastoDao.falhaAoGravar = SQLiteException("disco cheio")
+
+        esperarErro(SQLiteException::class.java) { c.repo.removerComprovante(gasto.id) }
+
+        assertEquals(antes, c.gasto())
+        assertArrayEquals(foto, abrir(antes))
+        assertEquals(1, c.arquivosDeNota().size)
+        assertEquals(envios, c.envios)
     }
 
     // endregion
