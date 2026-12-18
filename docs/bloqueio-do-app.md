@@ -147,10 +147,11 @@ O cancelamento da corrotina continua subindo, depois de virar `Interrompido`.
   cidade, dia, valor livre nem gasto do dia. A frase pode ocupar duas linhas na linha grande, para caber no
   tamanho padrão sem reticências. Ele lê a mesma preferência `bloqueioAtivo` a cada composição, e o
   app redesenha os widgets quando a chave muda no Perfil.
-- A entrada de nota pelo "Compartilhar" não existe ainda e ficou para depois do lançamento. Quando a tarefa que a
-  criar for feita, ela deve usar `ConteudoComBloqueio` com o `pedir` de um `PedidoDeBiometria` próprio, e o conteúdo
-  recebido não pode ser descartado antes do desbloqueio. O teste dessa entrada com o bloqueio ligado e desligado entra no
-  critério de pronto daquela tarefa, não desta.
+- O "Compartilhar" entra pela `ReceberNotaActivity`, que só mostra "Abrindo o comprovante…", guarda a nota na
+  memória (`NotaRecebida`) e abre o app pelo ícone. Ela não mostra gasto, então não tem cortina nem pedido próprio.
+  Quem mostra a nota é a navegação da `MainActivity`, por baixo do `ConteudoComBloqueio`: a nota só é tomada com o
+  app na frente e destrancado. Trancado, ela espera (não é descartada) e o "Confirmar gasto" ou a pergunta de
+  descarte só aparecem depois do desbloqueio. Detalhes em `docs/comprovante-android.md`, "Receber pelo Compartilhar".
 
 ## Notificações com o bloqueio ligado
 
@@ -188,6 +189,9 @@ Nenhuma chave muda: `setUserAuthenticationRequired(false)` continua. O bloqueio 
 4. Com a chave ligada: o atalho "Registrar gasto" abre já coberto pela cortina e pelo pedido; depois do desbloqueio
    o formulário volta como estava. O widget mostra só "Abra o app para ver". Desligando a chave no Perfil,
    o formulário volta a abrir direto e o widget volta a mostrar os valores na hora.
+5. "Compartilhar" pelo app Arquivos (uma foto e um PDF), com o SoftSpend fechado e aberto: com a chave ligada, a
+   cortina e o pedido vêm antes e o "Confirmar gasto" com o comprovante só aparece depois do desbloqueio; cancelar
+   deixa trancado e "Desbloquear" ainda entrega a nota. Com a chave desligada, abre direto no "Confirmar gasto".
 
 ## Conferido no emulador
 

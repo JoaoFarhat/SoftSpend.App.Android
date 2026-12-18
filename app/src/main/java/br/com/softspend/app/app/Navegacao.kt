@@ -12,17 +12,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Flight
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -31,6 +35,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavGraphBuilder
@@ -44,6 +50,8 @@ import androidx.navigation.navArgument
 import androidx.navigation.navigation
 import br.com.softspend.app.componentes.DialogoDeErro
 import br.com.softspend.app.componentes.larguraLegivel
+import br.com.softspend.app.models.EstadoViagem
+import br.com.softspend.app.models.ResumoViagem
 import br.com.softspend.app.models.textoAlteracoesAguardando
 import br.com.softspend.app.scenes.ComoUsarAtalhoView
 import br.com.softspend.app.scenes.CompararViagensView
@@ -53,15 +61,26 @@ import br.com.softspend.app.scenes.FecharViagemView
 import br.com.softspend.app.scenes.ImportarFaturaView
 import br.com.softspend.app.scenes.InicioView
 import br.com.softspend.app.scenes.LancarGastoView
+import br.com.softspend.app.scenes.LocalBloqueado
 import br.com.softspend.app.scenes.LoginView
 import br.com.softspend.app.scenes.NewCicloView
 import br.com.softspend.app.scenes.PerfilView
+import br.com.softspend.app.scenes.QuandoDestrancado
 import br.com.softspend.app.scenes.RedefinirSenhaView
 import br.com.softspend.app.scenes.RegisterView
 import br.com.softspend.app.scenes.TodosGastosView
 import br.com.softspend.app.scenes.ViagensView
 import br.com.softspend.app.services.AuthService
+import br.com.softspend.app.services.DestinoDaNota
+import br.com.softspend.app.services.NotaFiscal
+import br.com.softspend.app.services.NotaRecebida
+import br.com.softspend.app.services.Repositorio
+import br.com.softspend.app.services.destinoDaNota
 import br.com.softspend.app.tema.coresTema
+import java.time.LocalDate
+import java.util.UUID
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import br.com.softspend.app.viewmodels.AbasViewModel
 import br.com.softspend.app.viewmodels.ComparacaoViagensViewModel
 import br.com.softspend.app.viewmodels.DetalheGastoViewModel
@@ -75,6 +94,8 @@ import br.com.softspend.app.viewmodels.PerfilViewModel
 import br.com.softspend.app.viewmodels.RedefinirSenhaViewModel
 import br.com.softspend.app.viewmodels.TodosGastosViewModel
 import br.com.softspend.app.viewmodels.ViagensViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Rotas do app (docs/telas-android.md §2.1 — `SubViews/Rota.swift` do iOS). */
 object Rotas {
@@ -168,6 +189,10 @@ fun NavegacaoApp(
         }
     }
 
+    // A nota do "Compartilhar" sem ninguém logado (regra 6): avisa no "Entrar"
+    // e não guarda nada. Logado, quem consome é o `AbasApp`.
+    if (!estado.autenticado) NotaRecebidaSemConta(container.notaRecebida)
+
     NavHost(navController = navController, startDestination = destinoInicial) {
         composable(Rotas.ENTRAR) { entrada ->
             val emailVindoDoCadastro by entrada.savedStateHandle
@@ -254,6 +279,9 @@ fun AbasApp(
     val rotaAtual = entradaAtual?.destination?.route
     val abaAtual = Aba.entries.firstOrNull { entradaAtual?.destination?.parent?.route == it.grafo || rotaAtual == it.grafo }
 
+    val entrega = remember { EntregaDaNota() }
+    ReceberNotaNasAbas(container = container, repositorio = repositorio, navAbas = navAbas, entrega = entrega)
+
     Scaffold(
         containerColor = coresTema.fundo,
         bottomBar = {
@@ -309,7 +337,7 @@ fun AbasApp(
                         }
                     }
                 }
-                telasCompartilhadas(navAbas, fabrica)
+                telasCompartilhadas(navAbas, fabrica, entrega)
             }
             navigation(route = Rotas.ABA_VIAGENS, startDestination = Rotas.VIAGENS) {
                 composable(Rotas.VIAGENS) {
@@ -320,7 +348,7 @@ fun AbasApp(
                         }
                     }
                 }
-                telasCompartilhadas(navAbas, fabrica)
+                telasCompartilhadas(navAbas, fabrica, entrega)
             }
             navigation(route = Rotas.ABA_GASTOS, startDestination = Rotas.GASTOS) {
                 composable(Rotas.GASTOS) {
@@ -332,7 +360,7 @@ fun AbasApp(
                         }
                     }
                 }
-                telasCompartilhadas(navAbas, fabrica)
+                telasCompartilhadas(navAbas, fabrica, entrega)
             }
         }
     }
@@ -346,6 +374,7 @@ fun AbasApp(
 private fun NavGraphBuilder.telasCompartilhadas(
     navAbas: NavHostController,
     fabrica: androidx.lifecycle.ViewModelProvider.Factory,
+    entrega: EntregaDaNota,
 ) {
     // Nova/Editar viagem: o ViewModel vive na entrada da pilha (o `cicloId` da
     // rota chega pelo `SavedStateHandle`); fechar = voltar, sem perguntar.
@@ -398,8 +427,10 @@ private fun NavGraphBuilder.telasCompartilhadas(
             navArgument(LancarGastoViewModel.ARG_COM_FOTO) { type = NavType.BoolType; defaultValue = false },
             navArgument(LancarGastoViewModel.ARG_COPIAR_DE) { type = NavType.StringType; nullable = true; defaultValue = null },
         ),
-    ) {
+    ) { entrada ->
         val vm: LancarGastoViewModel = viewModel(factory = fabrica)
+        // A nota do "Compartilhar" vai só para a entrada aberta para ela (uma vez).
+        LaunchedEffect(entrada.id) { entrega.tomarPara(entrada.id)?.let(vm::receberNotaPronta) }
         LancarGastoView(vm = vm, aoVoltar = voltar)
     }
     composable(
@@ -440,6 +471,202 @@ private fun NavGraphBuilder.telasCompartilhadas(
         LarguraDaTela { CompararViagensView(vm = vm, aoVoltar = voltar) }
     }
 }
+
+// region Nota recebida pelo "Compartilhar" (docs/comprovante-android.md, "Receber pelo Compartilhar")
+
+/** Os textos das regras 6 e 7 do plano, literais. */
+internal object TextosNotaRecebida {
+    const val SEM_CONTA = "Entre na sua conta e compartilhe o comprovante de novo."
+    const val SEM_VIAGEM = "Crie uma viagem para lançar este comprovante."
+    const val DESCARTAR = "Descartar o que você estava preenchendo e lançar o comprovante recebido?"
+}
+
+/**
+ * Leva a nota do "Compartilhar" do [AbasApp] para o `LancarGastoViewModel` da
+ * entrada `lancar/{cicloId}` aberta para ela. Fica só na memória (nunca no
+ * `SavedStateHandle`) e só a entrada certa a recebe, uma vez.
+ */
+internal class EntregaDaNota {
+    private var entradaId: String? = null
+    private var arquivo: NotaFiscal.Arquivo? = null
+
+    fun preparar(entradaId: String, arquivo: NotaFiscal.Arquivo) {
+        this.entradaId = entradaId
+        this.arquivo = arquivo
+    }
+
+    fun tomarPara(entradaId: String): NotaFiscal.Arquivo? {
+        if (this.entradaId != entradaId) return null
+        val entregue = arquivo
+        this.entradaId = null
+        arquivo = null
+        return entregue
+    }
+
+    override fun toString(): String = "EntregaDaNota(***)"
+}
+
+/** A nota esperando a resposta de "Descartar o que você estava preenchendo…" (só memória). */
+private class NotaParaLancar(val cicloId: UUID, val arquivo: NotaFiscal.Arquivo) {
+    override fun toString(): String = "NotaParaLancar(***)"
+}
+
+/**
+ * A nota pode sair da `NotaRecebida` agora: o app está na frente (`RESUMED`) e
+ * destrancado. O bloqueio tranca no `onStart` do processo — antes do
+ * `RESUMED` —, então a nota que chega com o app trancado espera o desbloqueio
+ * sem ser tomada (regra 5).
+ */
+@Composable
+private fun podeReceberNota(): Boolean {
+    val trancado = LocalBloqueado.current
+    val ciclo by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    return !trancado && ciclo.isAtLeast(Lifecycle.State.RESUMED)
+}
+
+/**
+ * A viagem do botão "+" do Início: a mesma que o Início mostra
+ * (`observarViagemDoInicio`), e só quando ela está em andamento hoje — nas
+ * futuras e nas encerradas o Início não oferece "Lançar".
+ */
+internal suspend fun viagemDoBotaoMais(repositorio: Repositorio, hoje: LocalDate): UUID? {
+    val viagem = repositorio.observarViagemDoInicio(flowOf(hoje)).first() ?: return null
+    return viagem.id.takeIf { ResumoViagem(viagem, hoje).estado is EstadoViagem.Durante }
+}
+
+/** Sem ninguém logado (regra 6): a nota sai sem ser guardada e o "Entrar" avisa. */
+@Composable
+private fun NotaRecebidaSemConta(nota: NotaRecebida) {
+    val pode = podeReceberNota()
+    val chegadas by nota.chegadas.collectAsState()
+    var avisar by remember { mutableStateOf(false) }
+    LaunchedEffect(chegadas, pode) {
+        if (pode && nota.tomar() != null) avisar = true
+    }
+    if (avisar) AvisoDaNotaRecebida(TextosNotaRecebida.SEM_CONTA) { avisar = false }
+}
+
+/**
+ * Logado (regras 4 a 8): toma a nota só com o app destrancado e na frente e
+ * decide pelo `destinoDaNota` — "Confirmar gasto" da viagem do "+", aviso de
+ * viagem que falta ou a pergunta de descarte com um formulário aberto.
+ */
+@Composable
+private fun ReceberNotaNasAbas(
+    container: ContainerDoApp,
+    repositorio: Repositorio,
+    navAbas: NavHostController,
+    entrega: EntregaDaNota,
+) {
+    val nota = container.notaRecebida
+    val pode = podeReceberNota()
+    val chegadas by nota.chegadas.collectAsState()
+    var pergunta by remember { mutableStateOf<NotaParaLancar?>(null) }
+    var semViagem by remember { mutableStateOf(false) }
+    // O NavHost das abas é composto depois (dentro do Scaffold): antes da primeira tela, o
+    // controlador ainda não tem o mapa e navegar derruba o app (app aberto pelo "Compartilhar").
+    val navPronto = navAbas.currentBackStackEntryAsState().value != null
+
+    LaunchedEffect(chegadas, pode, navPronto) {
+        if (!pode || !navPronto || !nota.aguardando) return@LaunchedEffect
+        // A viagem é procurada antes de tomar: se o efeito cair no meio (o app
+        // trancou, foi para o fundo), a nota continua esperando.
+        val viagem = viagemDoBotaoMais(repositorio, container.relogio.hoje.value)
+        // A consulta pode voltar em outra thread; o NavController só aceita a principal.
+        withContext(Dispatchers.Main.immediate) {
+            val formularioAberto = escondeAbas(navAbas.currentDestination?.route)
+            val arquivo = nota.tomar() ?: return@withContext
+            when (val destino = destinoDaNota(logado = true, viagemDoInicio = viagem, formularioAberto = formularioAberto)) {
+                // Logado não cai aqui; se cair, a nota não fica guardada.
+                DestinoDaNota.Entrar -> Unit
+                DestinoDaNota.InicioSemViagem -> {
+                    // O formulário aberto não é tocado: a nota não tem onde entrar.
+                    if (!formularioAberto) irParaOInicio(navAbas)
+                    semViagem = true
+                }
+                DestinoDaNota.PerguntarDescarte -> pergunta = viagem?.let { NotaParaLancar(it, arquivo) }
+                is DestinoDaNota.Lancar ->
+                    abrirLancarComNota(navAbas, entrega, destino.cicloId, arquivo, descartarAtual = false)
+            }
+        }
+    }
+
+    if (semViagem) AvisoDaNotaRecebida(TextosNotaRecebida.SEM_VIAGEM) { semViagem = false }
+
+    pergunta?.let { aguardando ->
+        QuandoDestrancado {
+            AlertDialog(
+                // Fechar sem escolher é "Cancelar": o formulário fica e a nota sai (vale uma vez).
+                onDismissRequest = { pergunta = null },
+                text = { Text(TextosNotaRecebida.DESCARTAR) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            pergunta = null
+                            abrirLancarComNota(
+                                navAbas, entrega, aguardando.cicloId, aguardando.arquivo,
+                                descartarAtual = escondeAbas(navAbas.currentDestination?.route),
+                            )
+                        },
+                    ) {
+                        Text("Descartar", color = coresTema.estouro)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pergunta = null }) { Text("Cancelar") }
+                },
+            )
+        }
+    }
+}
+
+/** O aviso de uma linha das regras 6 (sem conta) e 6 (sem viagem), com "OK". */
+@Composable
+private fun AvisoDaNotaRecebida(texto: String, aoFechar: () -> Unit) {
+    QuandoDestrancado {
+        AlertDialog(
+            onDismissRequest = aoFechar,
+            text = { Text(texto) },
+            confirmButton = {
+                TextButton(onClick = aoFechar) { Text("OK", color = coresTema.marcaTexto) }
+            },
+        )
+    }
+}
+
+/** A raiz da aba Início, como o toque na aba (guarda a pilha da aba que estava aberta). */
+private fun irParaOInicio(navAbas: NavHostController) {
+    if (navAbas.currentDestination?.parent?.route != Rotas.ABA_INICIO) {
+        navAbas.navigate(Rotas.ABA_INICIO) {
+            popUpTo(navAbas.graph.findStartDestination().id) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+    navAbas.popBackStack(Rotas.INICIO, inclusive = false)
+}
+
+/**
+ * Abre `lancar/{cicloId}` (o "Lançar sem foto" do "+": "Confirmar gasto" no
+ * dia de hoje) na pilha da aba atual e deixa a nota para essa entrada. Com
+ * [descartarAtual], o formulário aberto sai da pilha — e o ViewModel dele
+ * junto, com o que estava digitado.
+ */
+private fun abrirLancarComNota(
+    navAbas: NavHostController,
+    entrega: EntregaDaNota,
+    cicloId: UUID,
+    arquivo: NotaFiscal.Arquivo,
+    descartarAtual: Boolean,
+) {
+    val atual = navAbas.currentBackStackEntry
+    navAbas.navigate("lancar/$cicloId") {
+        if (descartarAtual && atual != null) popUpTo(atual.destination.id) { inclusive = true }
+    }
+    navAbas.currentBackStackEntry?.let { entrega.preparar(it.id, arquivo) }
+}
+
+// endregion
 
 /** O conteúdo das telas empilhadas no tablet e com o celular deitado (`larguraLegivel`, §2.1). */
 @Composable

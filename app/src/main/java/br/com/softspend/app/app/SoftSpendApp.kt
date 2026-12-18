@@ -48,8 +48,12 @@ class SoftSpendApp : Application() {
     /** Redesenha o widget "hoje" (fase 9c); `services` só conhece a interface. */
     private val avisadorDoWidget: AvisadorDoWidget by lazy { AvisadorDoGlance(this) }
 
-    /** A nota do "Compartilhar": a sessão e o container precisam da mesma instância (só na memória). */
-    private val notaRecebida = NotaRecebida()
+    /**
+     * A nota do "Compartilhar": a sessão, o container e a `ReceberNotaActivity`
+     * precisam da mesma instância (só na memória). Pública para a porta de
+     * entrada guardar a nota sem acordar a sessão nem o cofre.
+     */
+    val notaRecebida = NotaRecebida()
 
     /** Sair e apagar a conta desligam o bloqueio e descartam a nota compartilhada que esperava. */
     val authService: AuthService by lazy {

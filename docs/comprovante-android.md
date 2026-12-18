@@ -563,6 +563,65 @@ estabelecimento: String, cartao: String?, categoria: Categoria, recebidaEm: Inst
 - A fase 5 **não** cria a fila de produção sozinha: nenhum caminho da fase 5 chama `adicionar`. Os testes e uma tela de
   teste de UI povoam a fila direto.
 
+## Receber pelo Compartilhar
+
+Plano "Receber comprovante compartilhado de outro app" (15/12). Só no Android; no iPhone não existe.
+
+### A porta de entrada (`scenes/ReceberNotaActivity.kt`)
+
+- Exportada, com um filtro só: `SEND` + `DEFAULT` para `image/*` e `application/pdf`. Sem `SEND_MULTIPLE` e sem
+  `text/*`: texto, link e vários arquivos não fazem o SoftSpend aparecer na lista (regra 1).
+- `excludeFromRecents`, `noHistory` e `taskAffinity=""`: não fica nos recentes nem na pilha. Gira sem recriar
+  (`configChanges` igual ao da `MainActivity`), para a leitura não se perder no meio.
+- Mostra só "Abrindo o comprovante…". Não mostra gasto, então não passa pela cortina do bloqueio.
+- Passos:
+  - `NotaCompartilhada.validar(action, EXTRA_STREAM, packageName)`: um `Uri` só, `content://` e autoridade de outro app
+    (nem igual nem começando com o `applicationId`). O resto vira "Não foi possível abrir este arquivo." (regra 2).
+  - `NotaFiscal.abrir` em `Dispatchers.IO`, enquanto a permissão temporária do `Uri` vale (ela some quando a tela
+    termina). Os limites são os de sempre: PDF até 9 MB, imagem até 48 MB (regra 3).
+  - O resultado — imagem, PDF ou `Arquivo.Erro` com a frase — vai para a `NotaRecebida` (só memória, nunca em disco
+    nem em `SavedStateHandle`). Um compartilhamento novo substitui o que esperava.
+  - Abre o app com `getLaunchIntentForPackage` (sem extra nem `data`) e termina.
+- Recriada (`savedInstanceState != null`), só termina: o mesmo compartilhamento não vale duas vezes.
+- A `MainActivity` e o filtro dela não mudam: ela continua sem ler nada de fora.
+- Nada do `Uri`, do nome ou do conteúdo vai para log; `NotaCompartilhada.Resultado`, `NotaRecebida`, `Arquivo.Pdf` e
+  as classes de entrega da navegação têm `toString` sem o dado.
+
+### Na navegação (`app/Navegacao.kt`)
+
+- Quem consome é a navegação, por baixo do `ConteudoComBloqueio`. A nota só sai da `NotaRecebida` com o app na frente
+  (`RESUMED`) e destrancado (`LocalBloqueado`). O bloqueio tranca no `onStart` do processo, antes do `RESUMED`; com o
+  "Bloquear o app" ligado, a nota espera o desbloqueio sem ser descartada (regra 5).
+- A `NotaRecebida.chegadas` avisa a navegação de um compartilhamento novo com o app já aberto; quem decide é sempre o
+  `tomar()`, que entrega uma vez só.
+- Sem ninguém logado (`NavegacaoApp`): a nota sai e o "Entrar" mostra "Entre na sua conta e compartilhe o comprovante
+  de novo." com "OK" (regra 6).
+- Logado (`AbasApp`), o destino vem do `destinoDaNota`:
+  - A viagem é a do botão "+" do Início: a que o Início mostra (`observarViagemDoInicio`), só se estiver em andamento hoje.
+  - Sem essa viagem: vai à raiz do Início e mostra "Crie uma viagem para lançar este comprovante." com "OK". A nota não
+    fica guardada. Com um formulário aberto, ele não é tocado (a nota não teria onde entrar) e só o aviso aparece.
+  - Com um formulário aberto (lançar, editar gasto, nova ou editar viagem, importar fatura — as telas cheias sem a barra
+    de abas): pergunta "Descartar o que você estava preenchendo e lançar o comprovante recebido?" com "Descartar" e
+    "Cancelar". "Descartar" tira o formulário da pilha (e o que estava digitado) e abre o lançamento; "Cancelar" (ou
+    fechar a pergunta) mantém o formulário e a nota sai (regra 7).
+  - Senão: abre `lancar/{cicloId}` — o "Confirmar gasto" no dia de hoje — na pilha da aba atual (regra 4).
+- A entrega ao `LancarGastoViewModel` é pela `EntregaDaNota`, em memória e marcada com o `id` da entrada da pilha aberta
+  para ela: só aquela entrada recebe, uma vez, pelo `receberNotaPronta` (consentimento em folha se nunca houve
+  resposta; PDF não é lido; `Arquivo.Erro` vira aviso no formulário).
+- Reabrir pelos recentes não anexa de novo: a nota já foi tomada. Sair da conta e apagar os dados locais esvaziam o que
+  ainda esperava (regra 8).
+
+### Testes
+
+- `ManifestTest`: o filtro novo; que o "Compartilhar" só resolve imagem e PDF de um arquivo; que os exportados do app
+  são a `MainActivity`, o bloco das Configurações rápidas, o widget e a `ReceberNotaActivity`; que a `MainActivity`
+  segue só com o ícone; e as mesmas permissões de antes.
+- `ReceberNotaActivityTest`: recusa vira aviso e abre o app sem extra nem `data`; recriada só termina; leitura do
+  `EXTRA_STREAM`.
+- `ReceberNotaNavegacaoTest`: sem sessão, sem viagem, com viagem, formulário aberto ("Descartar" e "Cancelar"),
+  bloqueio ligado (com e sem formulário aberto: só depois de destrancar), segunda abertura e compartilhamento com o
+  app aberto.
+
 ## 11. Segurança, privacidade e a Play Store
 
 - **Nada de comprovante, texto lido, valor, título, senha da fatura ou URL em log, em `Toast`, em estado salvo ou em
