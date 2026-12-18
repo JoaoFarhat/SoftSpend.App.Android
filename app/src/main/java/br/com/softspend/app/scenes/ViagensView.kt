@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import br.com.softspend.app.app.Rotas
 import br.com.softspend.app.componentes.BotaoPrincipal
 import br.com.softspend.app.componentes.DialogoDeErro
+import br.com.softspend.app.componentes.FalhaDeLeitura
 import br.com.softspend.app.models.EstadoViagem
 import br.com.softspend.app.models.ResumoViagem
 import br.com.softspend.app.models.Viagem
@@ -165,7 +166,11 @@ fun ViagensView(
         }
 
         val semNenhuma = estado.agora == null && estado.proximas.isEmpty() && estado.anteriores.isEmpty()
-        if (semNenhuma && !estado.carregando) {
+        if (estado.leituraFalhou) {
+            Box(Modifier.fillMaxWidth().heightIn(min = 320.dp), contentAlignment = Alignment.Center) {
+                FalhaDeLeitura(aoTentarDeNovo = { vm.tentarLerDeNovo() })
+            }
+        } else if (semNenhuma && !estado.carregando) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxWidth().padding(vertical = Espaco.g),

@@ -14,6 +14,7 @@ import br.com.softspend.app.services.Repositorio
 import java.time.LocalDate
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,6 +29,8 @@ data class EstadoViagens(
     val proximas: List<Viagem> = emptyList(),
     val anteriores: List<Viagem> = emptyList(),
     val carregando: Boolean = true,
+    /** A leitura contínua do banco quebrou; a tela troca o conteúdo pelo "Tentar de novo". */
+    val leituraFalhou: Boolean = false,
     val erro: MensagemDeErro? = null,
 )
 
@@ -38,11 +41,13 @@ data class EstadoViagens(
  */
 class ViagensViewModel(
     private val repositorio: Repositorio,
-    relogio: RelogioDoDia,
+    private val relogio: RelogioDoDia,
 ) : ViewModel() {
 
     private val _estado = MutableStateFlow(EstadoViagens(hoje = relogio.hoje.value))
     val estado: StateFlow<EstadoViagens> = _estado.asStateFlow()
+
+    private var leitura: Job? = null
 
     init {
         viewModelScope.launch {
@@ -54,11 +59,32 @@ class ViagensViewModel(
                 _estado.update { it.copy(erro = e.paraErro()) }
             }
         }
-        viewModelScope.launch {
+        coletarViagens()
+    }
+
+    /** Depois de uma falha de leitura do banco, abandona a coleta antiga e tenta de novo. */
+    fun tentarLerDeNovo() {
+        coletarViagens()
+    }
+
+    /**
+     * A coleta contínua fica num [Job]: quando o fluxo do Room quebra, ele
+     * termina; o "Tentar de novo" cancela o que sobrou e cria outra coleta.
+     */
+    private fun coletarViagens() {
+        leitura?.cancel()
+        _estado.update { it.copy(leituraFalhou = false) }
+        leitura = viewModelScope.launch {
             combine(repositorio.observarViagens(), relogio.hoje, repositorio.estadoDaLeitura) { v, h, l ->
                 Triple(v, h, l)
             }.capturarErroDeLeitura {
-                _estado.update { it.copy(erro = ERRO_LER_DADOS) }
+                _estado.update {
+                    it.copy(
+                        erro = ERRO_LER_DADOS,
+                        leituraFalhou = true,
+                        carregando = false,
+                    )
+                }
             }.collect { (viagens, hoje, leitura) ->
                 // O fuso só serve ao ano do `periodo` de viagem sem dias; lido na hora.
                 val fuso = relogio.fusoAgora()

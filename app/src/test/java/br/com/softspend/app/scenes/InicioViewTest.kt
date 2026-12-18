@@ -1,7 +1,10 @@
 package br.com.softspend.app.scenes
 
+import android.database.sqlite.SQLiteException
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasClickAction
@@ -13,11 +16,13 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import br.com.softspend.app.models.Categoria
+import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.services.CompraAguardandoViagem
 import br.com.softspend.app.services.ComprasAguardandoViagem
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.FilaDeComprasAguardandoViagem
 import br.com.softspend.app.services.RelogioDoDia
+import br.com.softspend.app.services.Repositorio
 import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
 import br.com.softspend.app.tema.SoftSpendTema
@@ -32,7 +37,10 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.TimeZone
 import java.util.UUID
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import org.junit.After
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -67,7 +75,7 @@ class InicioViewTest {
     )
 
     private fun vm(
-        repo: FakeRepositorioViagens,
+        repo: Repositorio,
         dia: Int,
         fila: FilaDeComprasAguardandoViagem? = null,
         usuarioId: () -> String? = { null },
@@ -100,6 +108,23 @@ class InicioViewTest {
         override fun remover(id: UUID): Boolean = false
     }
 
+    /** Emite a viagem uma vez e quebra como o SQLite; a releitura volta ao repositório bom. */
+    private class RepositorioComInicioQuebrado(
+        private val base: Repositorio,
+        private val viagem: Viagem,
+    ) : Repositorio by base {
+        private var chamadas = 0
+
+        override fun observarViagemDoInicio(hoje: Flow<LocalDate>): Flow<Viagem?> {
+            chamadas++
+            if (chamadas > 1) return base.observarViagemDoInicio(hoje)
+            return flow {
+                emit(viagem)
+                throw SQLiteException("página corrompida")
+            }
+        }
+    }
+
     private fun desenhar(vm: InicioViewModel, fontScale: Float = 1f, irPara: (String) -> Unit = {}) {
         regra.setContent {
             SoftSpendTema {
@@ -124,11 +149,40 @@ class InicioViewTest {
         }
     }
 
+    // O puxar-para-atualizar mantém um indicador fora da tela mesmo parado; a rodinha proibida é a visível.
+    private val indicadorDeProgresso = SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)
+
+    private fun afirmarSemRodinhaVisivel() {
+        val visiveis = regra.onAllNodes(indicadorDeProgresso).fetchSemanticsNodes().filter {
+            it.boundsInRoot.bottom >= 0f && it.boundsInRoot.right >= 0f
+        }
+        assertTrue("rodinha de carregamento visível: $visiveis", visiveis.isEmpty())
+    }
+
     @Test fun semViagemMostraVazioENovaViagem() {
         val repo = FakeRepositorioViagens()
         desenhar(vm(repo, 5))
         regra.onNodeWithText("Nenhuma viagem agora").assertIsDisplayed()
         regra.onNodeWithText("Nova viagem").assertIsDisplayed()
+    }
+
+    @Test fun falhaDeLeituraMostraTentarDeNovoSemRodinhaVazioOuDadosVelhos() {
+        val base = FakeRepositorioViagens()
+        val viagem = viagemDeTeste(ida = LocalDate.of(2026, 7, 1), volta = LocalDate.of(2026, 7, 10))
+        base.viagens.value = listOf(viagem)
+        desenhar(vm(RepositorioComInicioQuebrado(base, viagem), 5))
+
+        regra.onNodeWithText("Não foi possível ler suas viagens agora.").assertIsDisplayed()
+        regra.onNodeWithText("Tentar de novo").assertIsDisplayed()
+        regra.onNodeWithText("Nenhuma viagem agora").assertDoesNotExist()
+        regra.onNodeWithText("Para Cuiabá").assertDoesNotExist()
+        afirmarSemRodinhaVisivel()
+
+        regra.onNodeWithText("OK").performClick()
+        regra.onNodeWithText("Tentar de novo").performClick()
+        regra.waitForIdle()
+        regra.onNodeWithText("Para Cuiabá").assertIsDisplayed()
+        regra.onNodeWithText("Não foi possível ler suas viagens agora.").assertDoesNotExist()
     }
 
     @Test fun duranteMostraPassagemDiaEHoje() {

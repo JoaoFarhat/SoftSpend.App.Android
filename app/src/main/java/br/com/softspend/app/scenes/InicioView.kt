@@ -53,6 +53,7 @@ import br.com.softspend.app.componentes.BotaoPrincipal
 import br.com.softspend.app.componentes.BotaoSecundario
 import br.com.softspend.app.componentes.CartaoPassagem
 import br.com.softspend.app.componentes.DialogoDeErro
+import br.com.softspend.app.componentes.FalhaDeLeitura
 import br.com.softspend.app.componentes.LinhaGasto
 import br.com.softspend.app.componentes.SimboloBilhete
 import br.com.softspend.app.componentes.larguraLegivel
@@ -123,6 +124,11 @@ fun InicioView(
 
                     val resumo = estado.resumo
                     when {
+                        estado.leituraFalhou -> {
+                            Box(Modifier.fillMaxWidth().heightIn(min = 320.dp), contentAlignment = Alignment.Center) {
+                                FalhaDeLeitura(aoTentarDeNovo = { vm.tentarLerDeNovo() })
+                            }
+                        }
                         estado.viagem == null && estado.carregando -> {
                             Box(Modifier.fillMaxWidth().heightIn(min = 320.dp), contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator(color = coresTema.marca)
@@ -268,6 +274,7 @@ private fun RodapeInicio(estado: EstadoInicio, irPara: (String) -> Unit) {
     val viagem = estado.viagem
     val resumo = estado.resumo
     val mostrar = when {
+        estado.leituraFalhou -> false
         viagem == null && estado.carregando -> false
         viagem == null || resumo == null -> true
         resumo.estado == EstadoViagem.SemViagem -> false

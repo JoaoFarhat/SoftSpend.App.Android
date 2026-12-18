@@ -3,6 +3,7 @@ package br.com.softspend.app.services
 import br.com.softspend.app.models.Dia
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.comecouAntes
+import br.com.softspend.app.models.diasValidos
 import br.com.softspend.app.models.intervaloViagem
 import java.time.LocalDate
 import java.time.ZoneId
@@ -24,6 +25,14 @@ sealed class ErroCompraSemViagem(mensagem: String) : Exception(mensagem) {
      * iOS. Liberado o espaço, a compra ainda está lá para lançar.
      */
     class SemEspaco : ErroCompraSemViagem("Sem espaço no celular; libere espaço e lance de novo.")
+
+    /**
+     * A fila existe mas não pôde ser lida antes do lançamento. Nada foi
+     * gravado; resolvida a leitura, a compra continua lá para tentar de novo.
+     */
+    class FilaIlegivel : ErroCompraSemViagem(
+        "Não foi possível ler esta compra agora. Tente de novo.",
+    )
 
     /**
      * O gasto foi gravado, mas a fila não conseguiu tirar a compra (falha de
@@ -57,7 +66,9 @@ object ViagemDoDia {
 
     /**
      * A viagem cujo intervalo (o mesmo `intervaloViagem` da fase 4) **contém**
-     * [data] e o dia vivo daquela data; em sobreposição, a que começou
+     * [data] e o dia válido daquela data — o mesmo `diasValidos` do
+     * formulário: com uma duplicata antiga no aparelho, o que já está no
+     * servidor (ou o que tem mais gastos). Em sobreposição, a que começou
      * primeiro (`comecouAntes` — primeiro dia mais antigo, empate na
      * `criadoEm`). `null` quando não há onde lançar: a folha "sem viagem"
      * mostra só "Descartar" nesse caso.
@@ -79,7 +90,7 @@ object ViagemDoDia {
         val viagem = contendo.minWithOrNull { a, b ->
             if (comecouAntes(a.first, a.second, b.first, b.second)) -1 else 1
         }?.first ?: return null
-        val dia = viagem.dias.firstOrNull { it.data == data } ?: return null
+        val dia = diasValidos(viagem).firstOrNull { it.data == data } ?: return null
         return Destino(viagem, dia)
     }
 
@@ -93,7 +104,9 @@ object ViagemDoDia {
      * Confere que o `id` **ainda está na fila** antes de gravar: a lista da
      * folha é uma cópia e um toque duplo em "Lançar" não pode criar o gasto
      * duas vezes — um toque com o lançamento em voo ([emAndamento]) vira
-     * no-op silencioso, como antes.
+     * no-op silencioso, como antes. Se essa leitura falha, lança
+     * [ErroCompraSemViagem.FilaIlegivel] antes de gravar qualquer coisa —
+     * sem gasto e sem mexer na fila.
      *
      * Se a fila **não grava** a remoção depois de o gasto já existir, lança
      * [ErroCompraSemViagem.CompraPresaNaFila]: o gasto está feito e a compra
@@ -114,7 +127,12 @@ object ViagemDoDia {
         semEspaco: () -> Boolean,
     ) {
         if (semEspaco()) throw ErroCompraSemViagem.SemEspaco()
-        if (!fila.contem(compra.id)) return
+        val aindaEstaNaFila = try {
+            fila.contem(compra.id)
+        } catch (e: Exception) {
+            throw ErroCompraSemViagem.FilaIlegivel()
+        }
+        if (!aindaEstaNaFila) return
         if (compra.id in presas) throw ErroCompraSemViagem.CompraPresaNaFila()
         // O `add` atômico pega a corrida que o `contem` deixa passar: o 2º
         // "Lançar" com o 1º em voo é no-op, sem erro falso.

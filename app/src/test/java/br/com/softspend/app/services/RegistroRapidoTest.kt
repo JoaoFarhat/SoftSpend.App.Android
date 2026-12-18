@@ -110,6 +110,29 @@ class RegistroRapidoTest {
         assertTrue(fila.todas().isEmpty())
     }
 
+    /** Com uma duplicata antiga no mesmo dia, o gasto vai para a cópia que o servidor conhece. */
+    @Test fun diaDuplicadoGravaNoQueJaEstaNoServidor() = runTest {
+        val (ciclo, _) = viagem()
+        val semServidor = DiaSoftex(
+            id = UUID.fromString("00000000-0000-0000-0000-000000000001"),
+            cicloId = ciclo.id,
+            data = hoje,
+            saldo = dec("100"),
+        )
+        val doServidor = semServidor.copy(
+            id = UUID.fromString("00000000-0000-0000-0000-000000000002"),
+            backendId = 22L,
+            syncStatusRaw = SyncStatus.SYNCED.valor,
+        )
+        check(s.banco.diaDao().inserir(semServidor, userId))
+        check(s.banco.diaDao().inserir(doServidor, userId))
+
+        val r = registrar()
+
+        assertTrue(r is ResultadoRegistro.Gravado)
+        assertEquals(doServidor.id, s.gastos().single().diaId)
+    }
+
     @Test fun naoDuplicaOGastoNoDia() = runTest {
         viagem(0)
         registrar()

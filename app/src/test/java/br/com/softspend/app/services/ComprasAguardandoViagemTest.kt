@@ -12,6 +12,7 @@ import br.com.softspend.app.models.comoLocalDate
 import br.com.softspend.app.models.contar
 import br.com.softspend.app.network.FakeListasAPI
 import java.io.File
+import java.io.IOException
 import java.math.BigDecimal
 import java.nio.file.Files
 import java.time.Instant
@@ -122,6 +123,12 @@ class ComprasAguardandoViagemTest {
         assertTrue(lida.contem(item.id))
     }
 
+    /** Arquivo ausente não é falha: o id simplesmente não está na fila. */
+    @Test fun contemComArquivoAusenteDevolveFalse() {
+        assertFalse(arquivo.exists())
+        assertFalse(fila.contem(UUID.randomUUID()))
+    }
+
     /** Passou de 50 no mesmo usuário, a mais antiga (`recebidaEm`) sai. */
     @Test fun tetoDe50PorUsuario() {
         for (i in 0..50) {
@@ -157,6 +164,7 @@ class ComprasAguardandoViagemTest {
     /** Arquivo que não decodifica vai para `<nome>.corrompido-*` e lê como vazio. */
     @Test fun arquivoCorrompidoVaiParaQuarentenaELeComoVazio() {
         arquivo.writeText("lixo não-json")
+        assertFalse(fila.contem(UUID.randomUUID()))
         assertTrue(fila.ler(userId).isEmpty())
         assertTrue(fila.todas().isEmpty())
 
@@ -207,9 +215,10 @@ class ComprasAguardandoViagemTest {
         pasta.listFiles()?.filter { it.name.startsWith("${arquivo.name}.corrompido-") } ?: emptyList()
 
     /**
-     * Arquivo que existe mas não lê (I/O): `ler`/`contem` devolvem vazio,
-     * `adicionar` e `remover` abortam **sem apagar nada** — ler como vazio e
-     * regravar apagaria a fila inteira. Voltou a leitura, a fila continua lá.
+     * Arquivo que existe mas não lê (I/O): `ler` segue vazio para não derrubar
+     * a folha, `contem` lança para o "Lançar" avisar, e `adicionar`/`remover`
+     * abortam **sem apagar nada** — ler como vazio e regravar apagaria a fila
+     * inteira. Voltou a leitura, a fila continua lá.
      */
     @Test fun arquivoIlegivelNaoEhLidoComoVazioNemSobrescrito() {
         fila.adicionar(compra(valor = BigDecimal("42")))
@@ -220,7 +229,10 @@ class ComprasAguardandoViagemTest {
         try {
             assertTrue(fila.ler(userId).isEmpty())
             assertTrue(fila.todas().isEmpty())
-            assertFalse(fila.contem(UUID.randomUUID()))
+            try {
+                fila.contem(UUID.randomUUID())
+                fail("contem num arquivo ilegível tinha que lançar")
+            } catch (e: Exception) { /* esperado */ }
 
             try {
                 fila.adicionar(compra())
@@ -355,6 +367,36 @@ class ComprasAguardandoViagemTest {
         assertEquals(LocalDate.of(2026, 11, 14), destino?.dia?.data)
     }
 
+    /** Duplicata antiga na mesma data: vale o dia que já está no servidor, mesmo depois na lista. */
+    @Test fun viagemEDiaComDuplicataDevolveODoServidor() {
+        val data = LocalDate.of(2026, 11, 14)
+        val base = viagemDeTeste(ida = LocalDate.of(2026, 11, 13), volta = LocalDate.of(2026, 11, 15))
+        val semServidor = base.dias[1].copy(id = UUID.randomUUID(), backendId = null)
+        val doServidor = base.dias[1].copy(backendId = 22L)
+        val viagem = base.copy(dias = listOf(base.dias[0], semServidor, doServidor, base.dias[2]))
+
+        val destino = ViagemDoDia.viagemEDia(data, listOf(viagem), fuso)
+
+        assertEquals(doServidor.id, destino?.dia?.id)
+    }
+
+    /** Sem `backendId` nas duas cópias, vale a que já tem mais gastos. */
+    @Test fun viagemEDiaComDuplicataSemBackendDevolveAQueTemMaisGastos() {
+        val data = LocalDate.of(2026, 11, 14)
+        val base = viagemDeTeste(ida = LocalDate.of(2026, 11, 13), volta = LocalDate.of(2026, 11, 15))
+        val vazia = base.dias[1].copy(id = UUID.randomUUID(), backendId = null)
+        val comGastos = base.dias[1].copy(
+            backendId = null,
+            gastos = listOf(gastoDeTeste(diaId = base.dias[1].id)),
+        )
+        val viagem = base.copy(dias = listOf(base.dias[0], vazia, comGastos, base.dias[2]))
+
+        val destino = ViagemDoDia.viagemEDia(data, listOf(viagem), fuso)
+
+        assertEquals(comGastos.id, destino?.dia?.id)
+        assertEquals(1, destino?.dia?.gastos?.size)
+    }
+
     /** Sobreposição: a que começou primeiro (`comecouAntes` — como `cicloDoInicio`). */
     @Test fun viagemEDiaSobreposicaoEscolheAQueComecouPrimeiro() {
         val primeira = viagemDeTeste(ida = LocalDate.of(2026, 11, 10), volta = LocalDate.of(2026, 11, 15))
@@ -419,6 +461,65 @@ class ComprasAguardandoViagemTest {
 
         assertEquals(1, fila.ler(userId).size)
         assertEquals(0, banco().contar("gasto"))
+    }
+
+    /**
+     * A fila não lê nem para conferir o `id`: nada é gravado, a pessoa é
+     * avisada e a compra **não** fica presa — quando a leitura volta, o mesmo
+     * "Lançar em …" grava normalmente.
+     */
+    @Test fun lancarComContemIlegivelLancaSemGravarNemPrender() = runTest {
+        val item = compra()
+        var contemDeveFalhar = true
+        val itens = mutableListOf(item)
+        val filaIlegivel = object : FilaDeComprasAguardandoViagem {
+            override fun ler(userId: String): List<CompraAguardandoViagem> =
+                itens.filter { it.userId == userId }
+
+            override fun contem(id: UUID): Boolean {
+                if (contemDeveFalhar) throw IOException("falha de leitura")
+                return itens.any { it.id == id }
+            }
+
+            override fun remover(id: UUID): Boolean {
+                itens.removeAll { it.id == id }
+                return true
+            }
+        }
+        var gastosCriados = 0
+        val repo = object : Repositorio by FakeRepositorioViagens() {
+            override suspend fun criarGasto(
+                diaId: UUID,
+                titulo: String,
+                valor: BigDecimal,
+                categoria: Categoria,
+                comprovante: ComprovanteParaGravar?,
+                criadoEm: Instant?,
+                moedaOriginal: String?,
+                valorOriginal: BigDecimal?,
+                cotacao: BigDecimal?,
+            ) {
+                gastosCriados++
+            }
+        }
+        val dia = Dia(
+            id = UUID.randomUUID(), backendId = null,
+            data = item.recebidaEm.comoLocalDate(fuso),
+            saldo = BigDecimal.ZERO, gastos = emptyList(),
+        )
+
+        try {
+            ViagemDoDia.lancar(item, dia, repo, filaIlegivel) { false }
+            fail("lancar com a fila ilegível tinha que avisar")
+        } catch (e: ErroCompraSemViagem.FilaIlegivel) {
+            assertEquals("Não foi possível ler esta compra agora. Tente de novo.", e.message)
+        }
+        assertEquals(0, gastosCriados)
+
+        contemDeveFalhar = false
+        ViagemDoDia.lancar(item, dia, repo, filaIlegivel) { false }
+        assertEquals(1, gastosCriados)
+        assertTrue(itens.isEmpty())
     }
 
     /**

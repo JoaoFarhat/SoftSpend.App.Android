@@ -1,29 +1,44 @@
 package br.com.softspend.app.viewmodels
 
+import android.database.sqlite.SQLiteException
+import br.com.softspend.app.models.ERRO_LER_DADOS
+import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.network.APIError
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.RelogioDoDia
+import br.com.softspend.app.services.Repositorio
 import br.com.softspend.app.services.viagemDeTeste
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * §9.2 de `docs/telas-android.md`: a separação agora/próximas/anteriores e a
  * próxima página pedida uma vez só na última linha.
  */
+@RunWith(RobolectricTestRunner::class)
+// O build roda em Java 17; o SDK 36 do targetSdk pediria Java 21 no Robolectric.
+@Config(sdk = [34])
 @OptIn(ExperimentalCoroutinesApi::class)
 class ViagensViewModelTest {
 
@@ -48,6 +63,41 @@ class ViagensViewModelTest {
     }
 
     private fun dia(n: Int) = LocalDate.of(2026, 7, n)
+
+    /** A primeira leitura das viagens quebra como o SQLite; na seguinte o repositório volta ao normal. */
+    private class RepositorioComViagensQuebradas(
+        private val base: Repositorio,
+        private val viagem: Viagem,
+        private val emitirAntesDeQuebrar: Boolean,
+    ) : Repositorio by base {
+        var chamadasObservarViagens = 0
+
+        override fun observarViagens(): Flow<List<Viagem>> {
+            chamadasObservarViagens++
+            if (chamadasObservarViagens > 1) return base.observarViagens()
+            return flow {
+                if (emitirAntesDeQuebrar) emit(listOf(viagem))
+                throw SQLiteException("página corrompida")
+            }
+        }
+    }
+
+    /** Roda o trecho e garante que nenhuma exceção escapou do `viewModelScope`. */
+    private fun semExcecaoEscapada(acao: () -> Unit) {
+        val escapadas = CopyOnWriteArrayList<Throwable>()
+        val anterior = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, erro -> escapadas += erro }
+        try {
+            acao()
+            scheduler.advanceUntilIdle()
+            assertTrue(
+                "exceção escapou do viewModelScope: " + escapadas.joinToString { it::class.simpleName.orEmpty() },
+                escapadas.isEmpty(),
+            )
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(anterior)
+        }
+    }
 
     @Test fun separaAgoraProximasEAnteriores() {
         val agora = viagemDeTeste(titulo = "A", ida = dia(1), volta = dia(10))
@@ -92,6 +142,54 @@ class ViagensViewModelTest {
     @Test fun leituraInicialComSucessoNaoMostraErro() {
         val vm = vm()
         assertNull(vm.estado.value.erro)
+    }
+
+    @Test fun erroDoBancoNaPrimeiraLeituraLigaFalhaETentaDeNovo() {
+        semExcecaoEscapada {
+            val viagem = viagemDeTeste(titulo = "A", ida = dia(1), volta = dia(10))
+            repo.viagens.value = listOf(viagem)
+            val quebrado = RepositorioComViagensQuebradas(repo, viagem, emitirAntesDeQuebrar = false)
+            val vm = ViagensViewModel(quebrado, relogio)
+            scheduler.advanceUntilIdle()
+
+            val estado = vm.estado.value
+            assertFalse(estado.carregando)
+            assertTrue(estado.leituraFalhou)
+            assertEquals(ERRO_LER_DADOS, estado.erro)
+            assertEquals("Não foi possível ler suas viagens agora. Tente de novo.", estado.erro?.mensagem)
+
+            vm.tentarLerDeNovo()
+            scheduler.advanceUntilIdle()
+
+            val recuperado = vm.estado.value
+            assertFalse(recuperado.leituraFalhou)
+            assertEquals(viagem.id, recuperado.agora?.id)
+            assertEquals(2, quebrado.chamadasObservarViagens)
+        }
+    }
+
+    @Test fun erroDoBancoDepoisDaPrimeiraEmissaoLigaFalhaETentaDeNovo() {
+        semExcecaoEscapada {
+            val viagem = viagemDeTeste(titulo = "A", ida = dia(1), volta = dia(10))
+            repo.viagens.value = listOf(viagem)
+            val quebrado = RepositorioComViagensQuebradas(repo, viagem, emitirAntesDeQuebrar = true)
+            val vm = ViagensViewModel(quebrado, relogio)
+            scheduler.advanceUntilIdle()
+
+            val estado = vm.estado.value
+            assertFalse(estado.carregando)
+            assertTrue(estado.leituraFalhou)
+            assertEquals(ERRO_LER_DADOS, estado.erro)
+            assertEquals(viagem.id, estado.agora?.id)
+
+            vm.tentarLerDeNovo()
+            scheduler.advanceUntilIdle()
+
+            val recuperado = vm.estado.value
+            assertFalse(recuperado.leituraFalhou)
+            assertEquals(viagem.id, recuperado.agora?.id)
+            assertEquals(2, quebrado.chamadasObservarViagens)
+        }
     }
 
     @Test fun abrirViagemNaoTrocaADoInicio() {
