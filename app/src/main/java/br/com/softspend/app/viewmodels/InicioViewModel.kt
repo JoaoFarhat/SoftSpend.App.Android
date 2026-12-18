@@ -3,6 +3,7 @@ package br.com.softspend.app.viewmodels
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import br.com.softspend.app.models.DiaResumo
+import br.com.softspend.app.models.ERRO_LER_DADOS
 import br.com.softspend.app.models.EstadoViagem
 import br.com.softspend.app.models.Gasto
 import br.com.softspend.app.models.MensagemDeErro
@@ -104,6 +105,9 @@ class InicioViewModel(
                 relogio.hoje,
                 repositorio.estadoDaLeitura,
             ) { viagem, hoje, leitura -> Triple(viagem, hoje, leitura) }
+                .capturarErroDeLeitura {
+                    _estado.update { atual -> atual.copy(erro = ERRO_LER_DADOS) }
+                }
                 .collect { (viagem, hoje, leitura) ->
                     val resumo = viagem?.let { ResumoViagem(it, hoje) }
                     _estado.update { atual ->
@@ -173,7 +177,7 @@ class InicioViewModel(
                     it.copy(
                         destinosCompras = emptyMap(),
                         filaAberta = false,
-                        erro = ERRO_AO_LER_VIAGENS,
+                        erro = ERRO_LER_DADOS,
                     )
                 }
             }
@@ -278,10 +282,6 @@ class InicioViewModel(
     }
 
     companion object {
-        val ERRO_AO_LER_VIAGENS = MensagemDeErro(
-            titulo = "Não deu certo",
-            mensagem = "Não foi possível ler suas viagens agora. Tente de novo.",
-        )
         val ERRO_AO_DESCARTAR = MensagemDeErro(
             titulo = "Não deu certo",
             mensagem = "Não foi possível descartar esta compra. Tente de novo.",

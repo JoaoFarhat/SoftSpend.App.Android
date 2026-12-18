@@ -3,7 +3,9 @@ package br.com.softspend.app.viewmodels
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import br.com.softspend.app.models.ERRO_LER_DADOS
 import br.com.softspend.app.models.FormularioViagem
+import br.com.softspend.app.models.MensagemDeErro
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.intervaloViagem
 import br.com.softspend.app.services.EncurtarViagem
@@ -40,6 +42,8 @@ data class EstadoNovaViagem(
     val gastosEmRisco: Int = 0,
     /** Salvou: a tela fecha. */
     val concluido: Boolean = false,
+    /** Falha ao ler a viagem no banco: o diálogo de erro comum. */
+    val erro: MensagemDeErro? = null,
 )
 
 /**
@@ -79,19 +83,21 @@ class NovaViagemViewModel(
         val id = cicloId
         if (id != null) {
             viewModelScope.launch {
-                repositorio.observarViagem(id).collect { atual ->
-                    viagem = atual
-                    if (atual == null) return@collect
-                    if (_estado.value.formulario == null) {
-                        mudarFormulario(formularioDaViagem(atual), limparErro = false)
+                repositorio.observarViagem(id)
+                    .capturarErroDeLeitura { _estado.update { it.copy(erro = ERRO_LER_DADOS) } }
+                    .collect { atual ->
+                        viagem = atual
+                        if (atual == null) return@collect
+                        if (_estado.value.formulario == null) {
+                            mudarFormulario(formularioDaViagem(atual), limparErro = false)
+                        }
+                        // Viagem sincronizada sem dias locais: pede os dias ao servidor,
+                        // que salvar exige para editar sem corromper a viagem.
+                        if (!pediuDias && atual.backendId != null && atual.dias.isEmpty()) {
+                            pediuDias = true
+                            pedirDias(id)
+                        }
                     }
-                    // Viagem sincronizada sem dias locais: pede os dias ao servidor,
-                    // que salvar exige para editar sem corromper a viagem.
-                    if (!pediuDias && atual.backendId != null && atual.dias.isEmpty()) {
-                        pediuDias = true
-                        pedirDias(id)
-                    }
-                }
             }
         } else {
             carregarSugestao()
@@ -182,6 +188,10 @@ class NovaViagemViewModel(
     /** "Cancelar" do aviso de encurtar: volta ao formulário sem gravar. */
     fun cancelarEncurtar() {
         _estado.update { it.copy(gastosEmRisco = 0) }
+    }
+
+    fun erroLido() {
+        _estado.update { it.copy(erro = null) }
     }
 
     private fun gravar(form: FormularioViagem) {

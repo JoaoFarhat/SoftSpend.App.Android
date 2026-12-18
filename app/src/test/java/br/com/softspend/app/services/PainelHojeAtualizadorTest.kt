@@ -12,22 +12,32 @@ import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.bancoEmMemoria
 import br.com.softspend.app.network.FakeListasAPI
 import java.io.File
+import java.io.IOException
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,12 +50,13 @@ import org.robolectric.annotation.Config
  * resumo acompanha o `observarViagemDoInicio()` — lançar, ler do servidor —
  * e a troca de conta.
  *
- * O atualizador roda num escopo de verdade (o Room emite das threads dele), e
- * os testes esperam a condição com prazo, em vez de tempo virtual.
+ * Os testes do Room rodam num escopo de verdade (o Room emite das threads dele)
+ * e esperam a condição com prazo; os da repetição depois de erro usam tempo virtual.
  */
 @RunWith(RobolectricTestRunner::class)
 // O build roda em Java 17; o SDK 36 do targetSdk pediria Java 21 no Robolectric.
 @Config(sdk = [34])
+@OptIn(ExperimentalCoroutinesApi::class)
 class PainelHojeAtualizadorTest {
 
     private val fuso: ZoneId = ZoneId.of("America/Sao_Paulo")
@@ -89,6 +100,30 @@ class PainelHojeAtualizadorTest {
             espera = ESPERA,
             registrar = {},
         ).iniciar(escopo)
+    }
+
+    private fun iniciarNoTempoVirtual(
+        scheduler: TestCoroutineScheduler,
+        viagemDoInicio: (String) -> Flow<Viagem?>,
+        falhasDoEscopo: MutableList<Throwable>,
+        registrar: (String) -> Unit = {},
+    ): CoroutineScope {
+        val escopoVirtual = CoroutineScope(
+            SupervisorJob() + StandardTestDispatcher(scheduler) +
+                CoroutineExceptionHandler { _, erro -> falhasDoEscopo.add(erro) },
+        )
+        PainelHojeAtualizador(
+            usuario = usuario,
+            viagemDoInicio = viagemDoInicio,
+            hoje = hoje,
+            arquivo = arquivo,
+            avisador = AvisadorDoWidget.Nenhum,
+            usuarioAtual = { usuario.value },
+            espera = ESPERA_VIRTUAL,
+            io = StandardTestDispatcher(scheduler),
+            registrar = registrar,
+        ).iniciar(escopoVirtual)
+        return escopoVirtual
     }
 
     /** Repositório que denuncia qualquer volta ao caminho da lista inteira. */
@@ -156,6 +191,130 @@ class PainelHojeAtualizadorTest {
         ).iniciar(escopo)
 
         esperarAte("resumo gravado sem observarViagens") { lido()?.cicloId == esperada.id }
+    }
+
+    @Test fun erroDoFluxoRepeteDepoisDeUmSegundoEGrava() = runTest {
+        val viagem = viagemDeTeste(
+            titulo = "Cuiabá, MT",
+            ida = LocalDate.of(2026, 7, 10),
+            volta = LocalDate.of(2026, 7, 12),
+        )
+        var tentativas = 0
+        val registros = mutableListOf<String>()
+        val falhasDoEscopo = mutableListOf<Throwable>()
+        val escopoVirtual = iniciarNoTempoVirtual(
+            scheduler = testScheduler,
+            viagemDoInicio = {
+                flow {
+                    tentativas++
+                    if (tentativas == 1) throw IOException("detalhe interno que não vai ao log")
+                    emit(viagem)
+                }
+            },
+            falhasDoEscopo = falhasDoEscopo,
+            registrar = { registros.add(it) },
+        )
+        try {
+            runCurrent()
+            assertEquals(1, tentativas)
+            assertFalse(arquivo.exists())
+
+            testScheduler.advanceTimeBy(999)
+            runCurrent()
+            assertEquals(1, tentativas)
+            assertFalse(arquivo.exists())
+
+            testScheduler.advanceTimeBy(1)
+            runCurrent()
+            assertEquals(2, tentativas)
+
+            testScheduler.advanceTimeBy(ESPERA_VIRTUAL)
+            runCurrent()
+            assertEquals(viagem.id, lido()?.cicloId)
+            assertTrue(falhasDoEscopo.isEmpty())
+            assertEquals(1, registros.size)
+            assertTrue(registros.first().endsWith("IOException"))
+            assertFalse(registros.first().contains("detalhe interno"))
+        } finally {
+            escopoVirtual.cancel()
+        }
+    }
+
+    @Test fun errosSeguidosNuncaEsperamMaisDeUmMinuto() = runTest {
+        val instantes = mutableListOf<Long>()
+        val falhasDoEscopo = mutableListOf<Throwable>()
+        val escopoVirtual = iniciarNoTempoVirtual(
+            scheduler = testScheduler,
+            viagemDoInicio = {
+                flow<Viagem?> {
+                    instantes.add(testScheduler.currentTime)
+                    throw IOException("detalhe interno")
+                }
+            },
+            falhasDoEscopo = falhasDoEscopo,
+        )
+        try {
+            runCurrent()
+            testScheduler.advanceTimeBy(200_000)
+            runCurrent()
+
+            val intervalos = instantes.zipWithNext().map { (antes, depois) -> depois - antes }
+            assertEquals(
+                listOf(1_000L, 2_000L, 4_000L, 8_000L, 16_000L, 32_000L, 60_000L, 60_000L),
+                intervalos,
+            )
+            assertTrue(falhasDoEscopo.isEmpty())
+        } finally {
+            escopoVirtual.cancel()
+        }
+    }
+
+    @Test fun sairDaContaDuranteAEsperaApagaOPainel() = runTest {
+        val viagem = viagemDeTeste(
+            titulo = "Cuiabá, MT",
+            ida = LocalDate.of(2026, 7, 10),
+            volta = LocalDate.of(2026, 7, 12),
+        )
+        var tentativas = 0
+        val falhasDoEscopo = mutableListOf<Throwable>()
+        val escopoVirtual = iniciarNoTempoVirtual(
+            scheduler = testScheduler,
+            viagemDoInicio = {
+                flow {
+                    tentativas++
+                    emit(viagem)
+                    if (tentativas == 1) {
+                        delay(100)
+                        throw IOException("detalhe interno")
+                    }
+                }
+            },
+            falhasDoEscopo = falhasDoEscopo,
+        )
+        try {
+            runCurrent()
+            testScheduler.advanceTimeBy(ESPERA_VIRTUAL)
+            runCurrent()
+            assertEquals(viagem.id, lido()?.cicloId)
+
+            testScheduler.advanceTimeBy(90)
+            runCurrent()
+            assertEquals(1, tentativas)
+
+            testScheduler.advanceTimeBy(400)
+            runCurrent()
+            usuario.value = null
+            runCurrent()
+            assertFalse(arquivo.exists())
+
+            testScheduler.advanceTimeBy(2_000)
+            runCurrent()
+            assertFalse(arquivo.exists())
+            assertEquals(1, tentativas)
+            assertTrue(falhasDoEscopo.isEmpty())
+        } finally {
+            escopoVirtual.cancel()
+        }
     }
 
     @Test fun lancarUmGastoRegravaOResumoComOGastoDoDia() = runBlocking {
@@ -263,6 +422,7 @@ class PainelHojeAtualizadorTest {
     private companion object {
         /** Espera curta nos testes: o comportamento é o mesmo dos 300 ms do app. */
         const val ESPERA = 50L
+        const val ESPERA_VIRTUAL = 10L
         const val PRAZO_MS = 5_000L
     }
 }

@@ -226,7 +226,7 @@ class SyncEngineTest {
     private inner class NotaQueFalha(var falhas: Int) : EnvioDeComprovante {
         val instantes = mutableListOf<java.time.Instant>()
 
-        override suspend fun sincronizar(gasto: GastosDia, backendId: Long, foto: FotoGasto, envio: EnvioEmAndamento) {
+        override suspend fun sincronizar(gasto: GastosDia, backendId: Long, foto: FotoGasto, envio: EnvioEmAndamento): Boolean {
             instantes += cenario.agora
             if (falhas > 0) {
                 falhas--
@@ -238,6 +238,7 @@ class SyncEngineTest {
                     mudou = FotoGasto(atual) != foto,
                 )
             }
+            return true
         }
     }
 
@@ -352,13 +353,14 @@ class SyncEngineTest {
     @Test fun passoDoComprovanteRodaDepoisDoGasto() = runTest {
         val chamadasAntes = mutableListOf<Int>()
         val envio = object : EnvioDeComprovante {
-            override suspend fun sincronizar(gasto: GastosDia, backendId: Long, foto: FotoGasto, envio: EnvioEmAndamento) {
+            override suspend fun sincronizar(gasto: GastosDia, backendId: Long, foto: FotoGasto, envio: EnvioEmAndamento): Boolean {
                 chamadasAntes += api.chamadas.size
                 assertEquals(api.gastos.single().id, backendId)
                 assertTrue(envio.mesmoUsuario())
                 envio.gravarGasto(gasto.id, "teste") { atual ->
                     envio.concluirGasto(atual.copy(comprovanteDataCriptografado = null), mudou = FotoGasto(atual) != foto)
                 }
+                return true
             }
         }
         val engine = SyncEngine(cenario.banco, api, cenario.relogio, { cenario.usuario.id }, envio, sorteio = semSorteio, registrar = {})
@@ -372,6 +374,33 @@ class SyncEngineTest {
         val depois = checkNotNull(cenario.gasto(gasto.id))
         assertEquals(SyncStatus.SYNCED, depois.syncStatus)
         assertNull(depois.comprovanteDataCriptografado)
+    }
+
+    /** A nota que não abre é resolvida localmente: sem requisição, ela não zera o freio de servidor fora. */
+    @Test fun notaQueNaoAbreNaoZeraFreioDeServidorFora() = runTest {
+        cenario.criarViagemOffline(comGasto = false)
+        assertEquals(0, cenario.sync())
+        val dia = cenario.dias().single()
+        val ids = (0 until 5).map { cenario.inserirGasto(dia.id, titulo = "Gasto $it").id }
+        ids.forEachIndexed { i, id ->
+            cenario.alterarGasto(id) { it.copy(comprovanteDataCriptografado = ComprovanteCifrado(byteArrayOf(i.toByte()))) }
+        }
+        val chamadas = mutableListOf<java.util.UUID>()
+        val envio = object : EnvioDeComprovante {
+            override suspend fun sincronizar(gasto: GastosDia, backendId: Long, foto: FotoGasto, envio: EnvioEmAndamento): Boolean {
+                chamadas += gasto.id
+                if (chamadas.size != 3) throw IOException("sem rede")
+                envio.gravarGasto(gasto.id, "teste-nao-abre") { atual ->
+                    envio.marcarFalha(atual, SyncEngine.ERRO_NOTA_NAO_ABRE)
+                }
+                return false
+            }
+        }
+        val engine = SyncEngine(cenario.banco, api, cenario.relogio, { cenario.usuario.id }, envio, sorteio = semSorteio, registrar = {})
+
+        engine.sync(cenario.userId)
+
+        assertEquals("o 5º não é chamado depois que a 3ª falha fecha o freio", 4, chamadas.size)
     }
 
     private suspend fun prepararGastosPendentes(quantidade: Int): List<GastosDia> {

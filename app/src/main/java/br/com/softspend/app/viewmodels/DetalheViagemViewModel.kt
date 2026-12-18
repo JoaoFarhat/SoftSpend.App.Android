@@ -3,6 +3,7 @@ package br.com.softspend.app.viewmodels
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import br.com.softspend.app.models.ERRO_LER_DADOS
 import br.com.softspend.app.models.MensagemDeErro
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.nomeCidade
@@ -62,7 +63,9 @@ class DetalheViagemViewModel(
                 }
             }
             viewModelScope.launch {
-                repositorio.observarViagem(id).collect { viagem -> _estado.update { it.copy(viagem = viagem) } }
+                repositorio.observarViagem(id)
+                    .capturarErroDeLeitura { _estado.update { it.copy(erro = ERRO_LER_DADOS) } }
+                    .collect { viagem -> _estado.update { it.copy(viagem = viagem) } }
             }
         }
     }

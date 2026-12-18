@@ -24,6 +24,12 @@ data class MensagemDeErro(
     val requestId: String? = null,
 )
 
+/** Falha do banco ao ler as viagens/gastos das telas (página corrompida, defeito no armazenamento). */
+val ERRO_LER_DADOS = MensagemDeErro(
+    titulo = "Não deu certo",
+    mensagem = "Não foi possível ler suas viagens agora. Tente de novo.",
+)
+
 /** Traduz o erro para a [MensagemDeErro] do diálogo. `requestId` `"-"` (sem id) some. */
 fun Throwable.paraErro(): MensagemDeErro = when (this) {
     is APIError -> MensagemDeErro(

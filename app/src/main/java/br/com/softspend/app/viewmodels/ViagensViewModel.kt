@@ -2,6 +2,7 @@ package br.com.softspend.app.viewmodels
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import br.com.softspend.app.models.ERRO_LER_DADOS
 import br.com.softspend.app.models.GruposViagens
 import br.com.softspend.app.models.MensagemDeErro
 import br.com.softspend.app.models.Viagem
@@ -56,6 +57,8 @@ class ViagensViewModel(
         viewModelScope.launch {
             combine(repositorio.observarViagens(), relogio.hoje, repositorio.estadoDaLeitura) { v, h, l ->
                 Triple(v, h, l)
+            }.capturarErroDeLeitura {
+                _estado.update { it.copy(erro = ERRO_LER_DADOS) }
             }.collect { (viagens, hoje, leitura) ->
                 // O fuso só serve ao ano do `periodo` de viagem sem dias; lido na hora.
                 val fuso = relogio.fusoAgora()
