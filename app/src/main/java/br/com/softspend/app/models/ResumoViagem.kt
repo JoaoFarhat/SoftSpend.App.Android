@@ -137,9 +137,11 @@ fun intervaloDoPeriodo(periodo: String, criadoEm: Instant, fuso: ZoneId): Pair<L
     val partes = periodo.split("-").map { it.trim() }
     if (partes.size != 2) return null
     val ano = criadoEm.atZone(fuso).year
-    fun data(texto: String, ano: Int): LocalDate? = try {
-        LocalDate.parse("$texto/$ano", DateTimeFormatter.ofPattern("dd/MM/yyyy"))
-    } catch (e: Exception) { null }
+    fun data(texto: String, ano: Int): LocalDate? {
+        val p = texto.split("/").mapNotNull { it.toIntOrNull() }
+        if (p.size != 2) return null
+        return runCatching { LocalDate.of(ano, p[1], p[0]) }.getOrNull()
+    }
     val ini = data(partes[0], ano) ?: return null
     var fim = data(partes[1], ano) ?: return null
     if (fim < ini) data(partes[1], ano + 1)?.let { fim = it }
@@ -219,7 +221,7 @@ fun nomeCidade(titulo: String): String =
 fun periodoPorExtenso(inicio: LocalDate, fim: LocalDate): String =
     when {
         inicio == fim -> diaPorExtenso(inicio)
-        inicio.month == fim.month -> "${inicio.dayOfMonth} a ${diaPorExtenso(fim)}"
+        inicio.year == fim.year && inicio.month == fim.month -> "${inicio.dayOfMonth} a ${diaPorExtenso(fim)}"
         else -> "${diaPorExtenso(inicio)} a ${diaPorExtenso(fim)}"
     }
 
