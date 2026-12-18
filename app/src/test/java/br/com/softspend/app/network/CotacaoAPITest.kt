@@ -48,8 +48,33 @@ class CotacaoAPITest {
         }
     }
 
+    @Test fun moedaDiferenteDaPedidaNaoViraSugestao() {
+        assertNull(lerResposta("""{"moeda":"USD","cotacao":"6.21"}""").sugestao("EUR"))
+    }
+
+    @Test fun moedaMesmaEmMinusculasViraSugestao() {
+        val sugestao = lerResposta("""{"moeda":"eur","cotacao":"6.21"}""").sugestao("EUR")!!
+
+        assertEquals(BigDecimal("6.21"), sugestao.cotacao)
+    }
+
+    @Test fun respostaSemMoedaViraSugestaoDaPedida() {
+        val sugestao = lerResposta("""{"cotacao":"6.21"}""").sugestao("EUR")!!
+
+        assertEquals("EUR", sugestao.moeda)
+        assertEquals(BigDecimal("6.21"), sugestao.cotacao)
+    }
+
     @Test fun respostaSemCotacaoValidaViraCotacaoIlegivel() {
         servidor.rota = { resposta(200, """{"moeda":"EUR","cotacao":"0"}""") }
+
+        esperarErro<CotacaoIlegivel> { api.cotacao("EUR") }
+
+        assertEquals("/cotacao/EUR", servidor.pedidos.single().path)
+    }
+
+    @Test fun respostaDeOutraMoedaViraCotacaoIlegivel() {
+        servidor.rota = { resposta(200, """{"moeda":"USD","cotacao":"6.21"}""") }
 
         esperarErro<CotacaoIlegivel> { api.cotacao("EUR") }
 
