@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
@@ -45,8 +46,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import br.com.softspend.app.app.Rotas
 import br.com.softspend.app.componentes.BotaoPrincipal
 import br.com.softspend.app.componentes.DialogoDeErro
+import br.com.softspend.app.componentes.FalhaDeLeitura
 import br.com.softspend.app.models.EstadoViagem
 import br.com.softspend.app.models.ResumoViagem
 import br.com.softspend.app.models.Viagem
@@ -54,6 +57,8 @@ import br.com.softspend.app.models.codigoCidade
 import br.com.softspend.app.models.intervaloViagem
 import br.com.softspend.app.models.nomeCidade
 import br.com.softspend.app.models.periodoPorExtenso
+import br.com.softspend.app.services.AcessoAssinatura
+import br.com.softspend.app.services.AcessoSemPlanos
 import br.com.softspend.app.services.fusoDoCelular
 import br.com.softspend.app.tema.Espaco
 import br.com.softspend.app.tema.Raio
@@ -107,12 +112,14 @@ private fun linhaDeViagem(viagem: Viagem): String {
 
 /**
  * `ViagensView.swift` do iOS (docs/telas-android.md §7.2): título "Viagens",
- * "+" (Nova viagem) e as seções "Agora" / "Próximas" / "Anteriores".
+ * "Comparar" e "+" (Nova viagem) e as seções "Agora" / "Próximas" / "Anteriores".
+ * O "Comparar" passa pelo [acesso] antes de abrir a rota (hoje sempre libera).
  */
 @Composable
 fun ViagensView(
     vm: ViagensViewModel,
     irPara: (String) -> Unit = {},
+    acesso: AcessoAssinatura = AcessoSemPlanos,
 ) {
     val estado by vm.estado.collectAsState()
 
@@ -126,14 +133,30 @@ fun ViagensView(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth().padding(top = Espaco.m),
         ) {
+            // O título ocupa o que sobra: com a fonte grande ele quebra a linha em
+            // vez de empurrar "Comparar" e "+" para fora da tela.
             Text(
                 "Viagens",
                 fontSize = 30.sp,
                 fontWeight = FontWeight.Bold,
                 color = coresTema.texto,
-                modifier = Modifier.semantics { heading() },
+                modifier = Modifier.weight(1f).semantics { heading() },
             )
-            Spacer(Modifier.weight(1f))
+            // Sempre visível, como no iPhone: com menos de 2 viagens a tela mostra o estado vazio.
+            TextButton(
+                onClick = { if (acesso.exigirAcesso()) irPara(Rotas.COMPARAR_VIAGENS) },
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .semantics { contentDescription = "Comparar viagens" },
+            ) {
+                Text(
+                    "Comparar",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = coresTema.marcaTexto,
+                    modifier = Modifier.clearAndSetSemantics {},
+                )
+            }
             IconButton(
                 onClick = { irPara("nova_viagem") },
                 modifier = Modifier.size(48.dp).semantics { contentDescription = "Nova viagem" },
@@ -143,7 +166,11 @@ fun ViagensView(
         }
 
         val semNenhuma = estado.agora == null && estado.proximas.isEmpty() && estado.anteriores.isEmpty()
-        if (semNenhuma && !estado.carregando) {
+        if (estado.leituraFalhou) {
+            Box(Modifier.fillMaxWidth().heightIn(min = 320.dp), contentAlignment = Alignment.Center) {
+                FalhaDeLeitura(aoTentarDeNovo = { vm.tentarLerDeNovo() })
+            }
+        } else if (semNenhuma && !estado.carregando) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxWidth().padding(vertical = Espaco.g),

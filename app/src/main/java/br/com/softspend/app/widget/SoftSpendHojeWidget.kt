@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
@@ -109,7 +110,8 @@ class SoftSpendHojeWidget : GlanceAppWidget() {
     private fun ConteudoDoWidget(context: Context, leitura: Leitura) {
         val textos = leitura.textos
         val altura = LocalSize.current.height
-        val larguraDoValor = LocalSize.current.width - MARGEM_HORIZONTAL * 2
+        val largura = LocalSize.current.width
+        val larguraDoValor = larguraDaLinha(largura)
         val escalaDaFonte = LocalContext.current.resources.configuration.fontScale
         val principal = if (textos.ehAvisoDePrivacidade) {
             quebrarAvisoDePrivacidade(textos.principal)
@@ -160,6 +162,14 @@ class SoftSpendHojeWidget : GlanceAppWidget() {
                     style = TextStyle(color = Paleta.textoFraco, fontSize = 11.sp),
                 )
             }
+            val previsao = textos.previsao
+            if (previsao != null && deveDesenharPrevisao(previsao, altura, largura, escalaDaFonte)) {
+                Text(
+                    text = previsao,
+                    maxLines = 1,
+                    style = TextStyle(color = Paleta.textoFraco, fontSize = TAMANHO_PREVISAO),
+                )
+            }
         }
     }
 
@@ -187,9 +197,26 @@ class SoftSpendHojeWidget : GlanceAppWidget() {
 
     private companion object {
         val ALTURA_PARA_GASTO = 100.dp
-        val MARGEM_HORIZONTAL = 12.dp
     }
 }
+
+private val MARGEM_HORIZONTAL = 12.dp
+private val ALTURA_PARA_PREVISAO = 120.dp
+private val LARGURA_PARA_PREVISAO = 160.dp
+
+private fun larguraDaLinha(larguraDoWidget: Dp): Dp = larguraDoWidget - MARGEM_HORIZONTAL * 2
+
+internal fun deveMostrarPrevisao(altura: Dp, largura: Dp): Boolean =
+    altura >= ALTURA_PARA_PREVISAO && largura >= LARGURA_PARA_PREVISAO
+
+internal fun deveDesenharPrevisao(
+    previsao: String,
+    altura: Dp,
+    largura: Dp,
+    escalaDaFonte: Float,
+): Boolean =
+    deveMostrarPrevisao(altura, largura) &&
+        previsaoCabe(previsao, larguraDaLinha(largura), escalaDaFonte)
 
 /**
  * Sinal no processo de que o widget precisa reler o resumo e o relógio. O

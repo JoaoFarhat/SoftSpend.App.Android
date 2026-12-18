@@ -207,6 +207,8 @@ Os mesmos casos, com os mesmos números, no Android (`DiaDoCalendarioTest`, `Dia
 | Resposta sem `data_local` | `2026-07-20T22:00:00Z` / `2026-07-21T03:00:00Z` / `2026-07-21T00:00:00Z` | 2026-07-21 nos três |
 | Migração preserva o dia | dias gravados como `03:00Z` (SP), `22:00Z` de 20/07 (Paris), `00:00Z` | 2026-07-21 nos três; gasto e status intactos |
 
+O JSON do iPhone e o de `app/src/test/resources` são cópias desta tabela: mudou aqui, muda nos dois.
+
 ## 7. Perguntas para o usuário
 
 Nenhuma bloqueia a tarefa.

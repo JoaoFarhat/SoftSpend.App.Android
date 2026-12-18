@@ -23,6 +23,7 @@ import br.com.softspend.app.services.ComprasAguardandoViagem
 import br.com.softspend.app.services.Consentimento
 import br.com.softspend.app.services.ConsentimentoSalvo
 import br.com.softspend.app.services.FotoDoServidor
+import br.com.softspend.app.services.GuardaDeCotacoes
 import br.com.softspend.app.services.GuardaTema
 import br.com.softspend.app.services.LeituraComprovante
 import br.com.softspend.app.services.NotaFiscal
@@ -38,6 +39,7 @@ import br.com.softspend.app.services.ResultadoRegistro
 import br.com.softspend.app.services.SyncManager
 import br.com.softspend.app.services.TemaSalvo
 import br.com.softspend.app.viewmodels.AbasViewModel
+import br.com.softspend.app.viewmodels.ComparacaoViagensViewModel
 import br.com.softspend.app.viewmodels.DetalheGastoViewModel
 import br.com.softspend.app.viewmodels.DetalheViagemViewModel
 import br.com.softspend.app.viewmodels.FecharViagemViewModel
@@ -232,6 +234,9 @@ class ContainerDoApp(
                     ) as T
                 modelClass.isAssignableFrom(ViagensViewModel::class.java) ->
                     ViagensViewModel(repositorio, relogio) as T
+                // "Comparar viagens": só lê o que já está no aparelho, sem rede.
+                modelClass.isAssignableFrom(ComparacaoViagensViewModel::class.java) ->
+                    ComparacaoViagensViewModel(repositorio, relogio) as T
                 // O `SavedStateHandle` da entrada da pilha: traz o `cicloId` da
                 // rota e guarda o que foi digitado (§2.1).
                 modelClass.isAssignableFrom(NovaViagemViewModel::class.java) ->
@@ -295,8 +300,13 @@ class ContainerDoApp(
             },
             baixarMiniatura = { url -> FotoDoServidor.baixar(clienteFotos, url)?.let { NotaFiscal.decodificar(it) } },
             trabalho = Dispatchers.IO,
+            cotacaoApi = authService.apiDeCotacao,
+            guardaCotacoes = guardaCotacoes,
         )
     }
+
+    /** A última cotação usada em cada moeda (o `UserDefaults` do iOS). */
+    private val guardaCotacoes by lazy { GuardaDeCotacoes(contexto) }
 
     /**
      * O Detalhe com o comprovante (fase 5c, §8.4): a nota local abre pela

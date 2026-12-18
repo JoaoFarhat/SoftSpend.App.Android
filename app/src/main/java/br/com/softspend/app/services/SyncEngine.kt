@@ -15,9 +15,9 @@ import br.com.softspend.app.models.GastosDia
 import br.com.softspend.app.models.SoftSpendDatabase
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.copiarOpenFinance
-import br.com.softspend.app.network.APIError
 import br.com.softspend.app.network.SyncApi
-import java.io.IOException
+import br.com.softspend.app.services.PoliticaDeReenvio.AlvoDoEnvio
+import br.com.softspend.app.services.PoliticaDeReenvio.classificar
 import java.math.BigDecimal
 import java.time.Clock
 import java.time.Instant
@@ -141,12 +141,11 @@ class SyncEngine(
         var limiteAtingido = false
             private set
 
-        /** Falhas seguidas de transporte ou 5xx neste `sync`; qualquer sucesso zera. */
-        private var falhasSeguidasDeServidor = 0
+        /** Falhas seguidas de transporte ou 5xx em alvos diferentes neste `sync`; qualquer sucesso zera. */
+        private val contadorDeServidorFora = PoliticaDeReenvio.ContadorDeServidorFora()
 
         /** Servidor fora neste `sync`: nenhuma chamada à API depois da 3ª falha seguida. */
-        var servidorFora = false
-            private set
+        val servidorFora: Boolean get() = contadorDeServidorFora.servidorFora
 
         /** O logado deixou de ser [userId]: nada mais é chamado nem marcado. */
         var usuarioTrocou = false
@@ -179,27 +178,31 @@ class SyncEngine(
         }
 
         fun deveTentar(proximaTentativaEm: Instant?): Boolean =
-            forcar || proximaTentativaEm == null || !proximaTentativaEm.isAfter(agora)
+            PoliticaDeReenvio.deveTentar(proximaTentativaEm, agora, forcar)
 
         /** 429 por minuto? Liga o freio e devolve `true` (o chamador marca a espera e para). */
         fun deveEsperarSemFalhar(erro: Exception): Boolean {
-            if (!ehLimitePorMinuto(erro)) return false
+            if (!classificar(erro).paraOSync) return false
             limiteAtingido = true
             return true
         }
 
         /**
-         * Faz a chamada contando a sequência de servidor fora. Um pedido é uma
-         * contagem só, mesmo o lote de dias com vários itens.
+         * Faz a chamada contando a sequência de servidor fora por [alvo]: o
+         * mesmo item falhando de novo (a recuperação do id e o `DELETE`, ou a
+         * passada forçada seguinte) não soma, e o lote de dias é um alvo só.
+         * [houveRequisicao] distingue um sucesso local sem rede (a nota que
+         * não abre): ele não zera o freio.
          */
-        private suspend fun <T> chamar(chamada: suspend () -> T): Resultado<T> {
+        private suspend fun <T> chamar(
+            alvo: AlvoDoEnvio,
+            houveRequisicao: (T) -> Boolean = { true },
+            chamada: suspend () -> T,
+        ): Resultado<T> {
             val resultado = executarChamada(chamada)
             when (resultado) {
-                is Resultado.Ok -> falhasSeguidasDeServidor = 0
-                is Resultado.Erro -> if (ehFalhaDeTransporteOuServidor(resultado.erro)) {
-                    falhasSeguidasDeServidor++
-                    if (falhasSeguidasDeServidor >= 3) servidorFora = true
-                }
+                is Resultado.Ok -> if (houveRequisicao(resultado.valor)) contadorDeServidorFora.registrarSucesso()
+                is Resultado.Erro -> contadorDeServidorFora.registrarFalha(resultado.erro, alvo)
             }
             return resultado
         }
@@ -371,7 +374,7 @@ class SyncEngine(
                 // Resposta sem `id` é falha comum, como no gasto. DIVERGÊNCIA PROPOSITAL
                 // do iOS (que grava `synced` com `backendId` nulo): a viagem ficaria
                 // marcada como enviada e os dias dela nunca subiriam, sem aviso.
-                val resultado = chamar {
+                val resultado = chamar(AlvoDoEnvio.Item(ciclo.id)) {
                     api.postCiclo(pedido).also { if (it.id == null) throw RespostaSemId("Resposta do servidor sem id da viagem") }
                 }
                 when (resultado) {
@@ -390,7 +393,7 @@ class SyncEngine(
                     is Resultado.Erro -> {
                         val erro = resultado.erro
                         if (!mesmoUsuario()) break
-                        if (ehAssinaturaNecessaria(erro)) {
+                        if (classificar(erro) == ClasseDoErro.AssinaturaNecessaria) {
                             // Sem assinatura: espera na fila (sem backoff, sem descarte, sem
                             // logout). Dias e gastos esperam o `backendId` da viagem.
                             aguardandoAssinatura += ciclo.id
@@ -420,7 +423,7 @@ class SyncEngine(
                 moeda = ciclo.moeda,
             )
             if (!mesmoUsuario()) return
-            when (val resultado = chamar { api.putCiclo(backendId, pedido) }) {
+            when (val resultado = chamar(AlvoDoEnvio.Item(ciclo.id)) { api.putCiclo(backendId, pedido) }) {
                 is Resultado.Ok -> {
                     if (!mesmoUsuario()) return
                     val resposta = resultado.valor
@@ -506,7 +509,8 @@ class SyncEngine(
             val envios = dias.map { EnvioDeDia(it) }
             val pedidos = dias.map { DiaLoteRequest.de(it.clientId, it.data) }
             if (!mesmoUsuario()) return
-            when (val resultado = chamar { api.postDiasLote(cicloBackendId, pedidos) }) {
+            val alvo = AlvoDoEnvio.LoteDias(cicloBackendId, envios.map { it.id })
+            when (val resultado = chamar(alvo) { api.postDiasLote(cicloBackendId, pedidos) }) {
                 is Resultado.Ok -> {
                     if (!mesmoUsuario()) return
                     val porClientId = resultado.valor.filter { it.clientId != null }.associateBy { it.clientId }
@@ -544,7 +548,7 @@ class SyncEngine(
                         }
                         return
                     }
-                    if (ehNaoEncontradoDaApi(erro)) {
+                    if (classificar(erro) == ClasseDoErro.NaoEncontrado) {
                         // A viagem foi apagada em outro aparelho: os dias do lote (com os
                         // gastos) saem do aparelho, sem outra requisição.
                         envios.forEach { descartarDia(it.id, "syncDias-404") }
@@ -586,7 +590,7 @@ class SyncEngine(
                 val gasto = item.gasto
                 val foto = FotoGasto(gasto)
                 if (!mesmoUsuario()) break
-                val resultado = chamar {
+                val resultado = chamar(AlvoDoEnvio.Item(gasto.id)) {
                     val backendId = gasto.backendId
                     if (backendId != null) {
                         api.putGasto(
@@ -626,7 +630,7 @@ class SyncEngine(
                             gravarGasto(gasto.id, "syncGastos-limite") { it.com(EstadoSync.aguardandoLimite(it.estadoSync, agora)) }
                             break
                         }
-                        if (ehNaoEncontradoDaApi(erro)) {
+                        if (classificar(erro) == ClasseDoErro.NaoEncontrado) {
                             // O dia (POST) ou o gasto (PUT) foi apagado em outro aparelho.
                             descartarGasto(gasto.id, "syncGastos-404")
                         } else {
@@ -648,13 +652,25 @@ class SyncEngine(
                 if (deveParar) break
                 val gasto = item.gasto
                 val backendId = gasto.backendId ?: continue
-                val resultado = chamar { envioDeComprovante.sincronizar(gasto, backendId, FotoGasto(gasto), this) }
+                val resultado = chamar(AlvoDoEnvio.Item(gasto.id), houveRequisicao = { it }) {
+                    envioDeComprovante.sincronizar(gasto, backendId, FotoGasto(gasto), this)
+                }
                 if (resultado is Resultado.Erro) {
                     val erro = resultado.erro
                     if (!mesmoUsuario()) break
                     if (deveEsperarSemFalhar(erro)) {
                         gravarGasto(gasto.id, "syncComprovantes-limite") { it.com(EstadoSync.aguardandoLimite(it.estadoSync, agora)) }
                         break
+                    }
+                    if (erro is NotaIndisponivelAgora) {
+                        // Keystore ocupado: a nota pode estar boa. Espera 60 s sem contar
+                        // tentativa e sem erro (o `aguardandoDesbloqueio` do iPhone), e a
+                        // rodada segue com os outros gastos.
+                        gravarGasto(gasto.id, "syncComprovantes-indisponivel") {
+                            it.com(EstadoSync.aguardandoLimite(it.estadoSync, agora))
+                        }
+                        registrar("syncComprovantes: nota indisponível agora, espera 60 s")
+                        continue
                     }
                     gravarGasto(gasto.id, "syncComprovantes-catch") { it.com(falha(it.estadoSync, mensagem(erro))) }
                 }
@@ -688,7 +704,7 @@ class SyncEngine(
                         gravarGasto(id, "syncDeletions-gasto-id") { it.copy(backendId = novoId) }
                     }
                     ?: continue
-                if (!apagarNoServidor({ api.deleteGasto(backendId) }, marcar)) break
+                if (!apagarNoServidor(AlvoDoEnvio.Item(id), { api.deleteGasto(backendId) }, marcar)) break
             }
 
             val diasApagados = diaDao.listarApagadosNaoConcluidos(userId)
@@ -705,7 +721,7 @@ class SyncEngine(
                         gravarDia(id, "syncDeletions-dia-id") { it.copy(backendId = novoId) }
                     }
                     ?: continue
-                if (!apagarNoServidor({ api.deleteDia(backendId) }, marcar)) break
+                if (!apagarNoServidor(AlvoDoEnvio.Item(id), { api.deleteDia(backendId) }, marcar)) break
             }
 
             val ciclos = cicloDao.listarApagadasParaEnviar(userId).filter { deveTentar(it.proximaTentativaEm) }
@@ -721,7 +737,7 @@ class SyncEngine(
                         gravarCiclo(id, "syncDeletions-viagem-id") { it.copy(backendId = novoId) }
                     }
                     ?: continue
-                if (!apagarNoServidor({ api.deleteCiclo(backendId) }, marcar)) break
+                if (!apagarNoServidor(AlvoDoEnvio.Item(id), { api.deleteCiclo(backendId) }, marcar)) break
             }
 
             // DIVERGÊNCIA PROPOSITAL do iOS (que encerra mesmo depois da troca):
@@ -736,9 +752,9 @@ class SyncEngine(
          * como sucesso (o item já não está lá). Devolve `false` se o usuário
          * trocou (o laço para sem marcar nada).
          */
-        private suspend fun apagarNoServidor(chamada: suspend () -> Unit, marcar: MarcarEstado): Boolean {
+        private suspend fun apagarNoServidor(alvo: AlvoDoEnvio, chamada: suspend () -> Unit, marcar: MarcarEstado): Boolean {
             if (!mesmoUsuario()) return false
-            val resultado = chamar { chamada() }
+            val resultado = chamar(alvo) { chamada() }
             if (resultado is Resultado.Erro) {
                 val erro = resultado.erro
                 if (!mesmoUsuario()) return false
@@ -746,7 +762,7 @@ class SyncEngine(
                     marcar("syncDeletions-limite") { EstadoSync.aguardandoLimite(it, agora) }
                     return true
                 }
-                if (!ehNaoEncontradoDaApi(erro)) {
+                if (classificar(erro) != ClasseDoErro.NaoEncontrado) {
                     val texto = mensagem(erro)
                     marcar("syncDeletions-catch") { falha(it, texto) }
                     return true
@@ -817,7 +833,7 @@ class SyncEngine(
             val diaBackendId = item.diaBackendId
             if (!gasto.podeTerSidoCriadoNoServidor || diaBackendId == null) return Recuperacao.NaoExiste
             val pedido = pedidoDeCriacao(gasto, diaBackendId)
-            return recuperar("Resposta do servidor sem id do gasto") { api.postGasto(pedido).id }
+            return recuperar(AlvoDoEnvio.Item(gasto.id), "Resposta do servidor sem id do gasto") { api.postGasto(pedido).id }
         }
 
         /**
@@ -831,7 +847,7 @@ class SyncEngine(
             val cicloBackendId = item.cicloBackendId
             if (!dia.podeTerSidoCriadoNoServidor || cicloBackendId == null) return Recuperacao.NaoExiste
             val pedido = listOf(DiaLoteRequest.de(dia.clientId, dia.data))
-            return recuperar(ERRO_DIA_AUSENTE) {
+            return recuperar(AlvoDoEnvio.Item(dia.id), ERRO_DIA_AUSENTE) {
                 api.postDiasLote(cicloBackendId, pedido).firstOrNull { it.clientId == dia.clientId }?.id
             }
         }
@@ -839,24 +855,28 @@ class SyncEngine(
         private suspend fun recuperarBackendId(ciclo: CicloSoftex): Recuperacao {
             if (!ciclo.podeTerSidoCriadoNoServidor) return Recuperacao.NaoExiste
             val pedido = pedidoDeCriacao(ciclo)
-            return recuperar("Resposta do servidor sem id da viagem") { api.postCiclo(pedido).id }
+            return recuperar(AlvoDoEnvio.Item(ciclo.id), "Resposta do servidor sem id da viagem") { api.postCiclo(pedido).id }
         }
 
-        private suspend fun recuperar(semId: String, post: suspend () -> Long?): Recuperacao {
+        /** O POST de recuperação conta no freio com o mesmo [alvo] do `DELETE` que vem depois. */
+        private suspend fun recuperar(alvo: AlvoDoEnvio, semId: String, post: suspend () -> Long?): Recuperacao {
             if (!mesmoUsuario()) return Recuperacao.UsuarioTrocou
-            val resultado = chamar { post() }
+            val resultado = chamar(alvo) { post() }
             if (!mesmoUsuario()) return Recuperacao.UsuarioTrocou
             return when (resultado) {
                 is Resultado.Ok -> resultado.valor?.let { Recuperacao.Encontrado(it) } ?: Recuperacao.Falhou(semId)
-                is Resultado.Erro -> classificar(resultado.erro)
+                is Resultado.Erro -> recuperacaoDoErro(resultado.erro)
             }
         }
 
         /** 404 da API (o pai não existe lá) e 403 de assinatura (o `client_id` não existe lá): não existe. */
-        private fun classificar(erro: Exception): Recuperacao = when {
-            ehNaoEncontradoDaApi(erro) || ehAssinaturaNecessaria(erro) -> Recuperacao.NaoExiste
-            deveEsperarSemFalhar(erro) -> Recuperacao.AguardandoLimite
-            else -> Recuperacao.Falhou(mensagem(erro))
+        private fun recuperacaoDoErro(erro: Exception): Recuperacao = when (val classe = classificar(erro)) {
+            ClasseDoErro.NaoEncontrado, ClasseDoErro.AssinaturaNecessaria -> Recuperacao.NaoExiste
+            ClasseDoErro.LimitePorMinuto -> {
+                limiteAtingido = true
+                Recuperacao.AguardandoLimite
+            }
+            is ClasseDoErro.Falha -> Recuperacao.Falhou(classe.mensagem)
         }
 
         // endregion
@@ -918,22 +938,6 @@ class SyncEngine(
         /** `syncError` do dia que não voltou na resposta do lote. */
         const val ERRO_DIA_AUSENTE = "Falha ao sincronizar dia"
 
-        /** 404 **da API** (corpo com `request_id`): o item ou o pai foi apagado em outro aparelho.
-         *  404 sem `request_id` (`"-"`, rota inexistente) é falha comum. */
-        fun ehNaoEncontradoDaApi(erro: Throwable): Boolean =
-            erro is APIError.ServerError && erro.statusCode == 404 && erro.requestId != "-"
-
-        /** 429 do limite por minuto; o `daily_ai_limit` fica de fora (segue como falha). */
-        fun ehLimitePorMinuto(erro: Throwable): Boolean =
-            erro is APIError.ServerError && erro.statusCode == 429 && !erro.limiteDiarioIA
-
-        /** Falha de transporte (`IOException`, inclusive timeout) ou 5xx: conta no freio do servidor fora. */
-        private fun ehFalhaDeTransporteOuServidor(erro: Throwable): Boolean =
-            erro is IOException || (erro is APIError.ServerError && erro.statusCode in 500..599)
-
-        /** 403 `subscription_required` no erro tipado (só o POST da viagem trata como espera). */
-        private fun ehAssinaturaNecessaria(erro: Throwable): Boolean = erro is APIError && erro.assinaturaNecessaria
-
         /**
          * O POST de criação da viagem, o mesmo no envio e na recuperação do id
          * (T7): pedidos idênticos fazem o `client_id` deduplicar sempre. Título
@@ -965,6 +969,6 @@ class SyncEngine(
             gasto.comprovanteParaRemover || gasto.comprovanteDataCriptografado != null
 
         /** O texto do erro que vai no `syncError` (o `localizedDescription` do iOS). */
-        private fun mensagem(erro: Throwable): String = erro.message ?: erro.javaClass.simpleName
+        private fun mensagem(erro: Throwable): String = PoliticaDeReenvio.mensagem(erro)
     }
 }

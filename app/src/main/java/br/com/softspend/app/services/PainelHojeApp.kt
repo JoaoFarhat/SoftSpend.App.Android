@@ -52,6 +52,7 @@ object PainelHojeApp {
             cicloId = escolhida.id,
             cidade = escolhida.titulo,
             diaria = resumo.diaria,
+            total = resumo.total,
             dias = resumo.dias.map { DiaPainel(it.data, it.gasto) },
         )
     }

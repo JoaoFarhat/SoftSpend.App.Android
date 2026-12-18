@@ -3,12 +3,15 @@ package br.com.softspend.app.viewmodels
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import br.com.softspend.app.models.ERRO_LER_DADOS
 import br.com.softspend.app.models.FormularioViagem
+import br.com.softspend.app.models.MensagemDeErro
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.intervaloViagem
 import br.com.softspend.app.services.EncurtarViagem
 import br.com.softspend.app.services.ErroSemEspaco
 import br.com.softspend.app.services.LimiteTexto
+import br.com.softspend.app.services.MoedaNaTela
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.Repositorio
 import java.math.BigDecimal
@@ -39,6 +42,8 @@ data class EstadoNovaViagem(
     val gastosEmRisco: Int = 0,
     /** Salvou: a tela fecha. */
     val concluido: Boolean = false,
+    /** Falha ao ler a viagem no banco: o diálogo de erro comum. */
+    val erro: MensagemDeErro? = null,
 )
 
 /**
@@ -78,19 +83,21 @@ class NovaViagemViewModel(
         val id = cicloId
         if (id != null) {
             viewModelScope.launch {
-                repositorio.observarViagem(id).collect { atual ->
-                    viagem = atual
-                    if (atual == null) return@collect
-                    if (_estado.value.formulario == null) {
-                        mudarFormulario(formularioDaViagem(atual), limparErro = false)
+                repositorio.observarViagem(id)
+                    .capturarErroDeLeitura { _estado.update { it.copy(erro = ERRO_LER_DADOS) } }
+                    .collect { atual ->
+                        viagem = atual
+                        if (atual == null) return@collect
+                        if (_estado.value.formulario == null) {
+                            mudarFormulario(formularioDaViagem(atual), limparErro = false)
+                        }
+                        // Viagem sincronizada sem dias locais: pede os dias ao servidor,
+                        // que salvar exige para editar sem corromper a viagem.
+                        if (!pediuDias && atual.backendId != null && atual.dias.isEmpty()) {
+                            pediuDias = true
+                            pedirDias(id)
+                        }
                     }
-                    // Viagem sincronizada sem dias locais: pede os dias ao servidor,
-                    // que salvar exige para editar sem corromper a viagem.
-                    if (!pediuDias && atual.backendId != null && atual.dias.isEmpty()) {
-                        pediuDias = true
-                        pedirDias(id)
-                    }
-                }
             }
         } else {
             carregarSugestao()
@@ -104,6 +111,9 @@ class NovaViagemViewModel(
     fun mudarVolta(data: LocalDate) = editar { it.mudarVolta(data) }
     fun editarTotal(texto: String) = editar { it.editarTotal(texto) }
     fun editarDiaria(texto: String) = editar { it.editarDiaria(texto) }
+
+    /** "Moeda da viagem": a que vem marcada ao lançar um gasto (padrão Real). */
+    fun escolherMoeda(codigo: String) = editar { it.escolherMoeda(codigo) }
 
     /**
      * "Usar" da sugestão: passa pela mesma edição da diária digitada (mudar as
@@ -180,6 +190,10 @@ class NovaViagemViewModel(
         _estado.update { it.copy(gastosEmRisco = 0) }
     }
 
+    fun erroLido() {
+        _estado.update { it.copy(erro = null) }
+    }
+
     private fun gravar(form: FormularioViagem) {
         val total: BigDecimal = form.total ?: return
         val titulo = form.destino.trim()
@@ -207,9 +221,9 @@ class NovaViagemViewModel(
         viewModelScope.launch {
             try {
                 if (id != null) {
-                    repositorio.editarViagem(id, titulo, form.ida, form.volta, total)
+                    repositorio.editarViagem(id, titulo, form.ida, form.volta, total, form.moeda)
                 } else {
-                    repositorio.criarViagem(titulo, form.ida, form.volta, total)
+                    repositorio.criarViagem(titulo, form.ida, form.volta, total, form.moeda)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -302,6 +316,7 @@ class NovaViagemViewModel(
         return FormularioViagem.novo(
             ida = ida, volta = volta, hoje = hoje, total = v.valorTotal, destino = v.titulo,
             datasOriginais = ida to volta,
+            moeda = v.moeda,
         )
     }
 
@@ -314,10 +329,11 @@ class NovaViagemViewModel(
         salvo[K_ULTIMO] = f.ultimoEditado?.name
         salvo[K_IDA_ORIGINAL] = f.idaOriginal?.toEpochDay()
         salvo[K_VOLTA_ORIGINAL] = f.voltaOriginal?.toEpochDay()
+        salvo[K_MOEDA] = f.moeda
     }
 
     private fun limparSalvo() {
-        for (k in listOf(K_DESTINO, K_IDA, K_VOLTA, K_TOTAL, K_DIARIA, K_ULTIMO, K_IDA_ORIGINAL, K_VOLTA_ORIGINAL, K_SUGESTAO_USADA)) {
+        for (k in listOf(K_DESTINO, K_IDA, K_VOLTA, K_TOTAL, K_DIARIA, K_ULTIMO, K_IDA_ORIGINAL, K_VOLTA_ORIGINAL, K_MOEDA, K_SUGESTAO_USADA)) {
             salvo.remove<Any>(k)
         }
     }
@@ -336,6 +352,7 @@ class NovaViagemViewModel(
             hoje = hoje,
             idaOriginal = salvo.get<Long>(K_IDA_ORIGINAL)?.let { LocalDate.ofEpochDay(it) },
             voltaOriginal = salvo.get<Long>(K_VOLTA_ORIGINAL)?.let { LocalDate.ofEpochDay(it) },
+            moeda = MoedaNaTela.codigoValido(salvo.get<String>(K_MOEDA)),
         )
     }
 
@@ -354,6 +371,7 @@ class NovaViagemViewModel(
         private const val K_ULTIMO = "form_ultimo"
         private const val K_IDA_ORIGINAL = "form_ida_original"
         private const val K_VOLTA_ORIGINAL = "form_volta_original"
+        private const val K_MOEDA = "form_moeda"
         private const val K_SUGESTAO_USADA = "sugestao_diaria_usada"
     }
 }

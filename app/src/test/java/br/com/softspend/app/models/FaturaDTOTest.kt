@@ -42,6 +42,17 @@ class FaturaDTOTest {
         }
     }
 
+    @Test fun textosForaDoFormatoNaoSaoDatasDaFatura() {
+        for (texto in listOf("", "hoje", "+026-07-21", "2026-02-29", " 2026-07-21")) {
+            try {
+                jsonDaAPI.decodeFromString(FaturaLida.serializer(), """{"vencimento":"$texto"}""")
+                fail("devia recusar a data fora do formato: '$texto'")
+            } catch (e: SerializationException) {
+                // o DecodingError do iOS
+            }
+        }
+    }
+
     @Test fun valoresSaoBigDecimalSemPerderCasas() {
         val json = """{"total_fatura":730.10,"diferenca":"0.1","compras":[{"indice":0,"data":"2026-07-21","descricao":"X","valor":0.1}]}"""
         val lida = jsonDaAPI.decodeFromString(FaturaLida.serializer(), json)

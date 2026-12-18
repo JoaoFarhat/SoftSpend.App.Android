@@ -95,7 +95,12 @@ interface FilaDeComprasAguardandoViagem {
     /** Itens do usuário, na ordem da fila (quem mostra ordena por `recebidaEm`). */
     fun ler(userId: String): List<CompraAguardandoViagem>
 
-    /** O [id] ainda está na fila? */
+    /**
+     * O [id] ainda está na fila? Arquivo ausente devolve `false`; JSON
+     * corrompido vai para a quarentena e devolve `false`. Arquivo que existe
+     * mas não lê lança — quem chama avisa em vez de tratar a compra como se
+     * já tivesse saído da fila.
+     */
     fun contem(id: UUID): Boolean
 
     /** Tira o item da fila e devolve se saiu de verdade. */
@@ -111,8 +116,9 @@ interface FilaDeComprasAguardandoViagem {
  *   `<nome>.corrompido-<data>-<uuid>` ([QuarentenaArquivo], poda nas 5 mais
  *   novas) e lê como lista vazia — sobrescrever direto perderia os itens de
  *   todos os usuários.
- * - Arquivo que existe mas não lê (permissão, I/O) faz [adicionar]/[remover]
- *   abortarem: ler como vazio deixaria a gravação apagar a fila inteira.
+ * - Arquivo que existe mas não lê (permissão, I/O) faz [contem] lançar e
+ *   [adicionar]/[remover] abortarem: ler como vazio deixaria a gravação
+ *   apagar a fila inteira.
  * - Toda leitura e gravação passa por [trava]: [adicionar]/[remover] leem e
  *   regravam o arquivo inteiro e, sem serializar, duas escritas juntas
  *   perderiam itens.
@@ -146,11 +152,13 @@ class ComprasAguardandoViagem(
     /**
      * O [id] ainda está na fila? Conferido antes do "Lançar" gravar: a lista
      * da folha é uma cópia e um toque duplo lançaria a mesma compra duas
-     * vezes. Falha na leitura devolve `false` — o `lancar` vira no-op em vez
-     * de criar um gasto sem conseguir tirar o item da fila.
+     * vezes. Arquivo ausente (ou corrompido, movido para a quarentena)
+     * devolve `false`; arquivo que existe mas não lê **lança** — engolir a
+     * falha faria o `lancar` sair calado, como se a compra já tivesse saído
+     * da fila.
      */
     override fun contem(id: UUID): Boolean = synchronized(trava) {
-        runCatching { todasTrancado() }.getOrDefault(emptyList()).any { it.id == id }
+        todasTrancado().any { it.id == id }
     }
 
     /** Guarda a compra e **lança** quando a gravação falha — quem chama (a

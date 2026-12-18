@@ -18,9 +18,10 @@ O 401 que sobrar depois da renovação **não** entra na fila de reenvio: é ses
 
 - Cada item guarda `tentativas` e `proximaTentativaEm`. O `sync` só tenta o item se `forcar`, ou `proximaTentativaEm` vazio,
   ou já passou (`deveTentar`).
-- Falha (`marcarFalha`): `tentativas += 1`. A espera-base é `60 s × min(2^tentativas, 60)` e o item agenda
+- Falha (`marcarFalha`): `tentativas += 1`. A espera-base é `60 s × 2^tentativas` e o item agenda
   `proximaTentativaEm = agora + min(base × (1 + s), 3600 s)`, com `s` entre 0 e 0,2 (acréscimo de até 20%). O teto de
-  3600 s é aplicado depois do sorteio; por isso, da 6ª falha em diante a espera é sempre 3600 s.
+  3600 s é aplicado depois do sorteio; por isso, da 6ª falha em diante a espera é sempre 3600 s. A conta fica em
+  `PoliticaDeReenvio.espera` (`services/PoliticaDeReenvio.kt`, a mesma do iPhone); `EstadoSync.backoff` a chama.
 
 | Falha nº | Espera-base | Espera com o sorteio |
 |---|---|---|
@@ -63,10 +64,12 @@ caso "mudou durante o envio" volta o item a pendente com `tentativas = 0` (`docs
 | 429 por minuto | limite de pedidos | espera fixa de 60 s, sem falha e sem `tentativas`; **freia o `sync` inteiro** (nenhuma chamada depois, nem com `forcar`) | não |
 | 429 `daily_ai_limit` | cota diária de leitura por IA | falha comum (não é do sync de gastos) | sim |
 | 5xx (500, 502, 503, 504) | servidor com problema | falha comum: backoff (§2) e conta no freio de servidor fora abaixo | sim |
+| Nota indisponível agora (`NotaIndisponivelAgora`, Keystore ocupado; não é resposta do servidor) | a nota pode estar boa, o cofre não respondeu | espera fixa de 60 s a partir do início do `sync`, `pending`, sem erro na tela; **não** freia a rodada. "Não abre" (`ERRO_NOTA_NAO_ABRE`) continua falha comum | não |
 
 **Freio por falhas em série (P3):** dentro de um mesmo `sync`, o motor conta as falhas seguidas de transporte
-(`IOException`, inclusive timeout) ou 5xx. Sucesso de qualquer item zera a conta; 4xx e os demais erros não contam nem
-zeram; um lote de dias que falha inteiro conta 1. Na 3ª seguida a rodada é interrompida como no 429: os itens já tentados
+(`IOException`, inclusive timeout) ou 5xx **em itens diferentes** (`PoliticaDeReenvio.ContadorDeServidorFora`). O mesmo
+item falhando de novo (o POST de recuperação do id e o `DELETE` dele, ou a passada forçada seguinte) não soma. Sucesso de
+qualquer item zera a conta; 4xx e os demais erros não contam nem zeram; um lote de dias que falha inteiro conta 1. Na 3ª seguida a rodada é interrompida como no 429: os itens já tentados
 que falharam ficam com o backoff normal e os ainda não tentados ficam como estavam, sem `tentativas` nem
 `proximaTentativaEm` novos. O próximo gatilho (rede voltar, abrir o app, edição) começa outra rodada.
 
@@ -190,6 +193,10 @@ entre as duas tabelas é defeito de um dos lados; abaixo, o que bate e o que nã
   chave do Keystore não depende da tela destravada (explicado em `network/APIError.kt`); qualquer falha de leitura do cofre já
   é `LoginIlegivel`. O `PoliticaDeReenvio.kt` daqui não ganha `tokenTrancado`.
 - **Tipo do erro de transporte:** `URLError` no iPhone, `IOException` aqui. Mesmo papel.
+
+**Situação depois da T1:** os três itens acima foram resolvidos no Android (`services/PoliticaDeReenvio.kt`, freio por
+item no `SyncEngine`, nota indisponível esperando 60 s; testes em `PoliticaDeReenvioTest.kt`). As tabelas do §9.1
+continuam valendo.
 
 ### 9.4 Tarefa gerada (a escrita completa está na nota do projeto)
 

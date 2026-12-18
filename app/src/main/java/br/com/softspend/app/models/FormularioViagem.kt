@@ -1,6 +1,7 @@
 package br.com.softspend.app.models
 
 import br.com.softspend.app.services.LimiteValor
+import br.com.softspend.app.services.MoedaNaTela
 import br.com.softspend.app.tema.formatarValorSemSimbolo
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -11,6 +12,9 @@ import java.time.temporal.ChronoUnit
 // §7.3). Lógica pura, sem Android: datas de calendário em [LocalDate],
 // dinheiro em [BigDecimal].
 
+/** Teto do campo digitado, como o da cotação: texto colado enorme não vira conta pesada. */
+private const val MAX_CARACTERES_VALOR = 14
+
 /**
  * Lê um valor em reais digitado em pt-BR ("2.700,00", "R$ 1.183", "450"),
  * independente do idioma do aparelho. Aceita também o ponto decimal do
@@ -19,7 +23,7 @@ import java.time.temporal.ChronoUnit
  */
 fun lerValorDigitado(texto: String): BigDecimal? {
     var s = texto.replace("R$", "").filter { !it.isWhitespace() }
-    if (s.isEmpty()) return null
+    if (s.isEmpty() || s.length > MAX_CARACTERES_VALOR) return null
     val pontos = s.count { it == '.' }
     if (s.contains(',')) {
         s = s.replace(".", "").replace(",", ".")
@@ -64,6 +68,12 @@ data class FormularioViagem(
      */
     val idaOriginal: LocalDate? = null,
     val voltaOriginal: LocalDate? = null,
+    /**
+     * "Moeda da viagem" (ISO 4217, padrão Real): só a moeda que vem marcada ao
+     * lançar um gasto. Total e diária seguem em reais; trocar não mexe nos
+     * gastos já lançados.
+     */
+    val moeda: String = MoedaNaTela.REAL,
 ) {
     enum class Campo { TOTAL, DIARIA }
 
@@ -157,6 +167,9 @@ data class FormularioViagem(
 
     fun mudarVolta(data: LocalDate): FormularioViagem = copy(volta = data).datasMudaram()
 
+    /** Escolhe a moeda da viagem; código fora da lista vira Real. */
+    fun escolherMoeda(codigo: String): FormularioViagem = copy(moeda = MoedaNaTela.codigoValido(codigo))
+
     /** Reescreve os dois campos no formato "2.700,00" (ao sair do campo). */
     fun formatarCampos(): FormularioViagem = copy(
         totalTexto = total?.let { formatarValorSemSimbolo(it) } ?: totalTexto,
@@ -203,8 +216,9 @@ data class FormularioViagem(
 
         private val CENTAVO = BigDecimal("0.01")
 
-        /** Só algarismos, vírgula e ponto (o que o teclado decimal digita ou se cola). */
-        private fun limpar(texto: String): String = texto.filter { it in '0'..'9' || it == ',' || it == '.' }
+        /** Só algarismos, vírgula e ponto (o que o teclado decimal digita ou se cola), até o teto do campo. */
+        private fun limpar(texto: String): String =
+            texto.filter { it in '0'..'9' || it == ',' || it == '.' }.take(MAX_CARACTERES_VALOR)
 
         /**
          * O `init` do iOS: com [total] (editar viagem), começa pelo total e
@@ -217,10 +231,12 @@ data class FormularioViagem(
             total: BigDecimal? = null,
             destino: String = "",
             datasOriginais: Pair<LocalDate, LocalDate>? = null,
+            moeda: String = MoedaNaTela.REAL,
         ): FormularioViagem {
             val base = FormularioViagem(
                 destino = destino, ida = ida, volta = volta, hoje = hoje,
                 idaOriginal = datasOriginais?.first, voltaOriginal = datasOriginais?.second,
+                moeda = MoedaNaTela.codigoValido(moeda),
             )
             if (total == null || total.signum() <= 0) return base
             return base.copy(

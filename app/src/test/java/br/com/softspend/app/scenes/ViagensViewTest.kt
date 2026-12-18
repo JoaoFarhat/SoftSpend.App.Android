@@ -1,7 +1,10 @@
 package br.com.softspend.app.scenes
 
+import android.database.sqlite.SQLiteException
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasClickAction
@@ -13,8 +16,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import br.com.softspend.app.models.Viagem
+import br.com.softspend.app.services.AcessoAssinatura
+import br.com.softspend.app.services.AcessoSemPlanos
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.RelogioDoDia
+import br.com.softspend.app.services.Repositorio
 import br.com.softspend.app.services.viagemDeTeste
 import br.com.softspend.app.tema.SoftSpendTema
 import br.com.softspend.app.viewmodels.ViagensViewModel
@@ -22,6 +29,11 @@ import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -45,18 +57,40 @@ class ViagensViewTest {
 
     private fun d(n: Int) = LocalDate.of(2026, 7, n)
 
-    private fun vm(repo: FakeRepositorioViagens): ViagensViewModel = ViagensViewModel(repo, relogio)
+    private fun vm(repo: Repositorio): ViagensViewModel = ViagensViewModel(repo, relogio)
 
-    private fun desenhar(vm: ViagensViewModel, fontScale: Float = 1f, irPara: (String) -> Unit = {}) {
+    /** Emite a viagem uma vez e quebra como o SQLite; a releitura volta ao repositório bom. */
+    private class RepositorioComViagensQuebradas(
+        private val base: Repositorio,
+        private val viagem: Viagem,
+    ) : Repositorio by base {
+        private var chamadas = 0
+
+        override fun observarViagens(): Flow<List<Viagem>> {
+            chamadas++
+            if (chamadas > 1) return base.observarViagens()
+            return flow {
+                emit(listOf(viagem))
+                throw SQLiteException("página corrompida")
+            }
+        }
+    }
+
+    private fun desenhar(
+        vm: ViagensViewModel,
+        fontScale: Float = 1f,
+        acesso: AcessoAssinatura = AcessoSemPlanos,
+        irPara: (String) -> Unit = {},
+    ) {
         regra.setContent {
             SoftSpendTema {
                 if (fontScale == 1f) {
-                    ViagensView(vm = vm, irPara = irPara)
+                    ViagensView(vm = vm, irPara = irPara, acesso = acesso)
                 } else {
                     CompositionLocalProvider(
                         LocalDensity provides Density(LocalDensity.current.density, fontScale),
                     ) {
-                        ViagensView(vm = vm, irPara = irPara)
+                        ViagensView(vm = vm, irPara = irPara, acesso = acesso)
                     }
                 }
             }
@@ -64,10 +98,71 @@ class ViagensViewTest {
         regra.waitForIdle()
     }
 
+    /** "Comparar" fica sempre visível (como no iPhone) e abre `comparar_viagens`. */
+    private fun compararApareceEAbre(viagens: List<br.com.softspend.app.models.Viagem>) {
+        val repo = FakeRepositorioViagens()
+        repo.viagens.value = viagens
+        var destino: String? = null
+        desenhar(vm(repo)) { destino = it }
+        regra.onNode(hasContentDescription("Comparar viagens")).assertIsDisplayed().performClick()
+        assertEquals("comparar_viagens", destino)
+    }
+
+    @Test fun compararApareceSemViagem() = compararApareceEAbre(emptyList())
+
+    @Test fun compararApareceComUmaViagem() =
+        compararApareceEAbre(listOf(viagemDeTeste(titulo = "Recife, PE", ida = d(1), volta = d(2))))
+
+    @Test fun compararApareceComDuasViagens() = compararApareceEAbre(
+        listOf(
+            viagemDeTeste(titulo = "Recife, PE", ida = d(1), volta = d(2)),
+            viagemDeTeste(titulo = "Natal, RN", ida = d(3), volta = d(4)),
+        ),
+    )
+
+    @Test fun compararSemAcessoNaoAbre() {
+        var destino: String? = null
+        val semAcesso = object : AcessoAssinatura {
+            override fun exigirAcesso() = false
+            override fun tratarErroDeAcesso(erro: Throwable) = false
+        }
+        desenhar(vm(FakeRepositorioViagens()), acesso = semAcesso) { destino = it }
+        regra.onNode(hasContentDescription("Comparar viagens")).performClick()
+        assertNull(destino)
+    }
+
+    private val indicadorDeProgresso = SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)
+
+    private fun afirmarSemRodinhaVisivel() {
+        val visiveis = regra.onAllNodes(indicadorDeProgresso).fetchSemanticsNodes().filter {
+            it.boundsInRoot.bottom >= 0f && it.boundsInRoot.right >= 0f
+        }
+        assertTrue("rodinha de carregamento visível: $visiveis", visiveis.isEmpty())
+    }
+
     @Test fun vazioMostraTextoEBotao() {
         desenhar(vm(FakeRepositorioViagens()))
         regra.onNodeWithText("Nenhuma viagem ainda").assertIsDisplayed()
         regra.onNodeWithText("Nova viagem").assertIsDisplayed()
+    }
+
+    @Test fun falhaDeLeituraMostraTentarDeNovoSemVazioOuDadosVelhos() {
+        val base = FakeRepositorioViagens()
+        val viagem = viagemDeTeste(titulo = "Agora, MT", ida = d(1), volta = d(10))
+        base.viagens.value = listOf(viagem)
+        desenhar(vm(RepositorioComViagensQuebradas(base, viagem)))
+
+        regra.onNodeWithText("Não foi possível ler suas viagens agora.").assertIsDisplayed()
+        regra.onNodeWithText("Tentar de novo").assertIsDisplayed()
+        regra.onNodeWithText("Nenhuma viagem ainda").assertDoesNotExist()
+        regra.onNodeWithText("Agora").assertDoesNotExist()
+        afirmarSemRodinhaVisivel()
+
+        regra.onNodeWithText("OK").performClick()
+        regra.onNodeWithText("Tentar de novo").performClick()
+        regra.waitForIdle()
+        regra.onNodeWithText("Agora").assertIsDisplayed()
+        regra.onNodeWithText("Não foi possível ler suas viagens agora.").assertDoesNotExist()
     }
 
     @Test fun secoesNaOrdemComEstados() {

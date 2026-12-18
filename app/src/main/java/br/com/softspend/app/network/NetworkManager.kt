@@ -252,7 +252,7 @@ class NetworkManager(
     private val dormir: suspend (Duration) -> Unit = { delay(it) },
     private val registrar: (String) -> Unit = { Log.i(TAG, it) },
     private val despachante: CoroutineDispatcher = Dispatchers.IO,
-) : RedefinicaoSenhaAPI, SyncApi, ListasAPI, ExportarAPI, ExtracaoAPI, FaturaApi {
+) : RedefinicaoSenhaAPI, SyncApi, ListasAPI, ExportarAPI, ExtracaoAPI, FaturaApi, CotacaoApi {
     private val baseUrl = baseUrl.trimEnd('/')
     private val refresher = TokenRefresher()
 
@@ -612,6 +612,19 @@ class NetworkManager(
             kotlinx.serialization.builtins.ListSerializer(DiaSoftexResponse.serializer()),
             executar(montarPedido("/ciclos/$cicloId/dias?skip=$skip&limit=$limit")),
         )
+
+    // endregion
+
+    // region Cotação sugerida (`CotacaoApi`, gasto em outra moeda)
+
+    /** `GET /cotacao/{moeda}`: cotação do Banco Central sugerida para o gasto
+     *  em outra moeda. Só aceita código ISO de 3 letras maiúsculas — nada que
+     *  venha de fora entra no caminho do endereço. */
+    override suspend fun cotacao(moeda: String): CotacaoSugerida {
+        require(CotacaoResponse.CODIGO_VALIDO.matches(moeda)) { "Código de moeda inválido" }
+        val resposta = decodificar(CotacaoResponse.serializer(), executar(montarPedido("/cotacao/$moeda")))
+        return resposta.sugestao(moeda) ?: throw CotacaoIlegivel()
+    }
 
     // endregion
 

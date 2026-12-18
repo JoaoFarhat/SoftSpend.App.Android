@@ -3,6 +3,7 @@ package br.com.softspend.app.viewmodels
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import br.com.softspend.app.models.DiaResumo
+import br.com.softspend.app.models.ERRO_LER_DADOS
 import br.com.softspend.app.models.EstadoViagem
 import br.com.softspend.app.models.Gasto
 import br.com.softspend.app.models.MensagemDeErro
@@ -21,6 +22,7 @@ import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -45,6 +47,8 @@ data class EstadoInicio(
     /** Barra do dia tocada; some sozinha depois de 4 s. */
     val diaTocado: DiaResumo? = null,
     val carregando: Boolean = true,
+    /** A leitura contínua do banco quebrou; a tela troca o conteúdo pelo "Tentar de novo". */
+    val leituraFalhou: Boolean = false,
     val erro: MensagemDeErro? = null,
     /** A fila "sem viagem" do usuário (§10.3), da mais recente à mais antiga. */
     val comprasFila: List<CompraAguardandoViagem> = emptyList(),
@@ -64,7 +68,7 @@ data class EstadoInicio(
  */
 class InicioViewModel(
     private val repositorio: Repositorio,
-    relogio: RelogioDoDia,
+    private val relogio: RelogioDoDia,
     /** A fila "sem viagem" (§10.1); `null` nos testes que não a usam. */
     private val fila: FilaDeComprasAguardandoViagem? = null,
     /** O usuário logado (`AuthService.usuarioAtual?.id`); sem usuário, a fila lê como vazia. */
@@ -86,16 +90,50 @@ class InicioViewModel(
     /** Serializa reler+publicar a fila para uma releitura antiga não pisar numa nova. */
     private val travaDaFila = Mutex()
 
-    private var escondeDiaTocado: kotlinx.coroutines.Job? = null
+    private var escondeDiaTocado: Job? = null
+    private var leitura: Job? = null
 
     init {
-        viewModelScope.launch { repositorio.atualizar() }
         viewModelScope.launch {
+            try {
+                repositorio.atualizar()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _estado.update { it.copy(erro = e.paraErro()) }
+            }
+        }
+        coletarViagemDoInicio()
+        recarregarFila()
+    }
+
+    /** Depois de uma falha de leitura do banco, abandona a coleta antiga e tenta de novo. */
+    fun tentarLerDeNovo() {
+        coletarViagemDoInicio()
+    }
+
+    /**
+     * A coleta contínua fica num [Job]: quando o fluxo do Room quebra, ele
+     * termina; o "Tentar de novo" cancela o que sobrou e cria outra coleta.
+     */
+    private fun coletarViagemDoInicio() {
+        leitura?.cancel()
+        _estado.update { it.copy(leituraFalhou = false) }
+        leitura = viewModelScope.launch {
             combine(
                 repositorio.observarViagemDoInicio(relogio.hoje),
                 relogio.hoje,
                 repositorio.estadoDaLeitura,
             ) { viagem, hoje, leitura -> Triple(viagem, hoje, leitura) }
+                .capturarErroDeLeitura {
+                    _estado.update { atual ->
+                        atual.copy(
+                            erro = ERRO_LER_DADOS,
+                            leituraFalhou = true,
+                            carregando = false,
+                        )
+                    }
+                }
                 .collect { (viagem, hoje, leitura) ->
                     val resumo = viagem?.let { ResumoViagem(it, hoje) }
                     _estado.update { atual ->
@@ -113,7 +151,6 @@ class InicioViewModel(
                     }
                 }
         }
-        recarregarFila()
     }
 
     /**
@@ -165,7 +202,7 @@ class InicioViewModel(
                     it.copy(
                         destinosCompras = emptyMap(),
                         filaAberta = false,
-                        erro = ERRO_AO_LER_VIAGENS,
+                        erro = ERRO_LER_DADOS,
                     )
                 }
             }
@@ -240,9 +277,16 @@ class InicioViewModel(
 
     /** Puxar para atualizar: `sync(forcar = true)` e a releitura do servidor; sem internet não mostra erro. */
     fun puxarParaAtualizar() {
+        if (_estado.value.leituraFalhou) tentarLerDeNovo()
         viewModelScope.launch {
-            sincronizar()
-            repositorio.atualizar(forcar = true)
+            try {
+                sincronizar()
+                repositorio.atualizar(forcar = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _estado.update { it.copy(erro = e.paraErro()) }
+            }
         }
     }
 
@@ -264,10 +308,6 @@ class InicioViewModel(
     }
 
     companion object {
-        val ERRO_AO_LER_VIAGENS = MensagemDeErro(
-            titulo = "Não deu certo",
-            mensagem = "Não foi possível ler suas viagens agora. Tente de novo.",
-        )
         val ERRO_AO_DESCARTAR = MensagemDeErro(
             titulo = "Não deu certo",
             mensagem = "Não foi possível descartar esta compra. Tente de novo.",

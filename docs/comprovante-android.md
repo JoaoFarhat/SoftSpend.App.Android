@@ -96,8 +96,9 @@ sealed class ErroDeComprovante : Exception()        // FalhaAoProteger (não gra
 **Os três jeitos de a nota não abrir** (o iOS tem dois, mais o `keyNotAvailable`, que aqui não existe):
 - `NaoAbre`: arquivo cortado, tag errada, chave sumiu, ou ponteiro sem arquivo. Segue a regra do iOS: não há o que enviar
   nem apagar; o motor marca `erroNotaNaoAbre` com backoff e a tela oferece "Descartar nota" (§8.4).
-- `Indisponivel` (Keystore ocupado agora, por exemplo logo após o boot): **não** é "não abre". No envio vira falha comum com
-  backoff (a exceção sobe para o motor, §6); na tela, "A nota não está disponível agora. Tente de novo em instantes." **sem**
+- `Indisponivel` (Keystore ocupado agora, por exemplo logo após o boot): **não** é "não abre". No envio, a exceção sobe para o
+  motor (§6), que espera 60 s sem contar tentativa e sem erro e segue a rodada (desde a T1 de 16/12, igual ao
+  `aguardandoDesbloqueio` do iPhone; `docs/tratamento-erros-rede.md` §4); na tela do detalhe, "A nota não está disponível agora. Tente de novo em instantes." **sem**
   o botão "Descartar nota" (descartar uma nota boa por um soluço do Keystore é perda de dado).
 - `FalhaAoProteger` na gravação: o gasto **não** é salvo com a nota; a tela avisa e o formulário fica como está
   ("Não foi possível proteger o comprovante neste aparelho. Tente de novo ou lance sem foto.").

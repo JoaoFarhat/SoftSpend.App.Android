@@ -22,6 +22,7 @@ import androidx.lifecycle.SavedStateHandle
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.RelogioDoDia
+import br.com.softspend.app.services.Repositorio
 import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
 import br.com.softspend.app.tema.SoftSpendTema
@@ -31,6 +32,9 @@ import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.UUID
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -85,6 +89,9 @@ class ConfirmarGastoViewTest {
     }
 
     private val ehCabecalho = SemanticsMatcher("é cabeçalho") { it.config.getOrNull(SemanticsProperties.Heading) != null }
+    private val ehRodinha = SemanticsMatcher("é indicador de progresso") {
+        it.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) != null
+    }
 
     @Test fun novoGastoMostraOsTextosDoIos() {
         desenhar(vm(FakeRepositorioViagens(), viagem()))
@@ -99,6 +106,29 @@ class ConfirmarGastoViewTest {
         }
         regra.onNode(hasText("Alimentação") and isSelected()).assertExists()
         regra.onNodeWithText("Salvar gasto").assertIsDisplayed().assertIsNotEnabled()
+    }
+
+    @Test fun erroNaPrimeiraLeituraMostraTentarDeNovoSemRodinha() {
+        val base = FakeRepositorioViagens()
+        val v = viagem()
+        base.viagens.value = listOf(v)
+        val quebrado = object : Repositorio by base {
+            override fun observarViagem(cicloId: UUID): Flow<Viagem?> = flow {
+                throw IllegalStateException("página corrompida")
+            }
+        }
+        val vmQuebrado = LancarGastoViewModel(
+            quebrado,
+            relogio,
+            SavedStateHandle(mapOf(LancarGastoViewModel.ARG_CICLO_ID to v.id.toString())),
+        )
+
+        desenhar(vmQuebrado)
+
+        regra.onNodeWithText("Não foi possível ler suas viagens agora.").assertIsDisplayed()
+        regra.onNodeWithText("Tentar de novo").assertIsDisplayed()
+        regra.onNodeWithText("Salvar gasto").assertDoesNotExist()
+        assertTrue(regra.onAllNodes(ehRodinha).fetchSemanticsNodes().isEmpty())
     }
 
     @Test fun faixaDaDiariaHojeAindaSobraEPassa() {

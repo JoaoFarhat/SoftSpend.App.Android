@@ -4,7 +4,9 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import br.com.softspend.app.models.Categoria
+import br.com.softspend.app.models.ERRO_LER_DADOS
 import br.com.softspend.app.models.FiltroGastos
+import br.com.softspend.app.models.MensagemDeErro
 import br.com.softspend.app.models.SecaoGastosDia
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.contagemSemComprovante
@@ -31,6 +33,7 @@ data class EstadoTodosGastos(
     /** O número do chip "Sem foto (N)": a viagem inteira, sem filtro nem busca. */
     val semFoto: Int = 0,
     val carregando: Boolean = true,
+    val erro: MensagemDeErro? = null,
 ) {
     /** "Cuiabá · 20 a 25 de julho"; `null` sem viagem. */
     val subtitulo: String? get() = viagem?.let { subtituloViagem(it, fusoDoCelular()) }
@@ -73,7 +76,9 @@ class TodosGastosViewModel(
             repositorio.observarViagemDoInicio(relogio.hoje)
         }
         viewModelScope.launch {
-            fonte.collect { viagem -> _estado.update { recalcular(it.copy(viagem = viagem, carregando = false)) } }
+            fonte
+                .capturarErroDeLeitura { _estado.update { it.copy(carregando = false, erro = ERRO_LER_DADOS) } }
+                .collect { viagem -> _estado.update { recalcular(it.copy(viagem = viagem, carregando = false)) } }
         }
     }
 
@@ -106,6 +111,10 @@ class TodosGastosViewModel(
         secoes = secoesTodosGastos(e.viagem, e.filtro, e.busca),
         semFoto = contagemSemComprovante(e.viagem),
     )
+
+    fun erroLido() {
+        _estado.update { it.copy(erro = null) }
+    }
 
     companion object {
         /** Argumentos da rota `todos_gastos?filtro={filtro}&cicloId={cicloId}` (e de `viagem/{cicloId}`). */

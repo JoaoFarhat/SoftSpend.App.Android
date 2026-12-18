@@ -54,6 +54,7 @@ import br.com.softspend.app.models.EstadoViagem
 import br.com.softspend.app.models.ResumoViagem
 import br.com.softspend.app.models.textoAlteracoesAguardando
 import br.com.softspend.app.scenes.ComoUsarAtalhoView
+import br.com.softspend.app.scenes.CompararViagensView
 import br.com.softspend.app.scenes.DetalheGastoView
 import br.com.softspend.app.scenes.DetalheViagemView
 import br.com.softspend.app.scenes.FecharViagemView
@@ -81,6 +82,7 @@ import java.util.UUID
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import br.com.softspend.app.viewmodels.AbasViewModel
+import br.com.softspend.app.viewmodels.ComparacaoViagensViewModel
 import br.com.softspend.app.viewmodels.DetalheGastoViewModel
 import br.com.softspend.app.viewmodels.DetalheViagemViewModel
 import br.com.softspend.app.viewmodels.FecharViagemViewModel
@@ -123,6 +125,9 @@ object Rotas {
 
     /** A ajuda do atalho "Registrar gasto" (fase 6b), aberta pelo Perfil. */
     const val COMO_USAR_ATALHO = "como_usar_atalho"
+
+    /** "Comparar viagens" (fase 11b), aberta pelo botão "Comparar" de Viagens. */
+    const val COMPARAR_VIAGENS = "comparar_viagens"
 
     /** Grafos das abas (uma pilha por aba). */
     const val ABA_INICIO = "aba_inicio"
@@ -457,6 +462,11 @@ private fun NavGraphBuilder.telasCompartilhadas(
     // A ajuda do atalho "Registrar gasto" (fase 6b), aberta pelo Perfil.
     composable(Rotas.COMO_USAR_ATALHO) {
         ComoUsarAtalhoView(aoVoltar = voltar)
+    }
+    // "Comparar viagens" (fase 11b): empilhada sobre as abas, como `viagem/{cicloId}`.
+    composable(Rotas.COMPARAR_VIAGENS) {
+        val vm: ComparacaoViagensViewModel = viewModel(factory = fabrica)
+        LarguraDaTela { CompararViagensView(vm = vm, aoVoltar = voltar) }
     }
 }
 

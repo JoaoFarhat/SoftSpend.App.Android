@@ -2,13 +2,19 @@ package br.com.softspend.app.viewmodels
 
 import androidx.lifecycle.SavedStateHandle
 import br.com.softspend.app.models.Categoria
+import br.com.softspend.app.models.ERRO_LER_DADOS
 import br.com.softspend.app.models.FaixaDiaria
 import br.com.softspend.app.models.Gasto
+import br.com.softspend.app.models.GastoComViagem
+import br.com.softspend.app.models.MoedaDoGasto
 import br.com.softspend.app.models.Viagem
+import br.com.softspend.app.network.CotacaoApi
+import br.com.softspend.app.network.CotacaoSugerida
 import br.com.softspend.app.services.BancadaDeAvisos
 import br.com.softspend.app.services.ErroSemEspaco
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.RelogioDoDia
+import br.com.softspend.app.services.Repositorio
 import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
 import java.math.BigDecimal
@@ -21,6 +27,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.resetMain
@@ -46,6 +54,26 @@ class LancarGastoViewModelTest {
     private val scheduler = TestCoroutineScheduler()
     private val repo = FakeRepositorioViagens()
 
+    private class CotacaoContada : CotacaoApi {
+        val pedidas = mutableListOf<String>()
+
+        override suspend fun cotacao(moeda: String): CotacaoSugerida {
+            pedidas += moeda
+            return CotacaoSugerida(moeda, BigDecimal("6.21"), "2026-07-04")
+        }
+    }
+
+    private class RepositorioComCopia(
+        base: Repositorio,
+        private val copia: GastoComViagem,
+        private val esperaCopia: CompletableDeferred<Unit>? = null,
+    ) : Repositorio by base {
+        override fun observarGasto(gastoId: UUID) = flow {
+            esperaCopia?.await()
+            emit(copia.takeIf { it.gasto.id == gastoId })
+        }
+    }
+
     /** "Hoje" = 5 de julho de 2026. */
     private val relogio by lazy {
         RelogioDoDia(relogio = Clock.fixed(Instant.parse("2026-07-05T12:00:00Z"), ZoneId.of("UTC")), fuso = { fuso })
@@ -67,29 +95,70 @@ class LancarGastoViewModelTest {
         )
     }
 
-    private fun lancar(viagem: Viagem, salvo: SavedStateHandle = SavedStateHandle()): LancarGastoViewModel {
+    private fun lancar(
+        viagem: Viagem,
+        salvo: SavedStateHandle = SavedStateHandle(),
+        repositorio: Repositorio = repo,
+    ): LancarGastoViewModel {
         repo.viagens.value = listOf(viagem)
         salvo[LancarGastoViewModel.ARG_CICLO_ID] = viagem.id.toString()
-        return LancarGastoViewModel(repo, relogio, salvo).also { scheduler.advanceUntilIdle() }
+        return LancarGastoViewModel(repositorio, relogio, salvo).also { scheduler.advanceUntilIdle() }
     }
 
-    private fun editar(viagem: Viagem, gastoId: UUID, salvo: SavedStateHandle = SavedStateHandle()): LancarGastoViewModel {
+    private fun editar(
+        viagem: Viagem,
+        gastoId: UUID,
+        salvo: SavedStateHandle = SavedStateHandle(),
+        repositorio: Repositorio = repo,
+    ): LancarGastoViewModel {
         salvo[LancarGastoViewModel.ARG_GASTO_ID] = gastoId.toString()
-        return lancar(viagem, salvo)
+        return lancar(viagem, salvo, repositorio)
     }
 
-    private fun copiar(viagem: Viagem, copiarDe: UUID, salvo: SavedStateHandle = SavedStateHandle()): LancarGastoViewModel {
+    private fun copiar(
+        viagem: Viagem,
+        copiarDe: UUID,
+        salvo: SavedStateHandle = SavedStateHandle(),
+        repositorio: Repositorio = repo,
+    ): LancarGastoViewModel {
         repo.viagens.value = listOf(viagem)
         salvo[LancarGastoViewModel.ARG_CICLO_ID] = viagem.id.toString()
         salvo[LancarGastoViewModel.ARG_COPIAR_DE] = copiarDe.toString()
-        return LancarGastoViewModel(repo, relogio, salvo).also { scheduler.advanceUntilIdle() }
+        return LancarGastoViewModel(repositorio, relogio, salvo).also { scheduler.advanceUntilIdle() }
     }
 
-    /** Viagem de 1 a 10/07 com o gasto de origem ("Táxi", R$ 1.183,50, Transporte) no dia 3. */
-    private fun viagemComOrigem(): Pair<Viagem, Gasto> {
+    /** Primeiro emite [valorInicial]; quando [quebrar] é chamado, lança como uma leitura do SQLite quebrada. */
+    private class FluxoQuebravel<T>(valorInicial: T) {
+        private val quebra = CompletableDeferred<Unit>()
+
+        val flow: Flow<T> = flow {
+            emit(valorInicial)
+            quebra.await()
+            throw IllegalStateException("página corrompida")
+        }
+
+        fun quebrar() {
+            quebra.complete(Unit)
+        }
+    }
+
+    /** A primeira coleta da viagem lança; as seguintes vão ao fake bom em memória. */
+    private fun repositorioComPrimeiraViagemIlegivel(): Repositorio {
+        var leituras = 0
+        return object : Repositorio by repo {
+            override fun observarViagem(cicloId: UUID): Flow<Viagem?> {
+                leituras += 1
+                if (leituras > 1) return repo.observarViagem(cicloId)
+                return flow { throw IllegalStateException("página corrompida") }
+            }
+        }
+    }
+
+    /** Viagem de 1 a 10/07 com o gasto de origem ("Táxi", Transporte) no dia 3. */
+    private fun viagemComOrigem(valor: BigDecimal = dec("1183.5")): Pair<Viagem, Gasto> {
         val base = viagemDeTeste(ida = d(1), volta = d(10))
         val origem = gastoDeTeste(
-            titulo = "Táxi", valor = dec("1183.5"), diaId = base.dias[2].id, categoria = Categoria.TRANSPORTE,
+            titulo = "Táxi", valor = valor, diaId = base.dias[2].id, categoria = Categoria.TRANSPORTE,
         )
         return base.copy(
             dias = base.dias.map { dia -> if (dia.id == origem.diaId) dia.copy(gastos = listOf(origem)) else dia },
@@ -191,6 +260,53 @@ class LancarGastoViewModelTest {
             vm.estado.value.rascunho.aviso,
         )
         assertFalse(vm.estado.value.concluido)
+    }
+
+    // endregion
+
+    // region Erro de leitura do banco
+
+    @Test fun erroDoBancoAntesDeIniciarMostraFalhaETentarDeNovoAbreOFormulario() {
+        val viagem = viagemComGastoHoje()
+        val gasto = viagem.dias.first { it.data == d(5) }.gastos.single()
+        val vm = editar(viagem, gasto.id, repositorio = repositorioComPrimeiraViagemIlegivel())
+
+        val falha = vm.estado.value
+        assertFalse(falha.carregando)
+        assertTrue(falha.leituraFalhou)
+        assertEquals(ERRO_LER_DADOS, falha.erro)
+        assertEquals("Não foi possível ler suas viagens agora. Tente de novo.", falha.erro?.mensagem)
+
+        vm.tentarLerDeNovo()
+        scheduler.advanceUntilIdle()
+
+        val recuperado = vm.estado.value
+        assertFalse(recuperado.carregando)
+        assertFalse(recuperado.leituraFalhou)
+        assertNull(recuperado.erro)
+        assertEquals("Padaria", recuperado.rascunho.titulo)
+        assertEquals(d(5), recuperado.diaEscolhido?.data)
+    }
+
+    @Test fun erroDoBancoDepoisDeIniciadoNaoApagaOQueFoiDigitado() {
+        val viagem = viagemComGastoHoje()
+        val fluxo = FluxoQuebravel<Viagem?>(viagem)
+        val repositorio = object : Repositorio by repo {
+            override fun observarViagem(cicloId: UUID): Flow<Viagem?> = fluxo.flow
+        }
+        val vm = lancar(viagem, repositorio = repositorio)
+        vm.mudarTitulo("Almoço no centro")
+        vm.mudarValor("43,10")
+
+        fluxo.quebrar()
+        scheduler.advanceUntilIdle()
+
+        val e = vm.estado.value
+        assertEquals(ERRO_LER_DADOS, e.erro)
+        assertFalse(e.leituraFalhou)
+        assertEquals(viagem.id, e.viagem?.id)
+        assertEquals("Almoço no centro", e.rascunho.titulo)
+        assertEquals("43,10", e.rascunho.valorTexto)
     }
 
     // endregion
@@ -375,6 +491,81 @@ class LancarGastoViewModelTest {
         assertEquals(d(5), e.diaEscolhido?.data)
     }
 
+    private fun copiarComMoeda(
+        viagem: Viagem,
+        origem: Gasto,
+        repositorio: Repositorio,
+        api: CotacaoContada,
+    ): LancarGastoViewModel {
+        val salvo = SavedStateHandle()
+        salvo[LancarGastoViewModel.ARG_CICLO_ID] = viagem.id.toString()
+        salvo[LancarGastoViewModel.ARG_COPIAR_DE] = origem.id.toString()
+        return LancarGastoViewModel(repositorio, relogio, salvo, cotacaoApi = api)
+    }
+
+    private fun copiaDaViagem(viagem: Viagem, origem: Gasto): GastoComViagem =
+        GastoComViagem(origem, viagem.dias.first { it.id == origem.diaId }, viagem)
+
+    private fun conferirCopiaEmReais(vm: LancarGastoViewModel, origem: Gasto, api: CotacaoContada) {
+        val r = vm.estado.value.rascunho
+        assertEquals("BRL", r.moeda)
+        assertEquals("49,90", r.valorTexto)
+        assertEquals(0, origem.valor.compareTo(r.valor))
+        assertTrue(api.pedidas.isEmpty())
+
+        vm.salvar()
+        scheduler.advanceUntilIdle()
+        assertEquals(MoedaDoGasto.Reais, repo.moedasGravadas.single())
+        assertEquals(0, origem.valor.compareTo(repo.gastosGravados.single().valor))
+        assertTrue(api.pedidas.isEmpty())
+    }
+
+    @Test fun copiarEmViagemEmEuroComViagemChegandoAntesMantemReais() {
+        val (base, origem) = viagemComOrigem(valor = dec("49.90"))
+        val viagem = base.copy(moeda = "EUR")
+        repo.viagens.value = listOf(viagem)
+        val esperaCopia = CompletableDeferred<Unit>()
+        val api = CotacaoContada()
+        val repositorio = RepositorioComCopia(repo, copiaDaViagem(viagem, origem), esperaCopia)
+        val vm = copiarComMoeda(viagem, origem, repositorio, api)
+        scheduler.advanceUntilIdle()
+
+        esperaCopia.complete(Unit)
+        scheduler.advanceUntilIdle()
+
+        conferirCopiaEmReais(vm, origem, api)
+    }
+
+    @Test fun copiarEmViagemEmEuroComViagemChegandoDepoisMantemReais() {
+        val (base, origem) = viagemComOrigem(valor = dec("49.90"))
+        val viagem = base.copy(moeda = "EUR")
+        val api = CotacaoContada()
+        val repositorio = RepositorioComCopia(repo, copiaDaViagem(viagem, origem))
+        val vm = copiarComMoeda(viagem, origem, repositorio, api)
+        scheduler.advanceUntilIdle()
+        assertEquals("Táxi", vm.estado.value.rascunho.titulo)
+
+        repo.viagens.value = listOf(viagem)
+        scheduler.advanceUntilIdle()
+
+        conferirCopiaEmReais(vm, origem, api)
+    }
+
+    @Test fun copiarOutraMoedaTrazMoedaEValorOriginalEPedeCotacaoNova() {
+        val (viagem, origem) = viagemComOrigem()
+        val emEuro = origem.copy(moedaOriginal = "EUR", valorOriginal = dec("12.50"), cotacao = dec("6.21"))
+        val emOutraMoeda = viagem.copy(
+            dias = viagem.dias.map { dia -> if (dia.id == origem.diaId) dia.copy(gastos = listOf(emEuro)) else dia },
+        )
+
+        val e = copiar(emOutraMoeda, origem.id).estado.value
+
+        assertEquals("EUR", e.rascunho.moeda)
+        assertEquals("12,50", e.rascunho.valorTexto)
+        assertEquals("", e.rascunho.cotacaoTexto)
+        assertTrue(e.rascunho.precisaDeSugestao)
+    }
+
     @Test fun copiarSemDiaDeHojeNaoCaiNoPrimeiroDia() {
         val base = viagemDeTeste(ida = d(20), volta = d(25))
         val origem = gastoDeTeste(titulo = "Táxi", diaId = base.dias[0].id)
@@ -406,6 +597,23 @@ class LancarGastoViewModelTest {
         assertEquals("", e.rascunho.titulo)
         assertEquals("", e.rascunho.valorTexto)
         assertFalse(e.editando)
+        assertNull(e.erro)
+        assertEquals(d(5), e.diaEscolhido?.data)
+    }
+
+    @Test fun erroAoLerOGastoCopiadoMostraOErroDeLeitura() {
+        val (viagem, origem) = viagemComOrigem()
+        val repositorio = object : Repositorio by repo {
+            override fun observarGasto(gastoId: UUID): Flow<GastoComViagem?> = flow {
+                throw IllegalStateException("página corrompida")
+            }
+        }
+
+        val e = copiar(viagem, origem.id, repositorio = repositorio).estado.value
+
+        assertEquals(ERRO_LER_DADOS, e.erro)
+        assertFalse(e.leituraFalhou)
+        assertEquals("", e.rascunho.titulo)
         assertEquals(d(5), e.diaEscolhido?.data)
     }
 

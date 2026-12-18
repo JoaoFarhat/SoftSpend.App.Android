@@ -56,6 +56,7 @@ raiz da aba Início, e o `PerfilView` provisório da 2c é **substituído** pelo
 | `lancar/{cicloId}` e `lancar/{cicloId}/{gastoId}` | Lançar gasto / editar gasto | `cicloId`, `gastoId` opcional | a da aba atual |
 | `fechar_viagem/{cicloId}` | Fechar viagem | `cicloId` | a da aba atual |
 | `perfil` | Perfil e ajustes | — | a da aba atual |
+| `comparar_viagens` | Comparar viagens (fase 11b, §7.9) | — | a da aba atual |
 
 Regras:
 - **Os argumentos são só ids locais** (UUID em texto). Nunca `backendId`: viagem recém-criada ainda não tem.
@@ -332,7 +333,9 @@ confirmação** (a confirmação só existe no Detalhe do gasto). No Android a a
 
 ### 7.2 Viagens (`ViagensView`)
 
-Título grande "Viagens" e, na barra, o botão "+" com rótulo **"Nova viagem"**. Três seções, cada uma só se tiver itens:
+Título grande "Viagens" e, na barra, o botão de texto **"Comparar"** (rótulo "Comparar viagens", sempre visível, abre
+`comparar_viagens` depois do `acesso.exigirAcesso()`, §7.9) e o botão "+" com rótulo **"Nova viagem"**. Três seções, cada uma
+só se tiver itens:
 - **"Agora"**: cartão com contorno `marca` (a viagem do início): "{COD}" (código de 3 letras) + estado à direita ("dia 4/6",
   "amanhã", "em N dias", "encerrada"), "{Cidade}, {20 a 25 de julho}", barra de progresso (gasto/total) e "{gasto} de {total}".
   Rótulo de acessibilidade: "{Cidade, período}, dia 4 de 6. Gastou {gasto} de {total}".
@@ -445,13 +448,14 @@ Título curto na barra e o botão **"Editar"** (abre `lancar/{cicloId}/{gastoId}
 - Lista de 4 linhas (cada uma um único elemento de acessibilidade, "rótulo valor"): **"Data"** ("23/07, 13:42": `dataCurta` +
   `horaCurta` do `criadoEm`), **"Categoria"**, **"Comprovante"** ("anexado" com check em `ok`; sem foto: "sem foto" em
   `textoFraco` na fase 4; a fase 5 põe o botão "Adicionar comprovante"), **"Envio"** (§6.2, com o texto de detalhe embaixo).
-- Botão **"Lançar de novo"** (`marcaTexto`, altura mínima 48 dp) acima de "Apagar gasto"; escondido quando o gasto tem
-  `moedaOriginal` (outra moeda). Ao tocar: se a viagem do gasto tem o dia de hoje, o destino é ela; senão o destino é o
+- Botão **"Lançar de novo"** (`marcaTexto`, altura mínima 48 dp) acima de "Apagar gasto", também em gasto de outra
+  moeda. Ao tocar: se a viagem do gasto tem o dia de hoje, o destino é ela; senão o destino é o
   `ViagemDoDia.viagemEDia(hoje, viagens, fuso)`. Sem destino, o diálogo **"Não deu certo"** mostra **"Crie a viagem desta
   data para lançar"** e nada navega. Com destino, abre uma vez
-  `lancar/{cicloId}?comFoto=false&copiarDe={gastoId}`: o rascunho copia descrição, valor em reais e categoria
-  (`RascunhoGasto.copiando`), sem comprovante, sem virar edição e sem marcar campos como digitados; o dia é o de hoje
-  (sem cair no primeiro dia) e salvar chama `criarGasto` sem mexer no gasto de origem.
+  `lancar/{cicloId}?comFoto=false&copiarDe={gastoId}`: o rascunho copia descrição, valor e categoria; em outra moeda
+  copia a moeda e o valor original e pede a cotação do dia (`RascunhoGasto.copiando`), sem comprovante, sem virar
+  edição e sem marcar campos como digitados. O dia é o de hoje (sem cair no primeiro dia) e salvar chama `criarGasto`
+  sem mexer no gasto de origem.
 - Botão **"Apagar gasto"** (destrutivo, em `estouro`, altura mínima 48 dp), desligado enquanto apaga. Pede confirmação:
   título **"Apagar este gasto?"**, mensagem "{título}, {BRL}. O gasto sai da viagem.", botões **"Apagar gasto"** e **"Cancelar"**.
   Sucesso: volta. Falha: diálogo **"Não deu certo"** com **"Não foi possível apagar o gasto. Tente novamente."** e **"OK"**
@@ -497,6 +501,28 @@ Correções que vêm da revisão da 2c (entram aqui, com teste cada uma): (1) **
 tela** (o `escopo` do `AuthService`), não em `rememberCoroutineScope`: girar a tela ou voltar durante o `DELETE` não cancela a
 chamada; (2) **"Sair da conta" fica desligado enquanto `carregando`**; (3) `ApagarDadosLocais` agora também limpa os relatórios
 de `cacheDir/relatorios/` (§7.4) e **o `userId` passa a ser usado** (a 3a já faz o banco por `userId`).
+
+### 7.9 Comparar viagens (`CompararViagensView`, fase 11b)
+
+Gêmea do `Scenes/CompararViagensView.swift`; regra e textos em `docs/telas-dividir-e-comparar.md` §2. Rota `comparar_viagens`,
+empilhada sobre as abas (como `viagem/{cicloId}`), com o `ComparacaoViagensViewModel` (11a) pela fábrica. Só lê o que já está
+no aparelho: nada novo na rede e nenhum título ou valor em log. Barra "Comparar viagens" com voltar e quatro estados:
+- **Carregando:** `CircularProgressIndicator` no meio.
+- **Erro:** a mensagem do ViewModel (`alertaTexto` sobre `alertaFundo`, como o iOS) e o botão "Tentar de novo".
+- **Vazio** (menos de 2 viagens comparáveis): "Compare suas viagens" (cabeçalho), "Encerre pelo menos 2 viagens com gastos
+  para ver uma ao lado da outra." e o botão principal "Ver viagens", que volta.
+- **Pronto:** o aviso das incompletas (se houver); com uma viagem destacada, a linha de porcentagens (lida como "Divisão de
+  {tituloCurto}: …"); o gráfico; a tabela.
+
+Gráfico desenhado à mão (`Canvas`, sem biblioteca): 240 dp, uma barra empilhada por viagem na ordem da lista (a mais recente
+à esquerda), segmentos com `Categoria.cor`, altura proporcional ao maior total (conta em `BigDecimal`), rótulo `tituloCurto`
+com até 2 linhas, 76 dp por viagem no mínimo com rolagem horizontal quando passa da tela. Tocar numa barra destaca a viagem
+pelo índice. O gráfico não é lido pelo TalkBack (`clearAndSetSemantics {}`); a tabela lê cada viagem.
+
+Tabela: uma linha por viagem (botão, mínimo 48 dp) com título e total, "N dias" e "Média R$ … por dia", e "N dias acima da
+diária" (em `estouro` quando passa de 0). Rótulo = `descricaoAcessivel`, ação "Mostra a divisão por categoria", estado
+"selecionada" na destacada; com uma destacada, as outras (barra e linha) ficam a 40% de opacidade. Tocar de novo tira o
+destaque. Testes: `CompararViagensViewTest`, o "Comparar" em `ViagensViewTest` e a rota em `NavegacaoAppTest`.
 
 ## 8. Acessibilidade (TalkBack e fonte grande)
 

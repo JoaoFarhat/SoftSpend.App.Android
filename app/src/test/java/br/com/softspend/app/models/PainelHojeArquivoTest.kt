@@ -3,6 +3,7 @@ package br.com.softspend.app.models
 import java.io.File
 import java.math.BigDecimal
 import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,11 +24,12 @@ class PainelHojeArquivoTest {
 
     private val arquivo: File get() = File(pasta.root, PainelHoje.NOME_ARQUIVO)
 
-    private fun painel(gastoHoje: String = "96") = PainelHoje(
+    private fun painel(gastoHoje: String = "96", total: String? = null) = PainelHoje(
         userId = "u1",
         cicloId = UUID.fromString("3f7c0e1a-0000-4000-8000-000000000001"),
         cidade = "Cuiabá, MT",
         diaria = BigDecimal("180"),
+        total = total?.let { BigDecimal(it) },
         dias = listOf(
             DiaPainel(LocalDate.of(2026, 7, 10), BigDecimal.ZERO),
             DiaPainel(LocalDate.of(2026, 7, 11), BigDecimal(gastoHoje)),
@@ -53,6 +55,36 @@ class PainelHojeArquivoTest {
         PainelHoje.gravar(painel(), arquivo)
         arquivo.writeText(arquivo.readText().replace("\"versao\":1", "\"versao\":2"))
         assertNull(PainelHoje.ler(arquivo))
+    }
+
+    @Test fun arquivoAntigoSemTotalEhLidoSemPrevisao() {
+        arquivo.writeText(
+            "{\"versao\":1,\"userId\":\"u1\",\"cicloId\":\"3f7c0e1a-0000-4000-8000-000000000001\"," +
+                "\"cidade\":\"Cuiabá, MT\",\"diaria\":\"180\",\"dias\":[" +
+                "{\"data\":\"2026-07-10\",\"gasto\":\"0\"}," +
+                "{\"data\":\"2026-07-11\",\"gasto\":\"96\"}]}",
+        )
+
+        val lido = PainelHoje.ler(arquivo)!!
+        assertNull(lido.total)
+        val fuso = ZoneId.of("America/Sao_Paulo")
+        val situacao = lido.situacao(LocalDate.of(2026, 7, 11).atStartOfDay(fuso).toInstant(), fuso)
+        assertTrue(situacao is SituacaoHoje.Durante)
+        assertNull((situacao as SituacaoHoje.Durante).saldoPrevisto)
+    }
+
+    @Test fun idaEVoltaDoJsonComTotal() {
+        val painel = painel(total = "540.50")
+        PainelHoje.gravar(painel, arquivo)
+
+        assertEquals(painel, PainelHoje.ler(arquivo))
+        assertTrue(arquivo.readText(), arquivo.readText().contains("\"total\":\"540.50\""))
+    }
+
+    @Test fun totalEntraNaIgualdadePorValor() {
+        assertEquals(painel(total = "540"), painel(total = "540.00"))
+        assertFalse(painel(total = "540") == painel(total = null))
+        assertFalse(painel(total = "540") == painel(total = "541"))
     }
 
     @Test fun arquivoAcimaDe256KBLeNull() {
@@ -99,8 +131,9 @@ class PainelHojeArquivoTest {
 
     /** O `toString` não leva valor nem cidade para um log por engano. */
     @Test fun toStringSemValorNemCidade() {
-        val texto = painel().toString()
+        val texto = painel(total = "540").toString()
         assertFalse(texto, texto.contains("96"))
+        assertFalse(texto, texto.contains("540"))
         assertFalse(texto, texto.contains("Cuiabá"))
     }
 }
