@@ -97,6 +97,20 @@ class LogicaTelasTest {
         val depois = viagemDeTeste(titulo = "B", ida = d(3), volta = d(12))
         assertEquals(antes.id, cicloDoInicio(listOf(depois, antes), d(5), fuso)?.id)
     }
+    @Test fun cicloIdDoInicioPrefereJaneiroCriadoEmDezembroAUmaEncerrada() {
+        val criadoEm = Instant.parse("2026-12-15T12:00:00Z")
+        val janeiro = IntervaloDeViagem(
+            id = UUID.randomUUID(),
+            criadoEm = criadoEm,
+            intervalo = intervaloDoPeriodo("10/01 - 20/01", criadoEm, fuso),
+        )
+        val encerrada = IntervaloDeViagem(
+            id = UUID.randomUUID(),
+            criadoEm = Instant.parse("2026-11-01T12:00:00Z"),
+            intervalo = LocalDate.of(2026, 12, 1) to LocalDate.of(2026, 12, 5),
+        )
+        assertEquals(janeiro.id, cicloIdDoInicio(listOf(encerrada, janeiro), LocalDate.of(2026, 12, 20)))
+    }
 
     // ResumoViagem / DiaResumo
     @Test fun resumoDuranteCalculaDiaEGasto() {

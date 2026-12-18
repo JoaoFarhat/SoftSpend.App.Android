@@ -68,8 +68,12 @@ Esta seção é a fonte. A revisão de 11/12 trocou a solução da §4 (dia como
 
 O fuso que ainda aparece em assinatura (sempre obrigatório): `horaCurta` e `comoLocalDate` (hora/data de um instante),
 `PainelHoje.situacao` e `RegistroRapido.registrar` (o "hoje" de um instante), e `intervaloViagem`/`cicloDoInicio`/
-`gruposViagens`/`ViagemDoDia.viagemEDia`/`PainelHojeApp` (só para o ano do `periodo` "dd/MM - dd/MM" de viagem sem dias,
-tirado do `criadoEm`). `ResumoViagem` e `ComparacaoViagens.comparar` não recebem mais fuso.
+`gruposViagens`/`ViagemDoDia.viagemEDia`/`PainelHojeApp` (só para escolher o ano do `periodo` "dd/MM - dd/MM" de viagem
+sem dias, a partir do `criadoEm`). `ResumoViagem` e `ComparacaoViagens.comparar` não recebem mais fuso.
+
+Nessa escolha, o `criadoEm` é lido no fuso e viram candidatos os anos dele menos 1, igual e mais 1. Para cada ano,
+monta-se a ida (data inválida pula o ano) e a volta (se vier antes da ida, no ano seguinte); fica o ano cuja ida está
+mais perto do dia do `criadoEm` e, no empate, o mais novo.
 
 ## 4. Tarefa de 08/12 (feita; histórico)
 
