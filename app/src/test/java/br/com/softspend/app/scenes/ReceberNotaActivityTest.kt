@@ -3,6 +3,7 @@ package br.com.softspend.app.scenes
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import br.com.softspend.app.app.SoftSpendApp
 import br.com.softspend.app.services.NotaCompartilhada
 import br.com.softspend.app.services.NotaFiscal
@@ -35,6 +36,8 @@ class ReceberNotaActivityTest {
         .putExtra(Intent.EXTRA_TEXT, "recibo")
 
     @Test fun recusaViraAvisoEAbreOAppSemNadaDeFora() {
+        Settings.Global.putFloat(app.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+
         val atividade = Robolectric.buildActivity(ReceberNotaActivity::class.java, intentDeTexto()).setup().get()
 
         assertEquals(NotaFiscal.Arquivo.Erro(NotaCompartilhada.ERRO_ABRIR), app.notaRecebida.tomar())
