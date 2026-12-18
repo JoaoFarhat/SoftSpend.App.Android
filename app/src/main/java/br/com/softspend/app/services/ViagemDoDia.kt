@@ -26,6 +26,14 @@ sealed class ErroCompraSemViagem(mensagem: String) : Exception(mensagem) {
     class SemEspaco : ErroCompraSemViagem("Sem espaço no celular; libere espaço e lance de novo.")
 
     /**
+     * A fila existe mas não pôde ser lida antes do lançamento. Nada foi
+     * gravado; resolvida a leitura, a compra continua lá para tentar de novo.
+     */
+    class FilaIlegivel : ErroCompraSemViagem(
+        "Não foi possível ler esta compra agora. Tente de novo.",
+    )
+
+    /**
      * O gasto foi gravado, mas a fila não conseguiu tirar a compra (falha de
      * leitura/gravação no JSON). A compra fica na lista para a pessoa
      * descartar — e marcada em [ViagemDoDia.presas] para um segundo "Lançar
@@ -93,7 +101,9 @@ object ViagemDoDia {
      * Confere que o `id` **ainda está na fila** antes de gravar: a lista da
      * folha é uma cópia e um toque duplo em "Lançar" não pode criar o gasto
      * duas vezes — um toque com o lançamento em voo ([emAndamento]) vira
-     * no-op silencioso, como antes.
+     * no-op silencioso, como antes. Se essa leitura falha, lança
+     * [ErroCompraSemViagem.FilaIlegivel] antes de gravar qualquer coisa —
+     * sem gasto e sem mexer na fila.
      *
      * Se a fila **não grava** a remoção depois de o gasto já existir, lança
      * [ErroCompraSemViagem.CompraPresaNaFila]: o gasto está feito e a compra
@@ -114,7 +124,12 @@ object ViagemDoDia {
         semEspaco: () -> Boolean,
     ) {
         if (semEspaco()) throw ErroCompraSemViagem.SemEspaco()
-        if (!fila.contem(compra.id)) return
+        val aindaEstaNaFila = try {
+            fila.contem(compra.id)
+        } catch (e: Exception) {
+            throw ErroCompraSemViagem.FilaIlegivel()
+        }
+        if (!aindaEstaNaFila) return
         if (compra.id in presas) throw ErroCompraSemViagem.CompraPresaNaFila()
         // O `add` atômico pega a corrida que o `contem` deixa passar: o 2º
         // "Lançar" com o 1º em voo é no-op, sem erro falso.

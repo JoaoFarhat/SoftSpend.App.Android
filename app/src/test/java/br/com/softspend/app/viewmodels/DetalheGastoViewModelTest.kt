@@ -226,6 +226,7 @@ class DetalheGastoViewModelTest {
         vm.lancarDeNovo()
         scheduler.advanceUntilIdle()
         assertEquals("lancar/${viagem.id}?comFoto=false&copiarDe=$id", vm.estado.value.rotaLancarDeNovo)
+        assertEquals(0, repo.chamadasObservarViagens)
         assertNull(vm.estado.value.erro)
 
         vm.lancarDeNovoNavegado()
@@ -242,6 +243,17 @@ class DetalheGastoViewModelTest {
         assertEquals("lancar/${atual.id}?comFoto=false&copiarDe=$id", vm.estado.value.rotaLancarDeNovo)
     }
 
+    @Test fun falhaAoLerViagensMostraErroDeLeituraENaoNavega() {
+        val (antiga, id) = viagemComGasto()
+        repo.viagens.value = listOf(antiga)
+        val vm = abrir(id, relogio = relogioNoDia(5))
+        repo.erroNaLeitura = IllegalStateException("falhou")
+        vm.lancarDeNovo()
+        scheduler.advanceUntilIdle()
+        assertNull(vm.estado.value.rotaLancarDeNovo)
+        assertEquals(DetalheGastoViewModel.ERRO_LER_VIAGENS, vm.estado.value.erro)
+    }
+
     @Test fun semViagemHojeMostraAFraseENaoNavega() {
         val (antiga, id) = viagemComGasto()
         repo.viagens.value = listOf(antiga)
@@ -249,7 +261,7 @@ class DetalheGastoViewModelTest {
         vm.lancarDeNovo()
         scheduler.advanceUntilIdle()
         assertNull(vm.estado.value.rotaLancarDeNovo)
-        assertEquals("Crie a viagem desta data para lançar", vm.estado.value.erro?.mensagem)
+        assertEquals("Hoje não está em nenhuma viagem. Crie a viagem para lançar este gasto de novo.", vm.estado.value.erro?.mensagem)
     }
 
     // MARK: A nota do bloco do topo (§8.4)

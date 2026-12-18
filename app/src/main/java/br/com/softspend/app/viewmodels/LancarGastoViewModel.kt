@@ -189,6 +189,9 @@ class LancarGastoViewModel(
     /** O gasto de "Lançar de novo" já foi lido (uma vez só). */
     private var copiaIniciada = false
 
+    /** A cópia chegou: a moeda dela não é trocada pela moeda padrão da viagem. */
+    private var copiaAplicada = false
+
     /** A leitura do comprovante em andamento: cancelada ao salvar, ao "Refazer foto" e ao sair. */
     private var leitura: Job? = null
 
@@ -665,7 +668,7 @@ class LancarGastoViewModel(
             }
             // A moeda que vem marcada é a da viagem (padrão Real); o rascunho
             // que o processo morto deixou já tem a dele.
-            if (!restaurado) rascunho = rascunho.trocarMoeda(viagem.moeda)
+            if (!restaurado && !copiaAplicada) rascunho = rascunho.trocarMoeda(viagem.moeda)
             iniciado = true
         }
         if (rascunho != _estado.value.rascunho) guardar(rascunho)
@@ -705,11 +708,15 @@ class LancarGastoViewModel(
         copiaIniciada = true
         val atual = _estado.value.rascunho
         if (atual.salvando) return
+        copiaAplicada = gasto != null
         var novo = (gasto?.let(RascunhoGasto::copiando) ?: RascunhoGasto()).copy(diaId = atual.diaId)
         if (RascunhoGasto.Campo.TITULO in atual.camposEditados) novo = novo.copy(titulo = atual.titulo)
         if (RascunhoGasto.Campo.VALOR in atual.camposEditados) novo = novo.copy(valorTexto = atual.valorTexto)
         if (RascunhoGasto.Campo.CATEGORIA in atual.camposEditados) novo = novo.copy(categoria = atual.categoria)
         mudarRascunho(novo.copy(camposEditados = atual.camposEditados))
+        // Em outra moeda a cópia traz moeda e valor original, mas não a cotação: busca a sugestão de hoje.
+        pararBuscaCotacao()
+        prepararCotacao()
     }
 
     /** Editar: a miniatura da nota do aparelho ou, sem nota local, a foto do servidor (falha = fica o ícone). */

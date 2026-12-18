@@ -38,6 +38,11 @@ class MoedaNaTelaTest {
         }
     }
 
+    @Test fun cotacaoComMaisDe14CaracteresNaoViraConta() {
+        assertNull(MoedaNaTela.lerCotacao("9".repeat(15)))
+        assertEquals(MoedaNaTela.MAX_CARACTERES_COTACAO, RascunhoGasto().editarCotacao("1".repeat(100)).cotacaoTexto.length)
+    }
+
     @Test fun textoCotacaoVoltaIgualPeloLerCotacao() {
         assertEquals("6,21", MoedaNaTela.textoCotacao(dec("6.210000")))
         assertEquals("6,123456", MoedaNaTela.textoCotacao(dec("6.123456")))

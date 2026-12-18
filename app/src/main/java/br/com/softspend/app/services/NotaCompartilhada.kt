@@ -68,9 +68,12 @@ object NotaCompartilhada {
      * [autoridadeDoApp] é o `applicationId` da variante que está rodando
      * (em produção `br.com.softspend.app`; em debug, com o sufixo). A
      * autoridade do FileProvider do próprio app é `<applicationId>.arquivos`,
-     * então a recusa é por prefixo — e não por igualdade com `.arquivos` —
-     * para nenhum provedor interno presente ou futuro entrar por aqui. Um
-     * arquivo compartilhado pelo próprio SoftSpend (o relatório do Fechar
+     * então a recusa é por prefixo no host — e não por igualdade com
+     * `.arquivos` — para nenhum provedor interno presente ou futuro entrar
+     * por aqui. A autoridade inteira não serve para essa comparação: em
+     * `content://x@<applicationId>.arquivos/...` o host continua sendo do
+     * app, e a presença de qualquer `userInfo` antes do `@` já recusa a URI.
+     * Um arquivo compartilhado pelo próprio SoftSpend (o relatório do Fechar
      * viagem) não é comprovante de outro app e rodaria em círculo.
      *
      * O tipo (imagem ou PDF) não entra aqui: quem compartilha escolhe o
@@ -82,10 +85,11 @@ object NotaCompartilhada {
         if (action != Intent.ACTION_SEND) return recusada()
         val uri = uris.singleOrNull() ?: return recusada()
         val esquema = uri.scheme?.lowercase(Locale.ROOT)
-        val autoridade = uri.authority?.lowercase(Locale.ROOT)
+        val hospedeiro = uri.host?.lowercase(Locale.ROOT)
         val doApp = autoridadeDoApp.lowercase(Locale.ROOT)
         if (esquema != ContentResolver.SCHEME_CONTENT) return recusada()
-        if (autoridade.isNullOrEmpty() || autoridade.startsWith(doApp)) return recusada()
+        if (uri.userInfo != null) return recusada()
+        if (hospedeiro.isNullOrEmpty() || hospedeiro.startsWith(doApp)) return recusada()
         return Resultado.Aceita(uri)
     }
 
