@@ -3,6 +3,7 @@ package br.com.softspend.app.services
 import br.com.softspend.app.models.Dia
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.comecouAntes
+import br.com.softspend.app.models.diasValidos
 import br.com.softspend.app.models.intervaloViagem
 import java.time.LocalDate
 import java.time.ZoneId
@@ -65,7 +66,9 @@ object ViagemDoDia {
 
     /**
      * A viagem cujo intervalo (o mesmo `intervaloViagem` da fase 4) **contém**
-     * [data] e o dia vivo daquela data; em sobreposição, a que começou
+     * [data] e o dia válido daquela data — o mesmo `diasValidos` do
+     * formulário: com uma duplicata antiga no aparelho, o que já está no
+     * servidor (ou o que tem mais gastos). Em sobreposição, a que começou
      * primeiro (`comecouAntes` — primeiro dia mais antigo, empate na
      * `criadoEm`). `null` quando não há onde lançar: a folha "sem viagem"
      * mostra só "Descartar" nesse caso.
@@ -87,7 +90,7 @@ object ViagemDoDia {
         val viagem = contendo.minWithOrNull { a, b ->
             if (comecouAntes(a.first, a.second, b.first, b.second)) -1 else 1
         }?.first ?: return null
-        val dia = viagem.dias.firstOrNull { it.data == data } ?: return null
+        val dia = diasValidos(viagem).firstOrNull { it.data == data } ?: return null
         return Destino(viagem, dia)
     }
 
