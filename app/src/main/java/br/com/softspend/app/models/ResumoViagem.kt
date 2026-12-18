@@ -5,16 +5,18 @@ import java.math.RoundingMode
 import java.text.Normalizer
 import java.time.Instant
 import java.time.LocalDate
+import java.time.MonthDay
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 import java.util.UUID
+import kotlin.math.abs
 
 // `Tema/ResumoViagem.swift` do iOS (docs/telas-android.md §4.1). Datas de
 // calendário em [LocalDate], dinheiro em [BigDecimal] (`compareTo`, nunca
 // `equals`). O dia da viagem não tem fuso; o fuso só entra, explícito e sem
-// valor padrão, para ler o ano do `criadoEm` (um instante) quando a viagem não
+// valor padrão, para ler o `criadoEm` (um instante) quando a viagem não
 // tem dias e o intervalo sai do `periodo` (docs/fuso-horario.md §3).
 
 private val PT_BR = Locale.forLanguageTag("pt-BR")
@@ -120,8 +122,8 @@ private val formatoPeriodo = DateTimeFormatter.ofPattern("dd/MM")
 
 /**
  * Primeiro e último dia da viagem: pelos dias dela; sem dias carregados, pelo
- * [Viagem.periodo] ("dd/MM - dd/MM"), no ano em que a viagem foi criada
- * (o `criadoEm` lido no [fuso]; quem chama passa o `fusoDoCelular()`).
+ * [Viagem.periodo] ("dd/MM - dd/MM"), com o ano escolhido a partir do
+ * `criadoEm` lido no [fuso] (quem chama passa o `fusoDoCelular()`).
  */
 fun intervaloViagem(
     viagem: Viagem,
@@ -130,22 +132,40 @@ fun intervaloViagem(
     intervaloDosDias(viagem) ?: intervaloDoPeriodo(viagem.periodo, viagem.criadoEm, fuso)
 
 /**
- * O `periodo` ("dd/MM - dd/MM") em datas, no ano do [criadoEm] lido no [fuso]
- * (o fallback do [intervaloViagem] para viagem sem dias vivos).
+ * O `periodo` ("dd/MM - dd/MM") em datas (o fallback do [intervaloViagem]
+ * para viagem sem dias vivos). Testa os anos do [criadoEm] lido no [fuso]
+ * menos 1, igual e mais 1, e fica com o cuja ida está mais perto do dia do
+ * [criadoEm]; no empate, com o mais novo. Data inválida pula o ano.
  */
 fun intervaloDoPeriodo(periodo: String, criadoEm: Instant, fuso: ZoneId): Pair<LocalDate, LocalDate>? {
     val partes = periodo.split("-").map { it.trim() }
     if (partes.size != 2) return null
-    val ano = criadoEm.atZone(fuso).year
-    fun data(texto: String, ano: Int): LocalDate? {
+    fun diaMes(texto: String): MonthDay? {
         val p = texto.split("/").mapNotNull { it.toIntOrNull() }
         if (p.size != 2) return null
-        return runCatching { LocalDate.of(ano, p[1], p[0]) }.getOrNull()
+        return runCatching { MonthDay.of(p[1], p[0]) }.getOrNull()
     }
-    val ini = data(partes[0], ano) ?: return null
-    var fim = data(partes[1], ano) ?: return null
-    if (fim < ini) data(partes[1], ano + 1)?.let { fim = it }
-    return ini to fim
+    fun data(diaMes: MonthDay, ano: Int): LocalDate? =
+        runCatching { LocalDate.of(ano, diaMes.monthValue, diaMes.dayOfMonth) }.getOrNull()
+
+    val idaDigitada = diaMes(partes[0]) ?: return null
+    val voltaDigitada = diaMes(partes[1]) ?: return null
+    val diaDaCriacao = criadoEm.atZone(fuso).toLocalDate()
+    val anoDaCriacao = diaDaCriacao.year
+    var melhor: Triple<Int, LocalDate, LocalDate>? = null
+    var melhorDistancia = Long.MAX_VALUE
+    for (ano in listOf(anoDaCriacao - 1, anoDaCriacao, anoDaCriacao + 1)) {
+        val ida = data(idaDigitada, ano) ?: continue
+        val anoDaVolta = if (voltaDigitada < idaDigitada) ano + 1 else ano
+        val volta = data(voltaDigitada, anoDaVolta) ?: continue
+        val distancia = abs(ChronoUnit.DAYS.between(diaDaCriacao, ida))
+        val atual = melhor
+        if (atual == null || distancia < melhorDistancia || (distancia == melhorDistancia && ano > atual.first)) {
+            melhor = Triple(ano, ida, volta)
+            melhorDistancia = distancia
+        }
+    }
+    return melhor?.let { it.second to it.third }
 }
 
 /**
