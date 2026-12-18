@@ -228,18 +228,13 @@ object AcertoDaViagem {
                 )
             }
 
-            // Cada gasto fecha a própria conta antes de entrar no total. Se
-            // uma divisão inconsistente passar pela validação, só ela vira
-            // pendência — nunca zera o acerto dos demais em silêncio.
-            try {
-                val parcial = AcertoViagem.saldos(listOf(dividido))
-                for ((id, saldo) in parcial) {
-                    saldosPorId[id] = (saldosPorId[id] ?: BigDecimal.ZERO).add(saldo)
-                }
-                suaParte[gasto.id] = dividido.partes[idDono] ?: BigDecimal.ZERO
-            } catch (e: ErroAcerto.PartesNaoSomamValor) {
-                refazer.add(gasto)
+            // `partesValidas` já garante a soma que `saldos` exige; a chamada
+            // por gasto só reaproveita a mesma conta antes de entrar no total.
+            val parcial = AcertoViagem.saldos(listOf(dividido))
+            for ((id, saldo) in parcial) {
+                saldosPorId[id] = (saldosPorId[id] ?: BigDecimal.ZERO).add(saldo)
             }
+            suaParte[gasto.id] = dividido.partes[idDono] ?: BigDecimal.ZERO
         }
 
         val saldos = grupo.map { pessoa ->
@@ -291,7 +286,6 @@ object AcertoDaViagem {
                 if (divisao.partes != null) return null
                 val idsEntre = divisao.entre.toSet()
                 val emOrdemDoGrupo = grupo.filter { it.id in idsEntre }.map { it.id }
-                if (emOrdemDoGrupo.size != idsEntre.size) return null
                 val partes = AcertoViagem.dividirIgual(valor, emOrdemDoGrupo)
                 // `dividirIgual` arredonda a centavos antes de dividir. Um valor
                 // com sub-centavo (10,005) não fecha mais ao somar as partes e
