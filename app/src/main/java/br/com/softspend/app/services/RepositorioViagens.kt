@@ -1119,6 +1119,11 @@ class RepositorioViagens(
 
     override suspend fun removerComprovante(gastoId: UUID) {
         val userId = usuarioAtual() ?: throw APIError.ServerError("Usuario nao esta logado", "-", 401)
+        withContext(NonCancellable) { removerNota(userId, gastoId) }
+        pedirEnvio()
+    }
+
+    private suspend fun removerNota(userId: String, gastoId: UUID) {
         var anterior: ComprovanteCifrado? = null
         banco.withTransaction {
             val gasto = gastoDao.buscar(gastoId, userId)
@@ -1132,7 +1137,6 @@ class RepositorioViagens(
             if (!gastoDao.atualizar(atualizado, userId)) throw APIError.ServerError("Gasto não encontrado", "-", 404)
         }
         anterior?.let { ponteiro -> notas?.apagar(userId, ponteiro) }
-        pedirEnvio()
     }
 
     override suspend fun lerComprovante(gastoId: UUID): ResultadoLeitura? {
