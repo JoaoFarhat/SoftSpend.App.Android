@@ -76,6 +76,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.softspend.app.componentes.BotaoPrincipalCarregando
+import br.com.softspend.app.componentes.BotaoSecundario
 import br.com.softspend.app.componentes.CampoFormulario
 import br.com.softspend.app.componentes.DialogoDeErro
 import br.com.softspend.app.componentes.MenuDeMoedas
@@ -235,6 +236,9 @@ fun ConfirmarGastoView(
         }
 
         when {
+            estado.leituraFalhou -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                ErroDeLeituraLancar(aoTentarDeNovo = { vm.tentarLerDeNovo() })
+            }
             estado.carregando -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = coresTema.marca)
             }
@@ -301,7 +305,7 @@ fun ConfirmarGastoView(
         }
 
         // Rodapé fixo, acima do teclado (`imePadding` da coluna).
-        if (!estado.carregando && !estado.gastoNaoEncontrado) {
+        if (!estado.carregando && !estado.leituraFalhou && !estado.gastoNaoEncontrado) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -350,6 +354,23 @@ fun ConfirmarGastoView(
                 )
             }
         }
+    }
+}
+
+/** O erro da primeira leitura, no lugar do formulário que ainda não pôde iniciar. */
+@Composable
+private fun ErroDeLeituraLancar(aoTentarDeNovo: () -> Unit) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(Espaco.m),
+        modifier = Modifier
+            .padding(horizontal = Espaco.g + 2.dp)
+            .larguraLegivel()
+            .clip(RoundedCornerShape(Raio.lista))
+            .background(coresTema.alertaFundo)
+            .padding(Espaco.g),
+    ) {
+        Text("Não foi possível ler suas viagens agora.", fontSize = 17.sp, color = coresTema.alertaTexto)
+        BotaoSecundario(titulo = "Tentar de novo", onClick = aoTentarDeNovo)
     }
 }
 
@@ -491,6 +512,7 @@ private fun SeletorMoeda(estado: EstadoLancarGasto, estilo: TextStyle, aoTrocar:
  * editável com um toque; abaixo, o aviso de que ela não tem IOF. A busca
  * nunca mostra erro: sem sugestão, o campo fica vazio e o Salvar espera.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LinhaCotacao(estado: EstadoLancarGasto, aoMudar: (String) -> Unit) {
     val estilo = TextStyle(fontSize = 17.sp, color = coresTema.marcaTexto)
