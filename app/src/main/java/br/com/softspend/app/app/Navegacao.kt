@@ -94,6 +94,8 @@ import br.com.softspend.app.viewmodels.PerfilViewModel
 import br.com.softspend.app.viewmodels.RedefinirSenhaViewModel
 import br.com.softspend.app.viewmodels.TodosGastosViewModel
 import br.com.softspend.app.viewmodels.ViagensViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Rotas do app (docs/telas-android.md §2.1 — `SubViews/Rota.swift` do iOS). */
 object Rotas {
@@ -561,25 +563,31 @@ private fun ReceberNotaNasAbas(
     val chegadas by nota.chegadas.collectAsState()
     var pergunta by remember { mutableStateOf<NotaParaLancar?>(null) }
     var semViagem by remember { mutableStateOf(false) }
+    // O NavHost das abas é composto depois (dentro do Scaffold): antes da primeira tela, o
+    // controlador ainda não tem o mapa e navegar derruba o app (app aberto pelo "Compartilhar").
+    val navPronto = navAbas.currentBackStackEntryAsState().value != null
 
-    LaunchedEffect(chegadas, pode) {
-        if (!pode || !nota.aguardando) return@LaunchedEffect
+    LaunchedEffect(chegadas, pode, navPronto) {
+        if (!pode || !navPronto || !nota.aguardando) return@LaunchedEffect
         // A viagem é procurada antes de tomar: se o efeito cair no meio (o app
         // trancou, foi para o fundo), a nota continua esperando.
         val viagem = viagemDoBotaoMais(repositorio, container.relogio.hoje.value)
-        val formularioAberto = escondeAbas(navAbas.currentDestination?.route)
-        val arquivo = nota.tomar() ?: return@LaunchedEffect
-        when (val destino = destinoDaNota(logado = true, viagemDoInicio = viagem, formularioAberto = formularioAberto)) {
-            // Logado não cai aqui; se cair, a nota não fica guardada.
-            DestinoDaNota.Entrar -> Unit
-            DestinoDaNota.InicioSemViagem -> {
-                // O formulário aberto não é tocado: a nota não tem onde entrar.
-                if (!formularioAberto) irParaOInicio(navAbas)
-                semViagem = true
+        // A consulta pode voltar em outra thread; o NavController só aceita a principal.
+        withContext(Dispatchers.Main.immediate) {
+            val formularioAberto = escondeAbas(navAbas.currentDestination?.route)
+            val arquivo = nota.tomar() ?: return@withContext
+            when (val destino = destinoDaNota(logado = true, viagemDoInicio = viagem, formularioAberto = formularioAberto)) {
+                // Logado não cai aqui; se cair, a nota não fica guardada.
+                DestinoDaNota.Entrar -> Unit
+                DestinoDaNota.InicioSemViagem -> {
+                    // O formulário aberto não é tocado: a nota não tem onde entrar.
+                    if (!formularioAberto) irParaOInicio(navAbas)
+                    semViagem = true
+                }
+                DestinoDaNota.PerguntarDescarte -> pergunta = viagem?.let { NotaParaLancar(it, arquivo) }
+                is DestinoDaNota.Lancar ->
+                    abrirLancarComNota(navAbas, entrega, destino.cicloId, arquivo, descartarAtual = false)
             }
-            DestinoDaNota.PerguntarDescarte -> pergunta = viagem?.let { NotaParaLancar(it, arquivo) }
-            is DestinoDaNota.Lancar ->
-                abrirLancarComNota(navAbas, entrega, destino.cicloId, arquivo, descartarAtual = false)
         }
     }
 

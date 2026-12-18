@@ -4,6 +4,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -224,7 +227,8 @@ class ReceberNotaNavegacaoTest {
 
         regra.runOnIdle { container.notaRecebida.guardar(pdf()) }
         esperarTexto(TextosNotaRecebida.DESCARTAR)
-        regra.onNodeWithText("Cancelar").performClick()
+        // O formulário também tem um "Cancelar": este é o da pergunta.
+        regra.onAllNodesWithText("Cancelar").filterToOne(hasAnyAncestor(isDialog())).performClick()
         regra.waitForIdle()
 
         assertTrue(regra.onAllNodesWithText(TextosNotaRecebida.DESCARTAR).fetchSemanticsNodes().isEmpty())
