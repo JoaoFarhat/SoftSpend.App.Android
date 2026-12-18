@@ -695,7 +695,8 @@ class LancarGastoViewModel(
                 rascunho = rascunho.copy(diaId = diaPadrao?.id)
             }
             // A moeda que vem marcada é a da viagem (padrão Real); o rascunho
-            // que o processo morto deixou já tem a dele.
+            // que o processo morto deixou já tem a dele. "Lançar de novo" fica
+            // com a moeda da cópia, não com a da viagem.
             if (!restaurado && !copiaAplicada) rascunho = rascunho.trocarMoeda(viagem.moeda)
             iniciado = true
         }
@@ -715,7 +716,9 @@ class LancarGastoViewModel(
         }
         // Gasto novo em outra moeda: pede a sugestão (na edição a cotação guardada já está fixada).
         // Uma vez só, como o `.task` da tela do iOS: a viagem que muda depois não busca de novo.
-        if (iniciado && !pediuSugestaoInicial) {
+        // "Lançar de novo" espera a cópia chegar: ela traz a moeda dela e `aplicarCopia` pede a sugestão.
+        val esperandoCopia = copiarDe != null && !restaurado && !copiaIniciada
+        if (iniciado && !pediuSugestaoInicial && !esperandoCopia) {
             pediuSugestaoInicial = true
             prepararCotacao()
         }
@@ -744,6 +747,7 @@ class LancarGastoViewModel(
         if (RascunhoGasto.Campo.CATEGORIA in atual.camposEditados) novo = novo.copy(categoria = atual.categoria)
         mudarRascunho(novo.copy(camposEditados = atual.camposEditados))
         // Em outra moeda a cópia traz moeda e valor original, mas não a cotação: busca a sugestão de hoje.
+        // Em reais não há o que sugerir (precisaDeSugestao é falso) e a busca é só encerrada.
         pararBuscaCotacao()
         prepararCotacao()
     }
