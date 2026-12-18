@@ -716,7 +716,9 @@ class LancarGastoViewModel(
         }
         // Gasto novo em outra moeda: pede a sugestão (na edição a cotação guardada já está fixada).
         // Uma vez só, como o `.task` da tela do iOS: a viagem que muda depois não busca de novo.
-        if (iniciado && !pediuSugestaoInicial) {
+        // "Lançar de novo" espera a cópia chegar: ela traz a moeda dela e `aplicarCopia` pede a sugestão.
+        val esperandoCopia = copiarDe != null && !restaurado && !copiaIniciada
+        if (iniciado && !pediuSugestaoInicial && !esperandoCopia) {
             pediuSugestaoInicial = true
             prepararCotacao()
         }
