@@ -50,12 +50,33 @@ class NotaCompartilhadaTest {
         assertEquals(uri, resultado.uri)
     }
 
+    @Test fun documentoDeMidiaDoAndroidEntra() {
+        val uri = Uri.parse("content://com.android.providers.media.documents/document/image%3A123")
+
+        val resultado = aceita(uri)
+
+        assertEquals(uri, resultado.uri)
+    }
+
     @Test fun arquivoFileNaoEntra() {
         recusa(Intent.ACTION_SEND, listOf(Uri.parse("file:///storage/emulated/0/Pictures/nota.jpg")))
     }
 
     @Test fun arquivoDoProprioAppNaoEntra() {
         recusa(Intent.ACTION_SEND, listOf(Uri.parse("content://br.com.softspend.app.arquivos/relatorios/relatorio.pdf")))
+    }
+
+    @Test fun arquivoDoProprioAppComUsuarioNaAutoridadeNaoEntra() {
+        recusa(Intent.ACTION_SEND, listOf(Uri.parse("content://x@br.com.softspend.app.arquivos/a")))
+    }
+
+    @Test fun arquivoDoProprioAppEmMaiusculasNaoEntra() {
+        recusa(Intent.ACTION_SEND, listOf(Uri.parse("content://BR.COM.SOFTSPEND.APP.ARQUIVOS/a")))
+        recusa(Intent.ACTION_SEND, listOf(Uri.parse("content://X@BR.COM.SOFTSPEND.APP.ARQUIVOS/a")))
+    }
+
+    @Test fun usuarioNaAutoridadeNaoEntra() {
+        recusa(Intent.ACTION_SEND, listOf(Uri.parse("content://x@com.whatsapp.provider/media/foto.jpg")))
     }
 
     @Test fun autoridadeExatamenteDoAppNaoEntra() {
