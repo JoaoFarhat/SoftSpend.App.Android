@@ -56,6 +56,10 @@ class MensagemDeErroTest {
             "Sem espaço no celular; libere espaço e lance de novo.",
             ErroCompraSemViagem.SemEspaco().paraErro().mensagem,
         )
+        assertEquals(
+            "Não foi possível ler esta compra agora. Tente de novo.",
+            ErroCompraSemViagem.FilaIlegivel().paraErro().mensagem,
+        )
     }
 
     @Test fun erroDaFaturaMantemAFraseDele() {
