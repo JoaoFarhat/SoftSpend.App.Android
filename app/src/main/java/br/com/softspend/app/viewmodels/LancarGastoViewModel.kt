@@ -95,8 +95,10 @@ data class EstadoLancarGasto(
     /** O dia escolhido no rascunho, para o texto "Quarta, 23/07". */
     val diaEscolhido: Dia? = null,
     val faixa: FaixaDiaria? = null,
-    /** Editar: o gasto ainda não chegou do banco. */
+    /** O conteúdo ainda está sendo lido do banco antes de o formulário abrir. */
     val carregando: Boolean = true,
+    /** A viagem não pôde ser lida antes de o formulário iniciar: a tela oferece "Tentar de novo". */
+    val leituraFalhou: Boolean = false,
     /** Editar: o gasto foi apagado (aqui ou no sync). */
     val gastoNaoEncontrado: Boolean = false,
     /** Salvou: a tela fecha. */
@@ -207,6 +209,9 @@ class LancarGastoViewModel(
     /** A busca da cotação sugerida em andamento: cancelada ao trocar de moeda e ao salvar. */
     private var buscaCotacao: Job? = null
 
+    /** A coleta da viagem em andamento: recomeçada pelo "Tentar de novo". */
+    private var coletaViagem: Job? = null
+
     /** A primeira busca da sugestão (ao abrir) já foi pedida. */
     private var pediuSugestaoInicial = false
 
@@ -226,11 +231,7 @@ class LancarGastoViewModel(
         if (id == null) {
             _estado.update { it.copy(carregando = false) }
         } else {
-            viewModelScope.launch {
-                combine(repositorio.observarViagem(id), relogio.hoje) { viagem, hoje -> viagem to hoje }
-                    .capturarErroDeLeitura { _estado.update { it.copy(erro = ERRO_LER_DADOS) } }
-                    .collect { (viagem, hoje) -> aoMudarViagem(viagem, hoje) }
-            }
+            iniciarColetaViagem(id)
         }
         val origem = copiarDe
         // Processo morto: o SavedStateHandle já tem o rascunho (copiado ou
@@ -242,6 +243,7 @@ class LancarGastoViewModel(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    _estado.update { it.copy(erro = ERRO_LER_DADOS) }
                     null
                 }
                 aplicarCopia(gasto)
@@ -491,7 +493,33 @@ class LancarGastoViewModel(
         _estado.update { it.copy(erro = null) }
     }
 
+    /** Recomeça a coleta da viagem; antes de o formulário iniciar, a espera volta a ser a rodinha. */
+    fun tentarLerDeNovo() {
+        val id = cicloId ?: return
+        val antesDeIniciar = !iniciado
+        _estado.update { it.copy(carregando = antesDeIniciar, leituraFalhou = false, erro = null) }
+        iniciarColetaViagem(id)
+    }
+
     // MARK: Privado
+
+    private fun iniciarColetaViagem(id: UUID) {
+        coletaViagem?.cancel()
+        coletaViagem = viewModelScope.launch {
+            combine(repositorio.observarViagem(id), relogio.hoje) { viagem, hoje -> viagem to hoje }
+                .capturarErroDeLeitura { publicarErroDeLeitura() }
+                .collect { (viagem, hoje) -> aoMudarViagem(viagem, hoje) }
+        }
+    }
+
+    /** Erro na coleta contínua: antes do formulário iniciar vira a tela de nova tentativa; depois, só avisa. */
+    private fun publicarErroDeLeitura() {
+        if (iniciado) {
+            _estado.update { it.copy(leituraFalhou = false, erro = ERRO_LER_DADOS) }
+        } else {
+            _estado.update { it.copy(carregando = false, leituraFalhou = true, erro = ERRO_LER_DADOS) }
+        }
+    }
 
     private fun etapaInicial(): EtapaLancar {
         if (!comFoto) return EtapaLancar.CONFIRMAR
@@ -680,6 +708,7 @@ class LancarGastoViewModel(
                     rascunho = rascunho,
                     dias = diasValidos(viagem),
                     carregando = idGasto != null && !iniciado && !naoEncontrado,
+                    leituraFalhou = false,
                     gastoNaoEncontrado = naoEncontrado,
                 ),
             )
