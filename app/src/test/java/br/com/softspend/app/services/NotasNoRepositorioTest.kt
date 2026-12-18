@@ -1,5 +1,6 @@
 package br.com.softspend.app.services
 
+import android.database.sqlite.SQLiteException
 import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.DiaSoftexResponse
 import br.com.softspend.app.models.GastosDia
@@ -9,6 +10,8 @@ import br.com.softspend.app.network.APIError
 import java.io.File
 import java.math.BigDecimal
 import java.util.UUID
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -207,6 +210,85 @@ class NotasNoRepositorioTest {
         assertEquals(1, c.arquivosDeNota().size)
         assertArrayEquals(foto, abrir(c.gasto()))
     }
+
+    // endregion
+
+    // region Sair da tela no meio do salvar
+
+    /**
+     * A tela fecha (o `viewModelScope` é cancelado) dentro da transação, logo
+     * depois do `inserir`: a linha fica gravada e a nota dela continua no disco.
+     */
+    @Test fun criarComNotaCanceladoNaTransacaoGuardaLinhaEArquivo() = runTest {
+        val dia = diaVivo()
+        lateinit var chamada: Job
+        c.gastoDao.depoisDeGravar = { chamada.cancel() }
+
+        chamada = launch {
+            c.repo.criarGasto(dia.id, "Almoço", BigDecimal("25"), Categoria.ALIMENTACAO, ComprovanteParaGravar(foto))
+        }
+        chamada.join()
+
+        assertTrue(chamada.isCancelled)
+        val gasto = c.gasto()
+        assertEquals(1, c.arquivosDeNota().size)
+        assertArrayEquals(foto, abrir(gasto))
+        assertValor("25", c.s.ciclo().gastoTotal)
+    }
+
+    /** O mesmo ao trocar a nota: a linha aponta para a nova, que abre, e a anterior sai. */
+    @Test fun anexarCanceladoNaTransacaoGuardaANovaEApagaAAnterior() = runTest {
+        val gasto = c.subirGastoSemNota()
+        c.repo.anexarComprovante(gasto.id, foto, "image/jpeg")
+        val primeiro = c.gasto().comprovanteDataCriptografado
+        val nova = CenarioDeNota.foto("SEGUNDA")
+        lateinit var chamada: Job
+        c.gastoDao.depoisDeGravar = { chamada.cancel() }
+
+        chamada = launch { c.repo.anexarComprovante(gasto.id, nova, "application/pdf") }
+        chamada.join()
+
+        assertTrue(chamada.isCancelled)
+        val depois = c.gasto()
+        assertNotEquals(primeiro, depois.comprovanteDataCriptografado)
+        assertEquals("application/pdf", depois.comprovanteMime)
+        assertArrayEquals(nova, abrir(depois))
+        assertEquals(1, c.arquivosDeNota().size)
+    }
+
+    /** A transação que falha de verdade (erro do SQLite) continua apagando a nota nova. */
+    @Test fun criarComTransacaoQueFalhaApagaANota() = runTest {
+        val dia = diaVivo()
+        c.gastoDao.falhaAoGravar = SQLiteException("disco cheio")
+
+        esperarErro(SQLiteException::class.java) {
+            c.repo.criarGasto(dia.id, "Almoço", BigDecimal("25"), Categoria.ALIMENTACAO, ComprovanteParaGravar(foto))
+        }
+
+        assertTrue(c.s.gastos().isEmpty())
+        assertValor("0", c.s.ciclo().gastoTotal)
+        assertEquals(emptyList<File>(), c.arquivosDeNota())
+        assertEquals(0, c.envios)
+    }
+
+    @Test fun anexarComTransacaoQueFalhaApagaANovaEMantemAAnterior() = runTest {
+        val gasto = c.subirGastoSemNota()
+        c.repo.anexarComprovante(gasto.id, foto, "image/jpeg")
+        val antes = c.gasto()
+        c.gastoDao.falhaAoGravar = SQLiteException("disco cheio")
+
+        esperarErro(SQLiteException::class.java) {
+            c.repo.anexarComprovante(gasto.id, CenarioDeNota.foto("SEGUNDA"), "image/jpeg")
+        }
+
+        assertEquals(antes, c.gasto())
+        assertArrayEquals(foto, abrir(antes))
+        assertEquals(1, c.arquivosDeNota().size)
+    }
+
+    // endregion
+
+    // region Leitura
 
     @Test fun lerComprovanteDoRepositorio() = runTest {
         val gasto = c.subirGastoSemNota()

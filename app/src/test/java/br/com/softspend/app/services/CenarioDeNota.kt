@@ -85,6 +85,9 @@ internal class CenarioDeNota : AutoCloseable {
     var semEspaco = false
     var envios = 0
     val listas = FakeListasAPI()
+
+    /** O DAO real com os ganchos de cancelar e de falhar dentro da transação. */
+    val gastoDao = GastoDaoContador(s.banco.gastoDao())
     val repo = RepositorioViagens(
         banco = s.banco,
         api = listas,
@@ -94,6 +97,7 @@ internal class CenarioDeNota : AutoCloseable {
         relogio = s.relogio,
         pedirEnvio = { envios++ },
         notas = notas,
+        gastoDaoParaTeste = gastoDao,
     )
 
     override fun close() = s.close()
