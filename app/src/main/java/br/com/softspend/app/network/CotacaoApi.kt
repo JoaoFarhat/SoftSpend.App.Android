@@ -42,9 +42,10 @@ internal data class CotacaoResponse(
     @SerialName("data_cotacao")
     @Serializable(with = TextoOuNuloDaAPI::class) val dataCotacao: String? = null,
 ) {
-    /** A sugestão, ou `null` quando a cotação veio ausente, ilegível ou não positiva. */
+    /** A sugestão, ou `null` quando a cotação veio ausente, ilegível, não positiva ou de outra moeda. */
     fun sugestao(moedaPedida: String): CotacaoSugerida? {
         val valor = cotacao?.takeIf { it > BigDecimal.ZERO } ?: return null
+        if (moeda != null && moeda.uppercase() != moedaPedida.uppercase()) return null
         return CotacaoSugerida(moeda = moeda ?: moedaPedida, cotacao = valor, data = data ?: dataCotacao)
     }
 
