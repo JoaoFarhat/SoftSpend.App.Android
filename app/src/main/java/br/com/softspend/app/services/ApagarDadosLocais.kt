@@ -252,7 +252,7 @@ object ApagarDadosLocais {
 
     /** Todas as SharedPreferences do app, em commit síncrono: exclusão de
      *  conta não pode ficar valendo a batida do `apply`. Exceção: a escolha
-     *  "Avisos de diária" (fase 6a) fica; as chaves dos avisos já enviados e a
+     *  "Avisos de diária" (fase 6a) e a do "Lembrete de fim do dia" ficam; as chaves dos avisos já enviados e a
      *  marca de "permissão já pedida" saem com o resto. Um `commit` que não
      *  gravou conta como falha. */
     private fun apagarPreferencias(contexto: Context) {
@@ -262,15 +262,16 @@ object ApagarDadosLocais {
             ?.filter { it.isFile && it.extension == "xml" }
             ?.forEach { arquivo ->
                 val preferencias = contexto.getSharedPreferences(arquivo.nameWithoutExtension, Context.MODE_PRIVATE)
-                val avisosAtivos = if (arquivo.nameWithoutExtension == AvisosSalvos.ARQUIVO &&
-                    preferencias.contains(AvisoDiaria.CHAVE_ATIVOS)
-                ) {
-                    preferencias.getBoolean(AvisoDiaria.CHAVE_ATIVOS, true)
+                // As escolhas "Avisos de diária" e "Lembrete de fim do dia" ficam.
+                val escolhas = if (arquivo.nameWithoutExtension == AvisosSalvos.ARQUIVO) {
+                    listOf(AvisoDiaria.CHAVE_ATIVOS, LembreteFimDoDiaApp.CHAVE_ATIVO)
+                        .filter(preferencias::contains)
+                        .associateWith { preferencias.getBoolean(it, true) }
                 } else {
-                    null
+                    emptyMap()
                 }
                 val edicao = preferencias.edit().clear()
-                avisosAtivos?.let { edicao.putBoolean(AvisoDiaria.CHAVE_ATIVOS, it) }
+                escolhas.forEach { (chave, valor) -> edicao.putBoolean(chave, valor) }
                 if (!edicao.commit()) naoGravaram += arquivo.nameWithoutExtension
             }
         check(naoGravaram.isEmpty()) { "Preferências que não saíram: ${naoGravaram.joinToString()}" }

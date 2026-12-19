@@ -130,6 +130,30 @@ do registro rápido (D6). Não dispara ao sincronizar, ao abrir o app, ao lança
   faz, aqui é um cuidado a mais) e **apagar conta** também limpa `avisosDiariaEnviados` e `avisosDiariaPermissaoPedida`
   (a preferência `avisosDiariaAtivos` fica, como a de tema).
 
+### 3.3.1 Notificações do app (lista)
+
+| Canal | Nome | Quando sai | Tela travada | Agendamento |
+|---|---|---|---|---|
+| `avisos_diaria` | Avisos de diária | ao salvar um gasto de hoje (80% e passou da diária) | "Aviso de diária" | nenhum: sai na hora |
+| `lembrete_fim_do_dia` | Lembrete de fim do dia | às 20h, se o dia da viagem `Durante` ficou sem gasto | "Lembrete de gasto" (sem a cidade) | **um** alarme inexato |
+
+O lembrete de fim do dia (`services/LembreteFimDoDiaApp.kt`, regra em `LembreteFimDoDia.planejar`):
+
+- **Um alarme só**, inexato: `AlarmManager.set` com `RTC` (sem `_WAKEUP`), como a virada do widget. `PendingIntent` imutável e
+  explícito, `requestCode` próprio, para o `LembreteFimDoDiaReceiver` (`exported="false"`, sem filtro). **Nenhuma permissão nova**:
+  nada de `SCHEDULE_EXACT_ALARM`, `USE_EXACT_ALARM`, serviço em primeiro plano, WorkManager ou `RECEIVE_BOOT_COMPLETED` (ManifestTest).
+- **Replanejar** num ponto só: o `PainelHojeAtualizador` (gravar, sincronizar, trocar de conta, virar o dia), mais a abertura do app
+  e a chave do Perfil. Lê do repositório do usuário logado (a viagem do início). Chave desligada, sem usuário ou sem permissão: só
+  cancela. Banco ilegível (erro na leitura) ou sem espaço (banco só em memória): não mexe em nada.
+- **Disparo:** o receiver relê o banco e só notifica se ainda há usuário, a viagem segue `Durante`, o dia continua sem gasto (vale o
+  gasto lido na sincronização) e ainda é o mesmo dia local; depois agenda o próximo. Atrasado depois da meia-noite: não notifica.
+- **Reiniciar o celular apaga o alarme**: ele volta quando o app abre (aceito; sem receiver de boot).
+- **Permissão:** a mesma marca `avisosDiariaPermissaoPedida` (o app pergunta uma vez só). Pede ao ligar a chave e depois de salvar um
+  gasto numa viagem `Durante`; nunca na abertura. Negada: nenhum alarme.
+- **Sair, sair por login ilegível e excluir a conta:** cancelam o alarme e as notificações do lembrete (só as do canal dele).
+- Perfil: chave "Lembrete de fim do dia", ligada de início (`lembreteFimDoDiaAtivo`, nas preferências `avisos`), com o apoio
+  "Avisa às 20h se o dia da viagem ficou sem gasto". Apagar a conta mantém a escolha, como a dos avisos.
+
 ### 3.4 Testes da 6a
 
 Porta dos 14 casos de `AvisoDiariaTests` (nomes equivalentes), em testes de unidade:

@@ -9,6 +9,7 @@ import br.com.softspend.app.services.ConsentimentoEmMemoria
 import br.com.softspend.app.services.AvisosDeDiaria
 import br.com.softspend.app.services.BloqueioDoApp
 import br.com.softspend.app.services.EstadoAutenticacao
+import br.com.softspend.app.services.LembreteFimDoDiaApp
 import br.com.softspend.app.services.ResultadoBiometria
 import br.com.softspend.app.services.GuardaTema
 import br.com.softspend.app.tema.PreferenciaTema
@@ -44,6 +45,10 @@ data class EstadoPerfil(
     val bloqueioAtivo: Boolean = false,
     /** O celular não tem bloqueio de tela: desligado não liga; ligado abre sem pedir até desligar. */
     val semTravaNoCelular: Boolean = false,
+    /** A linha "Lembrete de fim do dia" existe (`false` nos testes sem lembrete). */
+    val temLembrete: Boolean = false,
+    /** A chave "Lembrete de fim do dia" (ausente = ligada). */
+    val lembreteAtivo: Boolean = true,
 )
 
 /**
@@ -63,6 +68,8 @@ class PerfilViewModel(
     private val bloqueio: BloqueioDoApp? = null,
     /** O celular tem bloqueio de tela (relido ao voltar das configurações). */
     private val celularTemTrava: () -> Boolean = { true },
+    /** O lembrete de fim do dia; `null` esconde a linha. */
+    private val lembrete: LembreteFimDoDiaApp? = null,
 ) : ViewModel() {
 
     private val confirmando = MutableStateFlow(false)
@@ -71,6 +78,7 @@ class PerfilViewModel(
     /** As notificações do app estão ligadas no Android (relido ao voltar das configurações). */
     private val permitidas = MutableStateFlow(avisos?.permissao?.permitida() ?: true)
     private val ativos: StateFlow<Boolean> = avisos?.guarda?.ativos ?: MutableStateFlow(true)
+    private val lembreteAtivo: StateFlow<Boolean> = lembrete?.guarda?.lembreteAtivo ?: MutableStateFlow(true)
 
     private val bloqueioAtivo: StateFlow<Boolean> = bloqueio?.ativo ?: MutableStateFlow(false)
     private val temTrava = MutableStateFlow(bloqueio == null || celularTemTrava())
@@ -81,8 +89,8 @@ class PerfilViewModel(
             guardaTema.tema,
             confirmando,
             leitura,
-            combine(ativos, permitidas, bloqueioAtivo, temTrava) { ligados, ok, travado, trava ->
-                Preferencias(ligados, ok, travado, trava)
+            combine(ativos, permitidas, bloqueioAtivo, temTrava, lembreteAtivo) { ligados, ok, travado, trava, lembra ->
+                Preferencias(ligados, ok, travado, trava, lembra)
             },
         ) { sessao, tema, aberto, lendo, p ->
             montar(sessao, tema, aberto, lendo, p)
@@ -95,7 +103,7 @@ class PerfilViewModel(
                     guardaTema.tema.value,
                     confirmando.value,
                     leitura.value,
-                    Preferencias(ativos.value, permitidas.value, bloqueioAtivo.value, temTrava.value),
+                    Preferencias(ativos.value, permitidas.value, bloqueioAtivo.value, temTrava.value, lembreteAtivo.value),
                 ),
             )
 
@@ -105,6 +113,7 @@ class PerfilViewModel(
         val notificacoesPermitidas: Boolean,
         val bloqueioAtivo: Boolean,
         val celularTemTrava: Boolean,
+        val lembreteAtivo: Boolean,
     )
 
     /**
@@ -146,6 +155,19 @@ class PerfilViewModel(
     fun mudarAvisos(ligados: Boolean) {
         avisos?.guarda?.gravarAtivos(ligados)
         reconferirNotificacoes()
+    }
+
+    /**
+     * O interruptor "Lembrete de fim do dia": ligar pede a permissão se ainda
+     * não foi perguntada (uma vez só, a mesma marca dos avisos); as duas
+     * posições replanejam o alarme (desligar cancela).
+     */
+    fun mudarLembrete(ligado: Boolean) {
+        val l = lembrete ?: return
+        viewModelScope.launch {
+            l.mudarChave(ligado).join()
+            reconferirNotificacoes()
+        }
     }
 
     /** A tela voltou (talvez das configurações do Android): relê se as notificações estão ligadas. */
@@ -201,10 +223,13 @@ class PerfilViewModel(
         erro = sessao.mensagemDeErro?.let { MensagemDeErro(titulo = TITULO_ERRO_EXCLUSAO, mensagem = it) },
         temAvisos = avisos != null,
         avisosAtivos = p.avisosAtivos,
-        notificacoesDesligadas = avisos != null && p.avisosAtivos && !p.notificacoesPermitidas,
+        notificacoesDesligadas = avisos != null &&
+            (p.avisosAtivos || (lembrete != null && p.lembreteAtivo)) && !p.notificacoesPermitidas,
         temBloqueio = bloqueio != null,
         bloqueioAtivo = p.bloqueioAtivo,
         semTravaNoCelular = bloqueio != null && !p.celularTemTrava,
+        temLembrete = lembrete != null,
+        lembreteAtivo = p.lembreteAtivo,
     )
 
     companion object {

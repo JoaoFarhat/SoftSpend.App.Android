@@ -6,5 +6,6 @@
 - Nomenclatura: identificadores novos (componentes de UI, recursos) em português camelCase; tipos de domínio já existentes no iOS seguem em inglês (`User`, `CicloSoftex`, `GastosDia`...).
 - Segredos (tokens, chaves) só pelo Android Keystore. Nada de texto de gasto, token, chave ou senha em log. O backup do Android fica desligado (`allowBackup="false"` e regras de extração vazias).
 - Ambientes: `debug` e `release` apontam para o mesmo `BuildConfig.BASE_URL` (`https://softspend.com.br`, o `APIEnvironment.production` do iOS); o sufixo `.debug` separa o app de desenvolvimento do de produção no aparelho.
+- Lembrete de fim do dia = um alarme só, inexato (`AlarmManager.set` com `RTC`), sem permissão nova (nada de alarme exato, serviço em primeiro plano, WorkManager ou receiver de boot); detalhes em `docs/open-finance-e-atalhos-android.md` §3.3.1.
 - Commits: mensagens simples, sem trailers "Generated with" ou "Co-Authored-By".
 - Build: `./gradlew assembleDebug`. Testes: `./gradlew testDebugUnitTest`; instrumentados (com o emulador ligado): `./gradlew connectedDebugAndroidTest`. Lint: `./gradlew lintDebug`.

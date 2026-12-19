@@ -180,8 +180,11 @@ interface GuardaAvisos {
     var permissaoPedida: Boolean
 }
 
-/** As SharedPreferences `avisos` (o `UserDefaults` do iOS). */
-class AvisosSalvos(private val preferencias: SharedPreferences) : GuardaAvisos {
+/**
+ * As SharedPreferences `avisos` (o `UserDefaults` do iOS). Guarda também a
+ * chave "Lembrete de fim do dia" ([GuardaLembrete]), com a mesma marca do pedido.
+ */
+class AvisosSalvos(private val preferencias: SharedPreferences) : GuardaAvisos, GuardaLembrete {
 
     constructor(contexto: Context) : this(contexto.getSharedPreferences(ARQUIVO, Context.MODE_PRIVATE))
 
@@ -191,6 +194,14 @@ class AvisosSalvos(private val preferencias: SharedPreferences) : GuardaAvisos {
     override fun gravarAtivos(ativos: Boolean) {
         preferencias.edit { putBoolean(AvisoDiaria.CHAVE_ATIVOS, ativos) }
         _ativos.value = ativos
+    }
+
+    private val _lembreteAtivo = MutableStateFlow(preferencias.getBoolean(LembreteFimDoDiaApp.CHAVE_ATIVO, true))
+    override val lembreteAtivo: StateFlow<Boolean> = _lembreteAtivo.asStateFlow()
+
+    override fun gravarLembreteAtivo(ativo: Boolean) {
+        preferencias.edit { putBoolean(LembreteFimDoDiaApp.CHAVE_ATIVO, ativo) }
+        _lembreteAtivo.value = ativo
     }
 
     // `getStringSet` devolve o conjunto interno: copiar antes de usar.

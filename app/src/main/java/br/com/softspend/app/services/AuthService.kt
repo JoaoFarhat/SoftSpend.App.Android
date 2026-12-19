@@ -151,6 +151,11 @@ class AuthService(
      */
     private val esvaziarNotaRecebida: () -> Unit = {},
     /**
+     * Cancela o alarme do lembrete de fim do dia e tira da bandeja só as
+     * notificações dele (`LembreteFimDoDiaApp.sair`): toda saída de sessão chama.
+     */
+    private val cancelarLembrete: () -> Unit = {},
+    /**
      * O marcador "apagar dados de <userId> pendente" (docs/exclusao-de-conta.md):
      * gravado antes do `DELETE /auth/conta`, só sai quando a limpeza local
      * terminou sem falha. No aparelho é um arquivo em `noBackupFilesDir`
@@ -297,6 +302,8 @@ class AuthService(
         runCatching { apagarRelatorios() }
         // Os avisos de diária têm valor de gasto: não ficam na bandeja de quem saiu.
         runCatching { cancelarNotificacoes() }
+        // O alarme do lembrete era da conta que saiu (a próxima conta replaneja o dela).
+        runCatching { cancelarLembrete() }
         // O bloqueio desliga junto (e a cortina abre para a tela de entrada).
         runCatching { desligarBloqueio() }
         _estado.update { it.copy(usuarioAtual = null, autenticado = false) }
@@ -607,6 +614,7 @@ class AuthService(
             avisadorDoWidget: AvisadorDoWidget = AvisadorDoWidget.Nenhum,
             desligarBloqueio: () -> Unit = {},
             esvaziarNotaRecebida: () -> Unit = {},
+            cancelarLembrete: () -> Unit = {},
         ): AuthService {
             val escopo = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
             val cofre = CofreKeystore(contexto)
@@ -677,6 +685,7 @@ class AuthService(
                 },
                 desligarBloqueio = desligarBloqueio,
                 esvaziarNotaRecebida = esvaziarNotaRecebida,
+                cancelarLembrete = cancelarLembrete,
                 relogio = relogio,
             )
             return auth

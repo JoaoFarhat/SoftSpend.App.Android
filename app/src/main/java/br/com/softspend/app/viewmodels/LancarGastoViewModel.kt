@@ -31,6 +31,7 @@ import br.com.softspend.app.services.Consentimento
 import br.com.softspend.app.services.ConsentimentoEmMemoria
 import br.com.softspend.app.services.ErroDeComprovante
 import br.com.softspend.app.services.AvisosDeDiaria
+import br.com.softspend.app.services.LembreteFimDoDiaApp
 import br.com.softspend.app.services.ErroSemEspaco
 import br.com.softspend.app.services.FalhaComprovante
 import br.com.softspend.app.services.LeituraComprovante
@@ -178,6 +179,8 @@ class LancarGastoViewModel(
     private val cotacaoApi: CotacaoApi? = null,
     /** Onde fica a última cotação usada em cada moeda. */
     private val guardaCotacoes: GuardaValoresDeTexto = GuardaDeCotacoesEmMemoria(),
+    /** O lembrete de fim do dia: pede a permissão depois do gasto (como os avisos); `null` nos testes. */
+    private val lembrete: LembreteFimDoDiaApp? = null,
 ) : ViewModel() {
 
     private val cicloId: UUID? = uuid(salvo.get<String>(ARG_CICLO_ID))
@@ -637,13 +640,15 @@ class LancarGastoViewModel(
      * **depois** da gravação. Falha aqui não desfaz nem esconde o salvamento.
      */
     private suspend fun avisarSeForDeHoje(diaId: UUID) {
-        val avisos = avisos ?: return
+        if (avisos == null && lembrete == null) return
         val id = cicloId ?: return
         try {
             val hoje = relogio.hoje.value
             val viagem = repositorio.observarViagem(id).first() ?: return
             if (viagem.dias.firstOrNull { it.id == diaId }?.data != hoje) return
-            avisos.verificar(viagem, hoje)
+            val trabalhoDosAvisos = avisos?.verificar(viagem, hoje)
+            // O lembrete pede depois dos avisos (a mesma marca): o app nunca pergunta duas vezes.
+            lembrete?.aoSalvarGasto(viagem, hoje, antes = trabalhoDosAvisos)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

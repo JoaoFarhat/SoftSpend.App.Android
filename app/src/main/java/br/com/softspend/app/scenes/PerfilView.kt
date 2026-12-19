@@ -121,6 +121,15 @@ fun PerfilView(vm: PerfilViewModel, aoVoltar: () -> Unit, aoAbrirAtalho: () -> U
                         LinhaInterruptor("Avisos de diária", ligado = estado.avisosAtivos, aoMudar = vm::mudarAvisos)
                         Divisoria()
                     }
+                    if (estado.temLembrete) {
+                        LinhaInterruptor(
+                            titulo = TextosPerfil.LEMBRETE_FIM_DO_DIA,
+                            ligado = estado.lembreteAtivo,
+                            aoMudar = vm::mudarLembrete,
+                            apoio = TextosPerfil.LEMBRETE_FIM_DO_DIA_APOIO,
+                        )
+                        Divisoria()
+                    }
                     // A ajuda do atalho (fase 6b), no lugar do "Apple Pay (atalho)" do iOS.
                     LinhaNavegacao("Atalho Registrar gasto", aoTocar = aoAbrirAtalho)
                     Divisoria()
@@ -256,6 +265,9 @@ fun PerfilView(vm: PerfilViewModel, aoVoltar: () -> Unit, aoAbrirAtalho: () -> U
 
 /** Textos da linha "Bloquear o app". */
 object TextosPerfil {
+    /** O lembrete de fim do dia, com o texto de apoio igual ao do iPhone. */
+    const val LEMBRETE_FIM_DO_DIA = "Lembrete de fim do dia"
+    const val LEMBRETE_FIM_DO_DIA_APOIO = "Avisa às 20h se o dia da viagem ficou sem gasto"
     const val BLOQUEAR_APP = "Bloquear o app"
     const val BLOQUEAR_APP_APOIO = "Pede a digital, o rosto ou a senha do celular ao abrir o SoftSpend."
     /** Regra 2: o celular sem bloqueio de tela e a chave desligada (a chave fica apagada). */
@@ -385,6 +397,8 @@ private fun LinhaInterruptor(
     ligado: Boolean,
     aoMudar: (Boolean) -> Unit,
     habilitado: Boolean = true,
+    /** Uma linha de apoio embaixo do título (lida junto pelo TalkBack). */
+    apoio: String? = null,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -395,12 +409,16 @@ private fun LinhaInterruptor(
             .toggleable(value = ligado, enabled = habilitado, role = Role.Switch, onValueChange = aoMudar)
             .padding(horizontal = Espaco.g, vertical = Espaco.p),
     ) {
-        Text(
-            titulo,
-            fontSize = 17.sp,
-            color = coresTema.texto.copy(alpha = if (habilitado) 1f else 0.45f),
-            modifier = Modifier.weight(1f),
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                titulo,
+                fontSize = 17.sp,
+                color = coresTema.texto.copy(alpha = if (habilitado) 1f else 0.45f),
+            )
+            if (apoio != null) {
+                Text(apoio, fontSize = 13.sp, color = coresTema.textoFraco)
+            }
+        }
         Switch(
             checked = ligado,
             onCheckedChange = null,
