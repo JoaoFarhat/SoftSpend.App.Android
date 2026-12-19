@@ -1,6 +1,7 @@
 package br.com.softspend.app.services
 
 import android.content.Context
+import android.database.sqlite.SQLiteException
 import androidx.test.core.app.ApplicationProvider
 import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.CicloResponse
@@ -121,6 +122,7 @@ class PainelHojeAtualizadorTest {
             usuarioAtual = { usuario.value },
             espera = ESPERA_VIRTUAL,
             io = StandardTestDispatcher(scheduler),
+            agoraMs = { scheduler.currentTime },
             registrar = registrar,
         ).iniciar(escopoVirtual)
         return escopoVirtual
@@ -263,6 +265,91 @@ class PainelHojeAtualizadorTest {
                 listOf(1_000L, 2_000L, 4_000L, 8_000L, 16_000L, 32_000L, 60_000L, 60_000L),
                 intervalos,
             )
+            assertTrue(falhasDoEscopo.isEmpty())
+        } finally {
+            escopoVirtual.cancel()
+        }
+    }
+
+    @Test fun viagemSeguidaDeErroNaoFicaPresaEmUmSegundo() = runTest {
+        val viagem = viagemDeTeste(
+            titulo = "Cuiabá, MT",
+            ida = LocalDate.of(2026, 7, 10),
+            volta = LocalDate.of(2026, 7, 12),
+        )
+        var assinaturas = 0
+        val falhasDoEscopo = mutableListOf<Throwable>()
+        val escopoVirtual = iniciarNoTempoVirtual(
+            scheduler = testScheduler,
+            viagemDoInicio = {
+                flow {
+                    assinaturas++
+                    emit(viagem)
+                    delay(ESPERA_VIRTUAL + 1)
+                    throw SQLiteException("página corrompida")
+                }
+            },
+            falhasDoEscopo = falhasDoEscopo,
+        )
+        try {
+            runCurrent()
+            assertEquals(1, assinaturas)
+
+            testScheduler.advanceTimeBy(600_000)
+            runCurrent()
+
+            assertTrue("assinaturas demais em 10 minutos: $assinaturas", assinaturas <= 15)
+            assertTrue(falhasDoEscopo.isEmpty())
+        } finally {
+            escopoVirtual.cancel()
+        }
+    }
+
+    @Test fun falhaDepoisDeUmMinutoSemErrarVoltaAEsperarUmSegundo() = runTest {
+        val viagem = viagemDeTeste(
+            titulo = "Cuiabá, MT",
+            ida = LocalDate.of(2026, 7, 10),
+            volta = LocalDate.of(2026, 7, 12),
+        )
+        var assinaturas = 0
+        val falhasDoEscopo = mutableListOf<Throwable>()
+        val escopoVirtual = iniciarNoTempoVirtual(
+            scheduler = testScheduler,
+            viagemDoInicio = {
+                flow {
+                    assinaturas++
+                    when (assinaturas) {
+                        1 -> throw SQLiteException("página corrompida")
+                        2 -> {
+                            emit(viagem)
+                            delay(60_000)
+                            throw SQLiteException("página corrompida")
+                        }
+                        else -> emit(viagem)
+                    }
+                }
+            },
+            falhasDoEscopo = falhasDoEscopo,
+        )
+        try {
+            runCurrent()
+            assertEquals(1, assinaturas)
+
+            testScheduler.advanceTimeBy(1_000)
+            runCurrent()
+            assertEquals(2, assinaturas)
+
+            testScheduler.advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(2, assinaturas)
+
+            testScheduler.advanceTimeBy(999)
+            runCurrent()
+            assertEquals(2, assinaturas)
+
+            testScheduler.advanceTimeBy(1)
+            runCurrent()
+            assertEquals(3, assinaturas)
             assertTrue(falhasDoEscopo.isEmpty())
         } finally {
             escopoVirtual.cancel()

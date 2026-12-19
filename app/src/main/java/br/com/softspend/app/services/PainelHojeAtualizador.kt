@@ -1,5 +1,6 @@
 package br.com.softspend.app.services
 
+import android.os.SystemClock
 import android.util.Log
 import br.com.softspend.app.models.PainelHoje
 import br.com.softspend.app.models.Viagem
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -57,6 +59,7 @@ class PainelHojeAtualizador(
     private val usuarioAtual: () -> String?,
     private val espera: Long = ESPERA_MS,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val agoraMs: () -> Long = SystemClock::elapsedRealtime,
     private val registrar: (String) -> Unit = { Log.w(TAG, it) },
 ) {
     private sealed interface Pedido {
@@ -73,13 +76,40 @@ class PainelHojeAtualizador(
                     flowOf<Pedido>(Pedido.Apagar)
                 } else {
                     var esperaDoErro = ESPERA_ERRO_INICIAL_MS
+                    var ultimaFalhaMs: Long? = null
+                    var assinaturaComecouMs: Long? = null
+                    var viagemChegouNestaAssinatura = false
+
+                    fun zerarEsperaSeEstabilizou(agora: Long) {
+                        val comecoDaAssinatura = assinaturaComecouMs ?: return
+                        val ultimaFalha = ultimaFalhaMs ?: return
+                        if (viagemChegouNestaAssinatura &&
+                            agora - ultimaFalha >= ESPERA_ERRO_TETO_MS &&
+                            agora - comecoDaAssinatura >= ESPERA_ERRO_TETO_MS
+                        ) {
+                            esperaDoErro = ESPERA_ERRO_INICIAL_MS
+                        }
+                    }
+
                     combine(
                         flow<Viagem?> { emitAll(viagemDoInicio(id)) }.debounce(espera),
                         hoje.distinctUntilChanged(),
                     ) { viagem, dia -> Pedido.Gravar(id, viagem, dia) }
-                        .onEach { esperaDoErro = ESPERA_ERRO_INICIAL_MS }
+                        .onStart {
+                            assinaturaComecouMs = agoraMs()
+                            viagemChegouNestaAssinatura = false
+                        }
+                        .onEach {
+                            viagemChegouNestaAssinatura = true
+                            zerarEsperaSeEstabilizou(agoraMs())
+                        }
                         .retryWhen { erro, _ ->
                             if (erro is CancellationException) throw erro
+                            val agora = agoraMs()
+                            zerarEsperaSeEstabilizou(agora)
+                            ultimaFalhaMs = agora
+                            assinaturaComecouMs = null
+                            viagemChegouNestaAssinatura = false
                             registrar("Viagem do início do widget falhou: ${erro::class.simpleName}")
                             delay(esperaDoErro)
                             esperaDoErro = (esperaDoErro * 2).coerceAtMost(ESPERA_ERRO_TETO_MS)
