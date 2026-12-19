@@ -113,6 +113,8 @@ class LembreteFimDoDiaAppTest {
         var semEspaco = false
         var agora: Instant = em(21, 10)
         val leituras = mutableListOf<LocalDate>()
+        var bloqueio = false
+        var leiturasDoBloqueio = 0
 
         val lembrete = LembreteFimDoDiaApp(
             agendador = agendador,
@@ -129,6 +131,10 @@ class LembreteFimDoDiaAppTest {
             fuso = { fuso },
             agora = { agora },
             registrar = {},
+            bloqueioAtivo = {
+                leiturasDoBloqueio++
+                bloqueio
+            },
         )
 
         fun replanejar(viagens: List<Viagem> = this.viagens, instante: Instant = agora) =
@@ -197,6 +203,30 @@ class LembreteFimDoDiaAppTest {
         assertEquals(em(22, 20) to idDe(viagem, 22), b.agendador.alarme)
         // Releu o banco para o dia do disparo.
         assertEquals(listOf(d(21)), b.leituras)
+    }
+
+    /**
+     * Com o "Bloquear o app" ligado, o título sai sem a cidade. O bloqueio é
+     * lido no disparo, não ao agendar: ligado depois de agendar, já vale.
+     */
+    @Test fun disparoComBloqueioLigadoEscondeACidade() = runBlocking {
+        val b = Bancada()
+        b.viagens = listOf(viagem)
+        b.replanejar()
+        assertEquals(0, b.leiturasDoBloqueio)
+
+        b.bloqueio = true
+        assertTrue(b.lembrete.aoDisparar(idDe(viagem, 21), em(21, 20, 3)))
+
+        assertEquals("Lembrete de gasto", b.agendador.ultimoTitulo)
+        assertFalse(b.agendador.ultimoTitulo.orEmpty().contains("Cuiabá"))
+        assertFalse(b.agendador.ultimoCorpo.orEmpty().contains("Cuiabá"))
+        assertEquals(1, b.leiturasDoBloqueio)
+
+        // Desligado de novo, o disparo seguinte volta a dizer a cidade.
+        b.bloqueio = false
+        assertTrue(b.lembrete.aoDisparar(idDe(viagem, 22), em(22, 20, 3)))
+        assertEquals("Você não lançou nada hoje em Cuiabá", b.agendador.ultimoTitulo)
     }
 
     @Test fun disparoComGastoLancadoNoMeioTempoNaoNotificaEReplaneja() = runBlocking {

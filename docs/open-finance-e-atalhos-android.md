@@ -147,6 +147,8 @@ O lembrete de fim do dia (`services/LembreteFimDoDiaApp.kt`, regra em `LembreteF
   cancela. Banco ilegível (erro na leitura) ou sem espaço (banco só em memória): não mexe em nada.
 - **Disparo:** o receiver relê o banco e só notifica se ainda há usuário, a viagem segue `Durante`, o dia continua sem gasto (vale o
   gasto lido na sincronização) e ainda é o mesmo dia local; depois agenda o próximo. Atrasado depois da meia-noite: não notifica.
+- **Bloqueio do app ligado:** o título sai "Lembrete de gasto", sem a cidade (como o aviso de diária esconde o valor). A chave é lida
+  no disparo, não ao agendar.
 - **Reiniciar o celular apaga o alarme**: ele volta quando o app abre (aceito; sem receiver de boot).
 - **Permissão:** a mesma marca `avisosDiariaPermissaoPedida` (o app pergunta uma vez só). Pede ao ligar a chave e depois de salvar um
   gasto numa viagem `Durante`; nunca na abertura. Negada: nenhum alarme.

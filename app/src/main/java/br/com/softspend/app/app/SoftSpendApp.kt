@@ -82,6 +82,8 @@ class SoftSpendApp : Application() {
             lerViagens = { _, hoje -> container.viagensDoLembrete(hoje) },
             semEspaco = { container.semEspacoNoDisco },
             escopo = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+            // Lido no disparo (no receiver), não ao agendar.
+            bloqueioAtivo = { bloqueio.ativo.value },
         )
     }
 

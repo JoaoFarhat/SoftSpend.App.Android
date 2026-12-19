@@ -73,6 +73,11 @@ class LembreteFimDoDiaApp(
     private val agora: () -> Instant = Instant::now,
     private val hora: Int = HORA,
     private val registrar: (String) -> Unit = { Log.w(TAG, it) },
+    /**
+     * O "Bloquear o app" está ligado: o título sai sem a cidade (a mesma regra
+     * dos avisos de diária, que escondem o valor). Lido na hora de notificar.
+     */
+    private val bloqueioAtivo: () -> Boolean = { false },
 ) {
     private val trava = Any()
 
@@ -127,7 +132,11 @@ class LembreteFimDoDiaApp(
         val viagens = ler(userId, instante) ?: return false
         if (semEspaco() || usuarioAtual() != userId) return false
         val lembrete = aindaVale(id, viagens, instante)
-        if (lembrete != null) agendador.notificar(lembrete.id, lembrete.titulo, lembrete.corpo)
+        if (lembrete != null) {
+            // O bloqueio é lido agora, no disparo: a chave pode ter mudado depois de agendar.
+            val titulo = if (bloqueioAtivo()) TITULO_SEM_CIDADE else lembrete.titulo
+            agendador.notificar(lembrete.id, titulo, lembrete.corpo)
+        }
         replanejar(viagens, userId, instante)
         return lembrete != null
     }
@@ -208,5 +217,8 @@ class LembreteFimDoDiaApp(
 
         /** Preferência "Lembrete de fim do dia" (ausente = ligada), junto de `avisosDiariaAtivos`. */
         const val CHAVE_ATIVO = "lembreteFimDoDiaAtivo"
+
+        /** O título com o bloqueio do app ligado: o mesmo texto genérico da tela travada, sem a cidade. */
+        const val TITULO_SEM_CIDADE = "Lembrete de gasto"
     }
 }
