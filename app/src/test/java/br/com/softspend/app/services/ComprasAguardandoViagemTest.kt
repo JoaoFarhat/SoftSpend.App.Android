@@ -24,6 +24,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -461,6 +462,53 @@ class ComprasAguardandoViagemTest {
 
         assertEquals(1, fila.ler(userId).size)
         assertEquals(0, banco().contar("gasto"))
+    }
+
+    /**
+     * O `contem` da 1ª tentativa roda um 2º `lancar` inteiro da mesma compra
+     * antes de responder: no Android o id já está em `emAndamento`, então o
+     * 2º é no-op e a 1ª grava **uma vez só**. Antes do `add` vir primeiro, o
+     * 2º terminava de gravar e tirar da fila e a 1ª repetia o gasto.
+     */
+    @Test fun contemQueRodaOutroLancarNaoDuplica() = runTest {
+        val item = compra()
+        val itens = mutableListOf(item)
+        val repo = FakeRepositorioViagens()
+        val dia = Dia(
+            id = UUID.randomUUID(), backendId = null,
+            data = item.recebidaEm.comoLocalDate(fuso),
+            saldo = BigDecimal.ZERO, gastos = emptyList(),
+        )
+        var primeiraLeitura = true
+        val filaReentrante = object : FilaDeComprasAguardandoViagem {
+            var elaMesma: FilaDeComprasAguardandoViagem? = null
+
+            override fun ler(userId: String): List<CompraAguardandoViagem> =
+                itens.filter { it.userId == userId }
+
+            override fun contem(id: UUID): Boolean {
+                // A leitura acontece antes do 2º `lancar`: mesmo que ele tire
+                // o item da fila, esta 1ª chamada responde o `true` que viu.
+                val estavaNaFila = itens.any { it.id == id }
+                if (primeiraLeitura) {
+                    primeiraLeitura = false
+                    runBlocking {
+                        ViagemDoDia.lancar(item, dia, repo, elaMesma!!) { false }
+                    }
+                }
+                return estavaNaFila
+            }
+
+            override fun remover(id: UUID): Boolean {
+                itens.removeAll { it.id == id }
+                return true
+            }
+        }.also { it.elaMesma = it }
+
+        ViagemDoDia.lancar(item, dia, repo, filaReentrante) { false }
+
+        assertEquals(1, repo.gastosGravados.size)
+        assertTrue(itens.isEmpty())
     }
 
     /**

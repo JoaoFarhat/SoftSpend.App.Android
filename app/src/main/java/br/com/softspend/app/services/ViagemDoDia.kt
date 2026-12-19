@@ -103,7 +103,8 @@ object ViagemDoDia {
      *
      * Confere que o `id` **ainda está na fila** antes de gravar: a lista da
      * folha é uma cópia e um toque duplo em "Lançar" não pode criar o gasto
-     * duas vezes — um toque com o lançamento em voo ([emAndamento]) vira
+     * duas vezes. A entrada em [emAndamento] vem **antes** dessa leitura e
+     * cobre tudo até a remoção da fila: um toque com o lançamento em voo vira
      * no-op silencioso, como antes. Se essa leitura falha, lança
      * [ErroCompraSemViagem.FilaIlegivel] antes de gravar qualquer coisa —
      * sem gasto e sem mexer na fila.
@@ -127,17 +128,17 @@ object ViagemDoDia {
         semEspaco: () -> Boolean,
     ) {
         if (semEspaco()) throw ErroCompraSemViagem.SemEspaco()
-        val aindaEstaNaFila = try {
-            fila.contem(compra.id)
-        } catch (e: Exception) {
-            throw ErroCompraSemViagem.FilaIlegivel()
-        }
-        if (!aindaEstaNaFila) return
-        if (compra.id in presas) throw ErroCompraSemViagem.CompraPresaNaFila()
-        // O `add` atômico pega a corrida que o `contem` deixa passar: o 2º
-        // "Lançar" com o 1º em voo é no-op, sem erro falso.
+        // O `add` atômico cerca toda a operação, inclusive a leitura da fila:
+        // um "Lançar" que chega com outro da mesma compra em voo é no-op.
         if (!emAndamento.add(compra.id)) return
         try {
+            val aindaEstaNaFila = try {
+                fila.contem(compra.id)
+            } catch (e: Exception) {
+                throw ErroCompraSemViagem.FilaIlegivel()
+            }
+            if (!aindaEstaNaFila) return
+            if (compra.id in presas) throw ErroCompraSemViagem.CompraPresaNaFila()
             repositorio.criarGasto(
                 diaId = dia.id,
                 titulo = TituloDoGasto.formatar(compra.estabelecimento),
