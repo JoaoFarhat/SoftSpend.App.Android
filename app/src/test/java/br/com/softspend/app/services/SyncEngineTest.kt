@@ -14,6 +14,7 @@ import br.com.softspend.app.network.FakeSyncApi.Endpoint.POST_GASTO
 import br.com.softspend.app.network.FakeSyncApi.Endpoint.PUT_GASTO
 import br.com.softspend.app.network.SyncApi
 import java.io.IOException
+import java.net.SocketTimeoutException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -94,6 +95,20 @@ class SyncEngineTest {
         assertEquals(SyncStatus.SYNCED, depois.syncStatus)
         assertEquals(0, depois.tentativas)
         assertEquals(api.gastos.single().id, cenario.gastos().single().backendId)
+    }
+
+    /** Timeout no POST do gasto: o `syncError` é a frase de conexão, não o texto técnico da exceção. */
+    @Test fun timeoutNoGastoGravaFraseDeConexao() = runTest {
+        cenario.criarViagemOffline()
+        val gasto = cenario.gastos().single()
+        api.falhar(POST_GASTO, SocketTimeoutException("timeout"))
+
+        assertEquals(1, cenario.sync())
+
+        assertEquals(listOf(POST_CICLO, POST_DIAS_LOTE, POST_GASTO), api.chamadas)
+        val depois = checkNotNull(cenario.gasto(gasto.id))
+        assertEquals(SyncStatus.FAILED, depois.syncStatus)
+        assertEquals(PoliticaDeReenvio.MENSAGEM_SEM_CONEXAO, depois.syncError)
     }
 
     /** A resposta segurada pela API falsa para o sync no POST da viagem até o teste liberar; depois a cascata segue. */
@@ -272,7 +287,7 @@ class SyncEngineTest {
         val depois = checkNotNull(cenario.gasto(gasto.id))
         assertEquals(SyncStatus.FAILED, depois.syncStatus)
         assertEquals(6, depois.tentativas)
-        assertEquals("Nota não abre com a chave atual", depois.syncError)
+        assertEquals(PoliticaDeReenvio.MENSAGEM_GENERICA_DE_ENVIO, depois.syncError)
     }
 
     /** Nota que falha uma vez e depois sobe: o gasto termina `synced`, sem PUT extra. */
@@ -337,7 +352,7 @@ class SyncEngineTest {
         assertEquals(SyncStatus.FAILED, falha.syncStatus)
         assertEquals(1, falha.tentativas)
         assertEquals(cenario.agora.plusSeconds(120), falha.proximaTentativaEm)
-        assertEquals("Resposta do servidor sem id da viagem", falha.syncError)
+        assertEquals(PoliticaDeReenvio.MENSAGEM_GENERICA_DE_ENVIO, falha.syncError)
         assertEquals(SyncStatus.PENDING, cenario.dias().single().syncStatus)
 
         api.responderViagemSemId = false

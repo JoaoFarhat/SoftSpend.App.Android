@@ -244,6 +244,10 @@ Filho de pai apagado (`deletadoEm != null`) **não é enviado e não conta como 
 - **Falha** (`marcarFalha`): `tentativas += 1`, `proximaTentativaEm = agora + 60 s × min(2^tentativas, 60)`
   (1ª falha: 120 s; 2ª: 240 s; teto: 3600 s), `syncStatus = failed`, `syncError` com a mensagem. O iOS usa `Date()` aqui e
   `agora` nos outros pontos; no Android usar o `Clock` injetado nos dois (os testes precisam).
+- A mensagem nunca é o texto cru da exceção: erro de transporte (`IOException`) vira "Sem conexão com o servidor. O app
+  tenta de novo sozinho."; `APIError` com `message` não vazia mantém a própria mensagem; qualquer outro erro vira
+  "Não foi possível enviar. O app tenta de novo sozinho." As duas frases são constantes da `PoliticaDeReenvio`,
+  iguais às do iPhone.
 - **Sucesso** (`marcarSucesso`): `tentativas = 0`, `proximaTentativaEm = null`, `synced`, `syncError = null`.
 - **Mudou durante o envio**: como o sucesso, mas `pending`, e liga `mudouDuranteEnvio`.
 - **Espera por limite** (429 por minuto): `pending`, `proximaTentativaEm = agora + 60 s`, `syncError = null`, **sem** `tentativas`;
@@ -300,8 +304,8 @@ do mesmo `userId` **não** têm `deletadoEm`. Alimenta a faixa "N alterações a
 
 ### 4.10 Divergências propositais do iOS (decididas na revisão da 3b, 07/12)
 
-1. **POST de viagem sem `id` na resposta:** falha comum com backoff (`syncError` "Resposta do servidor sem id da viagem"),
-   igual ao gasto. O iOS grava `synced` com `backendId` nulo, e os dias da viagem nunca sobem, sem aviso.
+1. **POST de viagem sem `id` na resposta:** falha comum com backoff (a frase genérica de envio no `syncError`), igual ao
+   gasto. O iOS grava `synced` com `backendId` nulo, e os dias da viagem nunca sobem, sem aviso.
 2. **Gasto com nota guardada:** enquanto a nota não sobe (fase 5), o gasto fica `pending`, sem erro e sem backoff, e é
    enviado no máximo uma vez por `sync` (as passadas seguintes não repetem o PUT). Vale também para o gasto que estava `failed`:
    quando o envio dele dá certo, volta a `pending` com 0 tentativas.
