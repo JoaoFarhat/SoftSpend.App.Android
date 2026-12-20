@@ -159,7 +159,7 @@ class AssinaturaSyncTest {
             assertEquals(SyncStatus.FAILED, local.syncStatus)
             assertEquals(1, local.tentativas)
             assertNotNull(local.proximaTentativaEm)
-            assertEquals(erro.message, local.syncError)
+            assertEquals(PoliticaDeReenvio.mensagem(erro), local.syncError)
             assertNotEquals(SyncEngine.ERRO_ASSINATURA_NECESSARIA, local.syncError)
             assertTrue(local.podeTerSidoCriadoNoServidor)
             // A próxima volta do laço começa sem esta viagem na fila.

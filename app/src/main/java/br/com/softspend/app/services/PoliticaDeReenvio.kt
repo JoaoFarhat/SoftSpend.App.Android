@@ -57,6 +57,12 @@ object PoliticaDeReenvio {
     /** Falhas seguidas de transporte/5xx, em alvos diferentes, que caracterizam servidor ou rede fora. */
     const val FALHAS_SEGUIDAS_PARA_SERVIDOR_FORA = 3
 
+    /** `syncError` de um erro de transporte, letra por letra igual à do iPhone. */
+    const val MENSAGEM_SEM_CONEXAO = "Sem conexão com o servidor. O app tenta de novo sozinho."
+
+    /** `syncError` de um erro sem frase própria para a tela, letra por letra igual à do iPhone. */
+    const val MENSAGEM_GENERICA_DE_ENVIO = "Não foi possível enviar. O app tenta de novo sozinho."
+
     // region Classificar o erro
 
     fun classificar(erro: Throwable): ClasseDoErro {
@@ -76,10 +82,22 @@ object PoliticaDeReenvio {
      * e 429) não conta para o freio, mas também não zera a sequência.
      */
     fun ehFalhaDeTransporteOuServidor(erro: Throwable): Boolean =
-        erro is IOException || (erro is APIError.ServerError && erro.statusCode in 500..599)
+        ehErroDeTransporte(erro) || (erro is APIError.ServerError && erro.statusCode in 500..599)
 
-    /** O texto do erro que vai no `syncError` (o `localizedDescription` do iOS). Nunca vai para o log. */
-    fun mensagem(erro: Throwable): String = erro.message ?: erro.javaClass.simpleName
+    /** Erro de transporte, o mesmo caso que conta como rede fora em [ehFalhaDeTransporteOuServidor]. */
+    private fun ehErroDeTransporte(erro: Throwable): Boolean = erro is IOException
+
+    /**
+     * O texto do erro que vai no `syncError`, sem o texto cru da exceção (que
+     * costuma ser técnico e em inglês): transporte vira a frase de conexão,
+     * `APIError` com frase própria a mantém e todo o resto vira a genérica.
+     * Nunca vai para o log.
+     */
+    fun mensagem(erro: Throwable): String = when {
+        ehErroDeTransporte(erro) -> MENSAGEM_SEM_CONEXAO
+        erro is APIError && erro.message.isNotEmpty() -> erro.message
+        else -> MENSAGEM_GENERICA_DE_ENVIO
+    }
 
     // endregion
 

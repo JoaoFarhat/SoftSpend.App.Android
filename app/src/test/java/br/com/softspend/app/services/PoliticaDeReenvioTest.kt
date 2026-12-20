@@ -1,10 +1,12 @@
 package br.com.softspend.app.services
 
+import android.database.sqlite.SQLiteException
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.network.APIError
 import br.com.softspend.app.services.PoliticaDeReenvio.AlvoDoEnvio
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -24,9 +26,15 @@ class PoliticaDeReenvioTest {
 
     // region Classificar o erro
 
-    private class CasoErro(val nome: String, val erro: Exception, val classe: ClasseDoErro?, val paraOSync: Boolean)
+    private class CasoErro(
+        val nome: String,
+        val erro: Exception,
+        val classe: ClasseDoErro?,
+        val paraOSync: Boolean,
+        val mensagem: String? = null,
+    )
 
-    /** `classe` nula = falha comum, com a mensagem do próprio erro. */
+    /** `classe` nula = falha comum; [CasoErro.mensagem] só quando difere da mensagem do erro. */
     private val casosErro = listOf(
         CasoErro("429 por minuto", APIError.ServerError("Too Many Requests", "r1", 429), ClasseDoErro.LimitePorMinuto, true),
         CasoErro("429 por minuto sem request_id", APIError.ServerError("Too Many Requests", "-", 429), ClasseDoErro.LimitePorMinuto, true),
@@ -36,15 +44,59 @@ class PoliticaDeReenvioTest {
         CasoErro("404 da API", APIError.ServerError("Não encontrado", "r1", 404), ClasseDoErro.NaoEncontrado, false),
         CasoErro("404 de rota inexistente", APIError.ServerError("Erro no servidor", "-", 404), null, false),
         CasoErro("500", APIError.ServerError("Falha", "r1", 500), null, false),
-        CasoErro("sem rede", IOException("sem rede"), null, false),
+        CasoErro("sem rede", IOException("sem rede"), null, false, PoliticaDeReenvio.MENSAGEM_SEM_CONEXAO),
     )
 
     @Test fun classificar() {
         for (caso in casosErro) {
             val classe = PoliticaDeReenvio.classificar(caso.erro)
-            val esperada = caso.classe ?: ClasseDoErro.Falha(checkNotNull(caso.erro.message))
+            val esperada = caso.classe ?: ClasseDoErro.Falha(caso.mensagem ?: checkNotNull(caso.erro.message))
             assertEquals(caso.nome, esperada, classe)
             assertEquals(caso.nome, caso.paraOSync, classe.paraOSync)
+        }
+    }
+
+    // endregion
+
+    // region Texto do syncError
+
+    @Test fun frasesDeErroSaoAsDoIphone() {
+        assertEquals("Sem conexão com o servidor. O app tenta de novo sozinho.", PoliticaDeReenvio.MENSAGEM_SEM_CONEXAO)
+        assertEquals("Não foi possível enviar. O app tenta de novo sozinho.", PoliticaDeReenvio.MENSAGEM_GENERICA_DE_ENVIO)
+    }
+
+    @Test fun erroDeTransporteViraFraseDeConexao() {
+        val frase = "Sem conexão com o servidor. O app tenta de novo sozinho."
+
+        assertEquals(frase, PoliticaDeReenvio.mensagem(SocketTimeoutException("timeout")))
+        assertEquals(frase, PoliticaDeReenvio.mensagem(UnknownHostException("Unable to resolve host softspend.com.br")))
+    }
+
+    @Test fun apiErrorComMensagemMantemAPropriaMensagem() {
+        val erro = APIError.ServerError("Valor inválido", "r1", 422)
+
+        assertEquals("Valor inválido", PoliticaDeReenvio.mensagem(erro))
+    }
+
+    @Test fun erroSemFrasePropriaViraFraseGenerica() {
+        val frase = "Não foi possível enviar. O app tenta de novo sozinho."
+
+        assertEquals(frase, PoliticaDeReenvio.mensagem(APIError.ServerError("", "r1", 500)))
+        assertEquals(frase, PoliticaDeReenvio.mensagem(IllegalStateException("Required value 'gasto' missing")))
+        assertEquals(frase, PoliticaDeReenvio.mensagem(SQLiteException("database is locked")))
+    }
+
+    @Test fun frasesDeErroNaoSaoMarcadoresDoSyncEngine() {
+        val frases = listOf(PoliticaDeReenvio.MENSAGEM_SEM_CONEXAO, PoliticaDeReenvio.MENSAGEM_GENERICA_DE_ENVIO)
+        val marcadores = listOf(
+            SyncEngine.ERRO_APAGADO_EM_OUTRO_APARELHO,
+            SyncEngine.ERRO_ASSINATURA_NECESSARIA,
+            SyncEngine.ERRO_NOTA_NAO_ABRE,
+            SyncEngine.ERRO_DIA_AUSENTE,
+        )
+
+        for (frase in frases) {
+            assertFalse(frase, marcadores.contains(frase))
         }
     }
 
