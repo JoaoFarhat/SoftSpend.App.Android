@@ -706,23 +706,53 @@ class RepositorioViagens(
     }
 
     private suspend fun deduplicarCiclosLocais(userId: String) {
-        val todos = cicloDao.listar(userId).filter { it.deletadoEm == null }
-        val porBackend = HashMap<Long, CicloSoftex>()
-        val porClient = HashMap<String, CicloSoftex>()
-        val duplicatas = ArrayList<CicloSoftex>()
+        val todos = cicloDao.listar(userId)
+        val grupos = ArrayList<MutableList<CicloSoftex>>()
+        val grupoDoBackend = HashMap<Long, Int>()
+        val grupoDoClient = HashMap<String, Int>()
         for (c in todos) {
-            val bid = c.backendId
-            if (bid != null) {
-                if (porBackend.putIfAbsent(bid, c) != null) duplicatas.add(c)
-            } else if (porClient.putIfAbsent(c.clientId, c) != null) duplicatas.add(c)
-        }
-        for (dup in duplicatas) {
-            val original = (dup.backendId?.let { porBackend[it] } ?: porClient[dup.clientId]) ?: continue
-            if (original.id == dup.id) continue
-            for (dia in diaDao.listarDaViagem(dup.id, userId)) {
-                diaDao.atualizar(dia.copy(cicloId = original.id), userId)
+            val encontrados = sortedSetOf<Int>()
+            c.backendId?.let { grupoDoBackend[it]?.let(encontrados::add) }
+            grupoDoClient[c.clientId]?.let(encontrados::add)
+            val destino = encontrados.firstOrNull() ?: run {
+                grupos.add(mutableListOf())
+                grupos.lastIndex
             }
-            cicloDao.apagar(dup.id, userId)
+            for (origem in encontrados) {
+                if (origem == destino) continue
+                for (outro in grupos[origem]) {
+                    grupos[destino].add(outro)
+                    outro.backendId?.let { grupoDoBackend[it] = destino }
+                    grupoDoClient[outro.clientId] = destino
+                }
+                grupos[origem].clear()
+            }
+            grupos[destino].add(c)
+            c.backendId?.let { grupoDoBackend[it] = destino }
+            grupoDoClient[c.clientId] = destino
+        }
+
+        val porCriacao = compareBy<CicloSoftex> { it.criadoEm }.thenBy { it.id }
+        for (copias in grupos) {
+            if (copias.size < 2) continue
+            val comAlteracao = copias.filter { temAlteracaoLocal(it.syncStatus, it.deletadoEm) }
+            val fica = if (comAlteracao.size == 1) {
+                comAlteracao.single()
+            } else {
+                copias.minWithOrNull(porCriacao) ?: continue
+            }
+            var backendIdDoQueFica = fica.backendId
+            for (copia in copias) {
+                if (copia.id == fica.id) continue
+                if (backendIdDoQueFica == null && copia.backendId != null) {
+                    backendIdDoQueFica = copia.backendId
+                    cicloDao.atualizar(fica.copy(backendId = copia.backendId), userId)
+                }
+                for (dia in diaDao.listarDaViagem(copia.id, userId)) {
+                    diaDao.atualizar(dia.copy(cicloId = fica.id), userId)
+                }
+                cicloDao.apagar(copia.id, userId)
+            }
         }
     }
 
