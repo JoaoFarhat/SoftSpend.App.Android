@@ -44,6 +44,9 @@ interface SyncApi {
     /** `POST /dias/{dia_id}/gastos` (o dia vai em [GastoCreateRequest.diaId]). */
     suspend fun postGasto(pedido: GastoCreateRequest): GastosDiaResponse
 
+    /** `GET /gastos/{gastoId}`: confirma se o gasto existe no servidor depois do 404 do `PUT`. */
+    suspend fun getGasto(gastoId: Long): GastosDiaResponse
+
     /** `PUT /gastos/{gastoId}`. */
     suspend fun putGasto(gastoId: Long, pedido: GastoUpdateRequest): GastosDiaResponse
 
