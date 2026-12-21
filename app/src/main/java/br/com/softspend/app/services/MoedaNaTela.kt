@@ -6,6 +6,8 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
@@ -16,8 +18,8 @@ import java.util.Locale
 object MoedaNaTela {
     const val REAL = "BRL"
 
-    /** A cotação sugerida não é a do cartão. */
-    const val AVISO_COTACAO = "Cotação do Banco Central, sem IOF; ajuste se quiser."
+    /** A cotação PTAX sem o dia legível. */
+    const val AVISO_PTAX_SEM_DIA = "PTAX, sem IOF; ajuste se quiser."
 
     /** Casas da cotação, as mesmas que o servidor guarda. */
     const val CASAS_COTACAO = 6
@@ -26,7 +28,15 @@ object MoedaNaTela {
     const val MAX_CARACTERES_COTACAO = 14
 
     private val ptBr: Locale = Locale.forLanguageTag("pt-BR")
+    private val formatoDiaMes: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM", ptBr)
     private val soNumero = Regex("^[0-9]*\\.?[0-9]*$")
+
+    /**
+     * "PTAX de 14/12, sem IOF; ajuste se quiser."; sem o dia legível,
+     * "PTAX, sem IOF; ajuste se quiser.". Pura: recebe o dia já lido da resposta.
+     */
+    fun textoAvisoPtax(data: LocalDate?): String =
+        data?.let { "PTAX de ${formatoDiaMes.format(it)}, sem IOF; ajuste se quiser." } ?: AVISO_PTAX_SEM_DIA
 
     /** Código da moeda que a tela aceita: o da lista do [GastoEmMoeda], normalizado; fora dela, Real. */
     fun codigoValido(codigo: String?): String = GastoEmMoeda.moeda(codigo)?.codigo ?: REAL

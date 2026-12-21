@@ -3,6 +3,7 @@ package br.com.softspend.app.services
 import br.com.softspend.app.componentes.rotuloAcessivelLinhaGasto
 import br.com.softspend.app.models.RascunhoGasto
 import br.com.softspend.app.network.CotacaoResponse
+import br.com.softspend.app.network.CotacaoSugerida
 import br.com.softspend.app.network.jsonDaAPI
 import br.com.softspend.app.scenes.rotuloCampoCotacao
 import br.com.softspend.app.scenes.rotuloCampoValor
@@ -11,6 +12,7 @@ import br.com.softspend.app.scenes.textoApoioCotacao
 import br.com.softspend.app.scenes.textoConvertido
 import br.com.softspend.app.viewmodels.EstadoLancarGasto
 import java.math.BigDecimal
+import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
 import org.junit.Assert.assertEquals
@@ -51,6 +53,12 @@ class MoedaNaTelaTest {
         assertEquals(0, dec("1234.5").compareTo(MoedaNaTela.lerCotacao(MoedaNaTela.textoCotacao(dec("1234.5")))))
     }
 
+    @Test fun textoAvisoPtaxUsaDiaMesDaDataSemFuso() {
+        assertEquals("PTAX de 14/12, sem IOF; ajuste se quiser.", MoedaNaTela.textoAvisoPtax(LocalDate.of(2026, 12, 14)))
+        assertEquals("PTAX de 11/12, sem IOF; ajuste se quiser.", MoedaNaTela.textoAvisoPtax(LocalDate.of(2026, 12, 11)))
+        assertEquals("PTAX, sem IOF; ajuste se quiser.", MoedaNaTela.textoAvisoPtax(null))
+    }
+
     @Test fun textoConversaoSoComOsTresDadosEForaDoReal() {
         assertEquals("€ 12,50 a 6,21", MoedaNaTela.textoConversao("EUR", dec("12.5"), dec("6.21")))
         assertNull(MoedaNaTela.textoConversao("BRL", dec("12.5"), dec("1")))
@@ -72,12 +80,12 @@ class MoedaNaTelaTest {
         val sugestao = jsonDaAPI.decodeFromString(CotacaoResponse.serializer(), texto).sugestao("EUR")!!
         assertEquals("EUR", sugestao.moeda)
         assertEquals(0, dec("6.21").compareTo(sugestao.cotacao))
-        assertEquals("2026-07-04", sugestao.data)
+        assertEquals(LocalDate.of(2026, 7, 4), sugestao.data)
 
         val comNumero = """{"cotacao":5.43,"data_cotacao":"2026-07-03"}"""
         val outra = jsonDaAPI.decodeFromString(CotacaoResponse.serializer(), comNumero).sugestao("USD")!!
         assertEquals("USD", outra.moeda)
-        assertEquals("2026-07-03", outra.data)
+        assertEquals(LocalDate.of(2026, 7, 3), outra.data)
 
         val semCotacao = """{"moeda":"EUR","cotacao":"0"}"""
         assertNull(jsonDaAPI.decodeFromString(CotacaoResponse.serializer(), semCotacao).sugestao("EUR"))
@@ -106,15 +114,19 @@ class MoedaNaTelaTest {
             EstadoLancarGasto(hoje = java.time.LocalDate.of(2026, 7, 5), rascunho = r, buscandoCotacao = buscando)
         val euro = RascunhoGasto(moeda = "EUR", valorTexto = "12,50")
 
-        assertEquals(
-            "Buscando a cotação do dia. Cotação do Banco Central, sem IOF; ajuste se quiser.",
-            textoApoioCotacao(estado(euro, buscando = true)),
-        )
+        assertEquals("Buscando a cotação do dia.", textoApoioCotacao(estado(euro, buscando = true)))
         assertEquals("Digite a cotação (reais por 1 €) para salvar.", textoApoioCotacao(estado(euro)))
         val ultima = euro.receberSugestao("EUR", null, dec("6.05"))
         assertEquals("Última cotação que você usou nesta moeda; ajuste se quiser.", textoApoioCotacao(estado(ultima)))
-        val sugerida = euro.receberSugestao("EUR", dec("6.21"), null)
-        assertEquals("Cotação do Banco Central, sem IOF; ajuste se quiser.", textoApoioCotacao(estado(sugerida)))
+        val sugerida = euro.receberSugestao(
+            "EUR",
+            CotacaoSugerida("EUR", dec("6.21"), LocalDate.of(2026, 12, 14)),
+            null,
+        )
+        assertEquals("PTAX de 14/12, sem IOF; ajuste se quiser.", textoApoioCotacao(estado(sugerida)))
+        val semDia = euro.receberSugestao("EUR", CotacaoSugerida("EUR", dec("6.21")), null)
+        assertEquals("PTAX, sem IOF; ajuste se quiser.", textoApoioCotacao(estado(semDia)))
+        assertEquals("", textoApoioCotacao(estado(sugerida.editarCotacao("6,30"))))
 
         assertEquals("· = R$ 77,63", textoConvertido(estado(sugerida)))
         assertNull(textoConvertido(estado(euro)))
@@ -127,10 +139,13 @@ class MoedaNaTelaTest {
 
     @Test fun sugestaoNaoTrocaCotacaoFixadaNemMoedaDiferente() {
         val r = RascunhoGasto(moeda = "EUR")
+        val sugestao = CotacaoSugerida("EUR", dec("6.21"), LocalDate.of(2026, 12, 14))
         val digitada = r.editarCotacao("6,30")
-        assertSame(digitada, digitada.receberSugestao("EUR", dec("6.21"), null))
-        assertSame(r, r.receberSugestao("USD", dec("5.40"), null))
-        assertEquals("6,21", r.receberSugestao("EUR", dec("6.21"), dec("6.05")).cotacaoTexto)
+        assertSame(digitada, digitada.receberSugestao("EUR", sugestao, null))
+        assertSame(r, r.receberSugestao("USD", sugestao.copy(moeda = "USD", cotacao = dec("5.40")), null))
+        val recebido = r.receberSugestao("EUR", sugestao, dec("6.05"))
+        assertEquals("6,21", recebido.cotacaoTexto)
+        assertEquals(RascunhoGasto.OrigemCotacao.BancoCentral(LocalDate.of(2026, 12, 14)), recebido.origemCotacao)
         assertEquals("6,05", r.receberSugestao("EUR", null, dec("6.05")).cotacaoTexto)
         assertSame(r, r.receberSugestao("EUR", null, null))
     }
