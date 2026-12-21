@@ -2,10 +2,12 @@ package br.com.softspend.app.services
 
 import br.com.softspend.app.models.GastosDia
 import br.com.softspend.app.models.SyncStatus
+import br.com.softspend.app.models.contar
 import br.com.softspend.app.network.FakeSyncApi
 import br.com.softspend.app.network.FakeSyncApi.Endpoint.DELETE_GASTO
 import br.com.softspend.app.network.FakeSyncApi.Endpoint.POST_DIAS_LOTE
 import br.com.softspend.app.network.FakeSyncApi.Endpoint.POST_GASTO
+import br.com.softspend.app.network.FakeSyncApi.Endpoint.PUT_CICLO
 import br.com.softspend.app.network.FakeSyncApi.Endpoint.PUT_GASTO
 import java.math.BigDecimal
 import java.util.UUID
@@ -24,10 +26,11 @@ import org.robolectric.annotation.Config
 /**
  * Apagado em outro aparelho (docs/sync-android.md §4.5 e §8.6,
  * `FalhaFinal404Tests` do iOS; decisão do usuário de 12/11: descartar). 404
- * **da API** no POST/PUT de gasto ou no POST de dia: o item sai do aparelho e
- * o valor sai do `gastoTotal`, sem requisição a mais. 404 sem `request_id`
- * (rota inexistente) é falha comum com backoff. Os syncs são forçados de
- * propósito: nem o forçado reenvia um item descartado.
+ * **da API** no PUT de viagem, no POST/PUT de gasto ou no POST de dia: o item
+ * sai do aparelho (a viagem leva dias e gastos; no dia ou no gasto o valor sai
+ * do `gastoTotal`), sem requisição a mais. 404 sem `request_id` (rota
+ * inexistente) é falha comum com backoff. Os syncs são forçados de propósito:
+ * nem o forçado reenvia um item descartado.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -178,6 +181,52 @@ class FalhaFinal404Test {
         assertEquals(1, cenario.dias().size)
         assertEquals(listOf("Almoço"), cenario.gastos().map { it.titulo })
         assertValor("25", cenario.ciclo().gastoTotal)
+    }
+
+    /** PUT da viagem apagada em outro aparelho: ela sai do aparelho com os dias e os gastos, sem reenvio. */
+    @Test fun putCiclo404DescartaViagemDiasEGastos() = runTest {
+        subirViagem()
+        api.deleteCiclo(api.ciclos.single().id) // outro aparelho apagou a viagem
+        api.limparChamadas()
+        cenario.registros.clear()
+
+        cenario.editarCiclo(cenario.ciclo().id) { it.copy(titulo = "Goiânia, GO") }
+
+        assertEquals(0, cenario.sync(forcar = true))
+        assertEquals(listOf(PUT_CICLO), api.chamadas)
+        assertTrue(cenario.registros.none { it.contains("Goiânia") })
+
+        assertTrue(cenario.ciclos().isEmpty())
+        assertEquals(0, cenario.banco.contar("ciclo"))
+        assertEquals(0, cenario.banco.contar("dia"))
+        assertEquals(0, cenario.banco.contar("gasto"))
+
+        api.limparChamadas()
+        assertEquals(0, cenario.sync(forcar = true))
+        assertTrue(api.chamadas.isEmpty())
+    }
+
+    /** 404 sem `request_id` no PUT da viagem: nada é descartado (falha comum) e a edição sobe depois. */
+    @Test fun putCicloRotaInexistenteNaoDescarta() = runTest {
+        subirViagem()
+        api.falhar(PUT_CICLO, FakeSyncApi.rotaInexistente())
+        val cicloId = cenario.ciclo().id
+        cenario.editarCiclo(cicloId) { it.copy(titulo = "Goiânia, GO") }
+
+        assertEquals(1, cenario.sync(forcar = true))
+        assertEquals(listOf(PUT_CICLO), api.chamadas)
+        val falha = checkNotNull(cenario.ciclo(cicloId))
+        assertEquals(SyncStatus.FAILED, falha.syncStatus)
+        assertEquals(1, falha.tentativas)
+        assertNotNull(falha.proximaTentativaEm)
+        assertEquals(1, cenario.banco.contar("ciclo"))
+        assertEquals(1, cenario.banco.contar("dia"))
+        assertEquals(1, cenario.banco.contar("gasto"))
+
+        api.pararDeFalhar(PUT_CICLO)
+        assertEquals(0, cenario.sync(forcar = true))
+        assertEquals(SyncStatus.SYNCED, checkNotNull(cenario.ciclo(cicloId)).syncStatus)
+        assertEquals("Goiânia, GO", api.ciclos.single().titulo)
     }
 
     /** 500 não é terminal: backoff, conta como pendente e sobe quando o servidor volta. */
