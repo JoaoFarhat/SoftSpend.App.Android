@@ -233,6 +233,6 @@ class LembreteFimDoDiaApp(
         const val CHAVE_ATIVO = "lembreteFimDoDiaAtivo"
 
         /** O título com o bloqueio do app ligado: o mesmo texto genérico da tela travada, sem a cidade. */
-        const val TITULO_SEM_CIDADE = "Lembrete de gasto"
+        const val TITULO_SEM_CIDADE = "Você não lançou nada hoje"
     }
 }

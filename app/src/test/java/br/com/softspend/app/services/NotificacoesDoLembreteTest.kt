@@ -48,7 +48,7 @@ class NotificacoesDoLembreteTest {
         assertEquals(NotificacoesDoAparelho.CANAL_LEMBRETE, n.channelId)
         assertEquals(Notification.VISIBILITY_PRIVATE, n.visibility)
         val publica = n.publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE).toString()
-        assertEquals("Lembrete de gasto", publica)
+        assertEquals("Você não lançou nada hoje", publica)
         assertFalse(publica.contains("Cuiabá"))
         assertTrue(n.contentIntent != null)
     }

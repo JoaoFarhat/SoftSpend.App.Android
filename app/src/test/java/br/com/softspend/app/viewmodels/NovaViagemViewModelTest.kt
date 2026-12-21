@@ -1,10 +1,13 @@
 package br.com.softspend.app.viewmodels
 
+import android.database.sqlite.SQLiteException
 import androidx.lifecycle.SavedStateHandle
+import br.com.softspend.app.models.ERRO_LER_DADOS
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.services.ErroSemEspaco
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.RelogioDoDia
+import br.com.softspend.app.services.Repositorio
 import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
 import java.math.BigDecimal
@@ -12,8 +15,12 @@ import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.resetMain
@@ -26,6 +33,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * §9.3 de `docs/telas-android.md`: as três travas de editar ("ainda está
@@ -33,6 +43,8 @@ import org.junit.Test
  * `salvando` impedindo o segundo toque, `ErroSemEspaco` mantendo o
  * formulário e o `SavedStateHandle` restaurando o que foi digitado.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 @OptIn(ExperimentalCoroutinesApi::class)
 class NovaViagemViewModelTest {
 
@@ -86,6 +98,48 @@ class NovaViagemViewModelTest {
         vm.mudarDestino("  Cuiabá, MT ")
         vm.editarDiaria("450")
     }
+
+    /** A primeira leitura da viagem quebra como o SQLite; na seguinte o repositório volta ao normal. */
+    private class RepositorioComViagemQuebrada(
+        private val base: Repositorio,
+        private val viagem: Viagem,
+        private val emitirAntesDeQuebrar: Boolean,
+    ) : Repositorio by base {
+        var chamadasObservarViagem = 0
+
+        override fun observarViagem(cicloId: UUID): Flow<Viagem?> {
+            chamadasObservarViagem++
+            if (chamadasObservarViagem > 1) return base.observarViagem(cicloId)
+            return flow {
+                if (emitirAntesDeQuebrar) emit(viagem)
+                throw SQLiteException("página corrompida")
+            }
+        }
+    }
+
+    /** Roda o trecho e garante que nenhuma exceção escapou do `viewModelScope`. */
+    private fun semExcecaoEscapada(acao: () -> Unit) {
+        val escapadas = CopyOnWriteArrayList<Throwable>()
+        val anterior = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, erro -> escapadas += erro }
+        try {
+            acao()
+            scheduler.advanceUntilIdle()
+            assertTrue(
+                "exceção escapou do viewModelScope: " + escapadas.joinToString { it::class.simpleName.orEmpty() },
+                escapadas.isEmpty(),
+            )
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(anterior)
+        }
+    }
+
+    private fun editarCom(repositorio: Repositorio, viagem: Viagem): NovaViagemViewModel =
+        NovaViagemViewModel(
+            repositorio,
+            relogio,
+            SavedStateHandle(mapOf(NovaViagemViewModel.ARG_CICLO_ID to viagem.id.toString())),
+        ).also { scheduler.advanceUntilIdle() }
 
     // region Nova viagem
 
@@ -252,6 +306,62 @@ class NovaViagemViewModelTest {
         assertTrue(estado.editando)
         assertNull(estado.textoSugestao)
         assertEquals(0, repo.chamadasObservarViagens)
+    }
+
+    @Test fun erroDoBancoNaPrimeiraLeituraLigaFalhaETentaDeNovo() {
+        semExcecaoEscapada {
+            val viagem = viagemSincronizada()
+            repo.viagens.value = listOf(viagem)
+            val quebrado = RepositorioComViagemQuebrada(repo, viagem, emitirAntesDeQuebrar = false)
+            val vm = editarCom(quebrado, viagem)
+
+            val falha = vm.estado.value
+            assertTrue(falha.leituraFalhou)
+            assertNull(falha.formulario)
+            assertEquals(ERRO_LER_DADOS, falha.erro)
+            assertEquals("Não foi possível ler suas viagens agora. Tente de novo.", falha.erro?.mensagem)
+
+            vm.erroLido()
+            assertNull(vm.estado.value.erro)
+            vm.tentarLerDeNovo()
+            scheduler.advanceUntilIdle()
+
+            val recuperado = vm.estado.value
+            assertFalse(recuperado.leituraFalhou)
+            assertEquals("Cuiabá, MT", recuperado.formulario?.destino)
+            assertEquals(d(1), recuperado.formulario?.ida)
+            assertEquals(d(10), recuperado.formulario?.volta)
+            assertEquals("2.700,00", recuperado.formulario?.totalTexto)
+            assertEquals(2, quebrado.chamadasObservarViagem)
+        }
+    }
+
+    @Test fun erroDoBancoDepoisDaPrimeiraEmissaoTentaDeNovoSemRepetirPedidoDeDias() {
+        semExcecaoEscapada {
+            val viagem = viagemSincronizada().copy(dias = emptyList(), periodo = "01/07 - 10/07")
+            repo.viagens.value = listOf(viagem)
+            val quebrado = RepositorioComViagemQuebrada(repo, viagem, emitirAntesDeQuebrar = true)
+            val vm = editarCom(quebrado, viagem)
+
+            val falha = vm.estado.value
+            assertTrue(falha.leituraFalhou)
+            assertEquals(d(1), falha.formulario?.ida)
+            assertEquals(d(10), falha.formulario?.volta)
+            assertEquals(ERRO_LER_DADOS, falha.erro)
+            assertEquals(listOf(viagem.id), repo.viagensAbertas)
+
+            vm.erroLido()
+            vm.tentarLerDeNovo()
+            scheduler.advanceUntilIdle()
+
+            val recuperado = vm.estado.value
+            assertFalse(recuperado.leituraFalhou)
+            assertEquals("Cuiabá, MT", recuperado.formulario?.destino)
+            assertEquals(d(1), recuperado.formulario?.ida)
+            assertEquals(d(10), recuperado.formulario?.volta)
+            assertEquals(listOf(viagem.id), repo.viagensAbertas)
+            assertEquals(2, quebrado.chamadasObservarViagem)
+        }
     }
 
     @Test fun editarSalvaPeloCicloId() {
