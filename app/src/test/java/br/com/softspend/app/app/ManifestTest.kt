@@ -125,8 +125,19 @@ class ManifestTest {
         val noXml = elementos(File("src/main/AndroidManifest.xml"), "receiver")
             .single { it.getAttributeNS(androidNs, "name") == ".app.LembreteFimDoDiaReceiver" }
         assertEquals("false", noXml.getAttributeNS(androidNs, "exported"))
-        // Sem filtro: só o PendingIntent explícito do app chega a ele (nem o BOOT_COMPLETED).
-        assertEquals(0, noXml.getElementsByTagName("intent-filter").length)
+        // Além do PendingIntent explícito do alarme, só as duas ações de
+        // relógio/fuso do sistema (para replanejar as 20h no fuso novo). Sem BOOT_COMPLETED.
+        val acoes = filhos(noXml, "intent-filter")
+            .flatMap { filhos(it, "action") }
+            .map { it.getAttributeNS(androidNs, "name") }
+            .toSet()
+        assertEquals(
+            setOf(
+                "android.intent.action.TIME_SET",
+                "android.intent.action.TIMEZONE_CHANGED",
+            ),
+            acoes,
+        )
 
         // O manifesto do código não pede nenhuma das proibidas (o RECEIVE_BOOT_COMPLETED só aparece para ser removido).
         val doCodigo = elementos(File("src/main/AndroidManifest.xml"), "uses-permission")

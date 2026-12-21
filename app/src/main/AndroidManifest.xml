@@ -138,10 +138,19 @@
         <!-- O lembrete de fim do dia: UM alarme inexato (AlarmManager.set com
              RTC), sem alarme exato, sem serviço em primeiro plano e sem
              reagendar na inicialização do aparelho (o alarme volta quando o
-             app abre). NÃO exportado: só o PendingIntent explícito do app chega. -->
+             app abre). NÃO exportado: só o PendingIntent explícito do app e as
+             transmissões de relógio/fuso do sistema chegam. As duas são
+             entregues a receiver do manifesto mesmo com o app fechado (e o
+             sistema passa pelo exported="false"), para o alarme ser
+             replanejado na hora certa do fuso novo. -->
         <receiver
             android:name=".app.LembreteFimDoDiaReceiver"
-            android:exported="false" />
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Widget "quanto posso gastar hoje" (fase 9c, §3.4 de
              docs/paridade-android.md). Exportado porque o Android exige

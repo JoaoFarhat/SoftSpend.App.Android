@@ -1,21 +1,30 @@
 package br.com.softspend.app.services
 
+import android.content.Intent
+import androidx.test.core.app.ApplicationProvider
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.TimeZone
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * O "hoje" sem fuso guardado (docs/fuso-horario.md §4.2): o [RelogioDoDia] lê
  * o fuso a cada [RelogioDoDia.atualizar], então a troca de fuso muda o dia.
  */
+@RunWith(RobolectricTestRunner::class)
+// O build roda em Java 17; o SDK 36 do targetSdk pediria Java 21 no Robolectric.
+@Config(sdk = [34])
 @OptIn(ExperimentalCoroutinesApi::class)
 class RelogioDoDiaTest {
     private val saoPaulo = ZoneId.of("America/Sao_Paulo")
@@ -64,5 +73,28 @@ class RelogioDoDiaTest {
 
         assertEquals(listOf(LocalDate.of(2026, 7, 21)), emitidos)
         coleta.cancel()
+    }
+
+    /** Sem emitir data nova, o broadcast de fuso ainda avisa quem replaneja a hora local (o lembrete). */
+    @Test fun broadcastDeFusoChamaReplanejamentoMesmoSemMudarAData() {
+        val contexto = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val original = TimeZone.getDefault()
+        var chamadas = 0
+        val relogio = RelogioDoDia(
+            relogioEm("2026-07-21T12:00:00Z"),
+            fuso = { saoPaulo },
+            aoTrocarFuso = { chamadas++ },
+        )
+        val receiver = relogio.registrar(contexto)
+        try {
+            receiver.onReceive(contexto, Intent(Intent.ACTION_TIMEZONE_CHANGED))
+            assertEquals(1, chamadas)
+
+            receiver.onReceive(contexto, Intent(Intent.ACTION_TIME_CHANGED))
+            assertEquals(1, chamadas)
+        } finally {
+            contexto.unregisterReceiver(receiver)
+            TimeZone.setDefault(original)
+        }
     }
 }

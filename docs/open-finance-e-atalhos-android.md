@@ -140,13 +140,19 @@ do registro rápido (D6). Não dispara ao sincronizar, ao abrir o app, ao lança
 O lembrete de fim do dia (`services/LembreteFimDoDiaApp.kt`, regra em `LembreteFimDoDia.planejar`):
 
 - **Um alarme só**, inexato: `AlarmManager.set` com `RTC` (sem `_WAKEUP`), como a virada do widget. `PendingIntent` imutável e
-  explícito, `requestCode` próprio, para o `LembreteFimDoDiaReceiver` (`exported="false"`, sem filtro). **Nenhuma permissão nova**:
+  explícito, `requestCode` próprio, para o `LembreteFimDoDiaReceiver` (`exported="false"`). **Nenhuma permissão nova**:
   nada de `SCHEDULE_EXACT_ALARM`, `USE_EXACT_ALARM`, serviço em primeiro plano, WorkManager ou `RECEIVE_BOOT_COMPLETED` (ManifestTest).
-- **Replanejar** num ponto só: o `PainelHojeAtualizador` (gravar, sincronizar, trocar de conta, virar o dia), mais a abertura do app
-  e a chave do Perfil. Lê do repositório do usuário logado (a viagem do início). Chave desligada, sem usuário ou sem permissão: só
-  cancela. Banco ilegível (erro na leitura) ou sem espaço (banco só em memória): não mexe em nada.
-- **Disparo:** o receiver relê o banco e só notifica se ainda há usuário, a viagem segue `Durante`, o dia continua sem gasto (vale o
-  gasto lido na sincronização) e ainda é o mesmo dia local; depois agenda o próximo. Atrasado depois da meia-noite: não notifica.
+  O receiver também escuta `TIMEZONE_CHANGED` e `TIME_SET` no manifesto — as duas são transmissões do sistema, que chegam mesmo
+  ao receiver não exportado — para replanejar o alarme quando a hora civil muda.
+- **Replanejar** num ponto só: o `PainelHojeAtualizador` (gravar, sincronizar, trocar de conta, virar o dia), mais a abertura do app,
+  a chave do Perfil e a troca de fuso/hora (com o app fechado, pelo receiver do manifesto; com o app aberto, também pelo aviso do
+  `RelogioDoDia` — trocar de fuso sem virar a data não emite no `hoje`). Lê do repositório do usuário logado (a viagem do início).
+  Chave desligada, sem usuário ou sem permissão: só cancela. Banco ilegível (erro na leitura) ou sem espaço (banco só em memória):
+  não mexe em nada.
+- **Disparo:** o receiver relê o banco e refaz a conta no fuso de agora. Se as 20h de hoje nesse fuso ainda não chegaram (o alarme
+  tinha sido agendado num fuso mais a leste), reagenda para elas e não notifica. Passadas as 20h locais, só notifica se ainda há
+  usuário, a viagem segue `Durante`, o dia continua sem gasto (vale o gasto lido na sincronização) e ainda é o mesmo dia local;
+  depois agenda o próximo. Atrasado depois da meia-noite: não notifica.
 - **Bloqueio do app ligado:** o título sai "Lembrete de gasto", sem a cidade (como o aviso de diária esconde o valor). A chave é lida
   no disparo, não ao agendar.
 - **Reiniciar o celular apaga o alarme**: ele volta quando o app abre (aceito; sem receiver de boot).

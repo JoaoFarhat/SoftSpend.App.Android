@@ -52,7 +52,8 @@ interface GuardaLembrete {
 /**
  * O lembrete de fim do dia no app. Um ponto só decide o alarme ([replanejar]);
  * quem chama é o `PainelHojeAtualizador` (gravar, sincronizar, trocar de conta,
- * virar o dia), a abertura do app e a chave do Perfil ([replanejarAgora]).
+ * virar o dia), a abertura do app, a chave do Perfil e as transmissões de
+ * fuso/hora do sistema ([replanejarAgora]).
  *
  * [lerViagens] lê do repositório do usuário logado as viagens vivas para o
  * "hoje" pedido (no app, a viagem do início — a mesma consulta do
@@ -131,7 +132,17 @@ class LembreteFimDoDiaApp(
         }
         val viagens = ler(userId, instante) ?: return false
         if (semEspaco() || usuarioAtual() != userId) return false
-        val lembrete = aindaVale(id, viagens, instante)
+        val zona = fuso()
+        val hoje = instante.atZone(zona).toLocalDate()
+        val asVinteDeHoje = hoje.atTime(hora, 0).atZone(zona).toInstant()
+        // O alarme é um instante fechado, calculado no fuso de quando foi agendado.
+        // Se as 20h de hoje no fuso de agora ainda não chegaram, o disparo está
+        // adiantado (a viagem de avião andou para o oeste): volta a agendar e não notifica.
+        if (instante.isBefore(asVinteDeHoje)) {
+            replanejar(viagens, userId, instante)
+            return false
+        }
+        val lembrete = aindaVale(id, viagens, hoje, zona)
         if (lembrete != null) {
             // O bloqueio é lido agora, no disparo: a chave pode ter mudado depois de agendar.
             val titulo = if (bloqueioAtivo()) TITULO_SEM_CIDADE else lembrete.titulo
@@ -141,10 +152,13 @@ class LembreteFimDoDiaApp(
         return lembrete != null
     }
 
-    /** O lembrete [id] ainda vale em [instante]: o mesmo dia local, viagem `Durante` e o dia sem gasto. */
-    private fun aindaVale(id: String, viagens: List<Viagem>, instante: Instant): LembreteFimDoDia.LembretePlanejado? {
-        val zona = fuso()
-        val hoje = instante.atZone(zona).toLocalDate()
+    /** O lembrete [id] ainda vale em [hoje]: o mesmo dia local, viagem `Durante` e o dia sem gasto. */
+    private fun aindaVale(
+        id: String,
+        viagens: List<Viagem>,
+        hoje: LocalDate,
+        zona: ZoneId,
+    ): LembreteFimDoDia.LembretePlanejado? {
         // O plano feito no começo do dia local: o "hoje" entra mesmo depois das 20h.
         return LembreteFimDoDia.planejar(viagens, hoje.atStartOfDay(zona).toInstant(), zona, hora)
             .firstOrNull { it.id == id && it.dia == hoje }

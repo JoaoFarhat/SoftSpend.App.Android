@@ -87,11 +87,13 @@ internal class GuardaLembreteEmMemoria(ativo: Boolean = true) : GuardaLembrete {
 @OptIn(ExperimentalCoroutinesApi::class)
 class LembreteFimDoDiaAppTest {
     private val fuso = ZoneId.of("America/Sao_Paulo")
+    private val lisboa = ZoneId.of("Europe/Lisbon")
     private val scheduler = TestCoroutineScheduler()
 
     private fun d(dia: Int): LocalDate = LocalDate.of(2026, 7, dia)
-    private fun em(dia: Int, hora: Int, minuto: Int = 0): Instant =
-        LocalDateTime.of(2026, 7, dia, hora, minuto).atZone(fuso).toInstant()
+    private fun noFuso(dia: Int, hora: Int, minuto: Int = 0, zona: ZoneId): Instant =
+        LocalDateTime.of(2026, 7, dia, hora, minuto).atZone(zona).toInstant()
+    private fun em(dia: Int, hora: Int, minuto: Int = 0): Instant = noFuso(dia, hora, minuto, fuso)
     private fun idDe(viagem: Viagem, dia: Int) = "lembrete-${viagem.id}-2026-07-${"%02d".format(dia)}"
 
     private fun comGasto(viagem: Viagem, vararg dias: Int): Viagem = viagem.copy(
@@ -104,6 +106,7 @@ class LembreteFimDoDiaAppTest {
         ativo: Boolean = true,
         permitida: Boolean = true,
         var usuario: String? = "u1",
+        fusos: () -> ZoneId = { fuso },
     ) {
         val agendador = AgendadorFalso(permitida)
         val guarda = GuardaLembreteEmMemoria(ativo)
@@ -128,7 +131,7 @@ class LembreteFimDoDiaAppTest {
             },
             semEspaco = { semEspaco },
             escopo = CoroutineScope(SupervisorJob() + StandardTestDispatcher(scheduler)),
-            fuso = { fuso },
+            fuso = fusos,
             agora = { agora },
             registrar = {},
             bloqueioAtivo = {
@@ -203,6 +206,42 @@ class LembreteFimDoDiaAppTest {
         assertEquals(em(22, 20) to idDe(viagem, 22), b.agendador.alarme)
         // Releu o banco para o dia do disparo.
         assertEquals(listOf(d(21)), b.leituras)
+    }
+
+    /** Lisboa → São Paulo: o instante das 20h de Lisboa é 16h em São Paulo. */
+    @Test fun alarmeAgendadoEmLisboaDisparaAs16EmSaoPauloSemNotificarEFicaParaAs20Locais() = runBlocking {
+        var zona = lisboa
+        val b = Bancada(fusos = { zona })
+        b.viagens = listOf(viagem)
+        b.agora = noFuso(21, 10, zona = lisboa)
+        b.replanejar()
+        val vinteEmLisboa = noFuso(21, 20, zona = lisboa)
+        assertEquals(vinteEmLisboa to idDe(viagem, 21), b.agendador.alarme)
+        assertEquals(16, vinteEmLisboa.atZone(fuso).hour)
+
+        zona = fuso
+        val notificou = b.lembrete.aoDisparar(idDe(viagem, 21), vinteEmLisboa)
+
+        assertFalse(notificou)
+        assertTrue(b.agendador.bandeja.none { it.first == NotificacoesDoAparelho.CANAL_LEMBRETE })
+        assertEquals(em(21, 20) to idDe(viagem, 21), b.agendador.alarme)
+    }
+
+    /** São Paulo → Lisboa às 15h de Lisboa: a troca de fuso já move o alarme para as 20h de Lisboa. */
+    @Test fun trocaDeFusoDeSaoPauloParaLisboaAs15ReplanejaParaAs20DeLisboa() = runBlocking {
+        var zona = fuso
+        val b = Bancada(fusos = { zona })
+        b.viagens = listOf(viagem)
+        val instanteDaTroca = noFuso(21, 11, zona = fuso)
+        b.agora = instanteDaTroca
+        b.replanejar()
+        assertEquals(em(21, 20) to idDe(viagem, 21), b.agendador.alarme)
+
+        zona = lisboa
+        assertEquals(15, instanteDaTroca.atZone(lisboa).hour)
+        b.lembrete.replanejarAgora()
+
+        assertEquals(noFuso(21, 20, zona = lisboa) to idDe(viagem, 21), b.agendador.alarme)
     }
 
     /**
