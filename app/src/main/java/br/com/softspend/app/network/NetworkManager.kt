@@ -680,6 +680,9 @@ class NetworkManager(
         return decodificar(GastosDiaResponse.serializer(), resposta)
     }
 
+    override suspend fun getGasto(gastoId: Long): GastosDiaResponse =
+        decodificar(GastosDiaResponse.serializer(), executar(montarPedido("/gastos/$gastoId")))
+
     override suspend fun putGasto(gastoId: Long, pedido: GastoUpdateRequest): GastosDiaResponse {
         // As três chaves de moeda vão sempre: chave ausente faria o servidor manter a cotação antiga.
         val corpo = jsonDaAPI.encodeToString(GastoUpdateRequest.serializadorDaAPI, pedido)

@@ -37,7 +37,7 @@ class FakeSyncApi : SyncApi {
     enum class Endpoint {
         POST_CICLO, PUT_CICLO, DELETE_CICLO,
         POST_DIAS_LOTE, DELETE_DIA,
-        POST_GASTO, PUT_GASTO, DELETE_GASTO,
+        POST_GASTO, GET_GASTO, PUT_GASTO, DELETE_GASTO,
         UPLOAD_COMPROVANTE, DELETE_COMPROVANTE,
     }
 
@@ -316,12 +316,20 @@ class FakeSyncApi : SyncApi {
         return entregar(resposta, Endpoint.POST_GASTO)
     }
 
+    override suspend fun getGasto(gastoId: Long): GastosDiaResponse {
+        entrar(Endpoint.GET_GASTO)
+        return synchronized(trava) {
+            respostaGasto(_gastos.firstOrNull { it.id == gastoId } ?: throw naoEncontrado())
+        }
+    }
+
     override suspend fun putGasto(gastoId: Long, pedido: GastoUpdateRequest): GastosDiaResponse {
         synchronized(trava) { _pedidosGasto += PedidoDeGasto.Editar(gastoId, pedido) }
         entrar(Endpoint.PUT_GASTO)
         return synchronized(trava) {
             val i = _gastos.indexOfFirst { it.id == gastoId }
             if (i < 0) throw naoEncontrado()
+            if (pedido.diaId != null && _dias.none { it.id == pedido.diaId }) throw naoEncontrado()
             _gastos[i] = _gastos[i].copy(
                 titulo = pedido.titulo,
                 valor = pedido.valor,
