@@ -58,10 +58,12 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.CreationExtras
 import br.com.softspend.app.app.ConteudoComBloqueio
 import br.com.softspend.app.app.MainActivity
 import br.com.softspend.app.app.PedidoDeBiometria
+import br.com.softspend.app.app.PrivacidadeRecentes
 import br.com.softspend.app.app.SoftSpendApp
 import br.com.softspend.app.componentes.BotaoPrincipal
 import br.com.softspend.app.componentes.BotaoPrincipalCarregando
@@ -77,6 +79,7 @@ import br.com.softspend.app.viewmodels.EstadoRegistrarGasto
 import br.com.softspend.app.viewmodels.RegistrarGastoViewModel
 import br.com.softspend.app.viewmodels.RespostaRegistro
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * O formulário rápido do atalho "Registrar gasto" (fase 6b,
@@ -98,6 +101,9 @@ class RegistrarGastoActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        lifecycleScope.launch {
+            app.bloqueio.ativo.collect { ativo -> PrivacidadeRecentes.aplicar(this@RegistrarGastoActivity, esconder = ativo) }
+        }
         setContent {
             val preferencia by app.container.guardaTema.tema.collectAsState()
             SoftSpendTema(
