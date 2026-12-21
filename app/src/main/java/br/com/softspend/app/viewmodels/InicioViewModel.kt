@@ -51,6 +51,8 @@ data class EstadoInicio(
     val erro: MensagemDeErro? = null,
     /** A fila "sem viagem" do usuário (§10.3), da mais recente à mais antiga. */
     val comprasFila: List<CompraAguardandoViagem> = emptyList(),
+    /** O arquivo da fila existe mas não leu; a tela troca o aviso da fila pelo "Tentar de novo". */
+    val leituraDaFilaFalhou: Boolean = false,
     /** A folha "Compras sem viagem" está aberta. */
     val filaAberta: Boolean = false,
     /** O destino do "Lançar em …" de cada compra, resolvido ao abrir a folha. */
@@ -170,11 +172,21 @@ class InicioViewModel(
         }
     }
 
-    /** Relê e publica numa trava: uma leitura antiga não pisa no resultado de uma mais nova. */
+    /**
+     * Relê e publica numa trava: uma leitura antiga não pisa no resultado de
+     * uma mais nova. Arquivo ilegível **não** apaga as compras já mostradas —
+     * a tela troca o aviso da fila pelo "Tentar de novo" até uma leitura dar certo.
+     */
     private suspend fun relerEPublicarFila() {
         travaDaFila.withLock {
-            val compras = lerComprasDaFila()
-            _estado.update { it.copy(comprasFila = compras) }
+            try {
+                val compras = lerComprasDaFila()
+                _estado.update { it.copy(comprasFila = compras, leituraDaFilaFalhou = false) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _estado.update { it.copy(leituraDaFilaFalhou = true) }
+            }
         }
     }
 

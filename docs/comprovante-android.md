@@ -528,8 +528,8 @@ estabelecimento: String, cartao: String?, categoria: Categoria, recebidaEm: Inst
 - toda leitura e gravação sob **uma trava** (`Mutex`/`synchronized`): `adicionar` e `remover` leem e regravam o arquivo inteiro;
 - escrita atômica (`gravarArquivoAtomico` do cofre); arquivo ausente = lista vazia; **corrompido** (JSON que não decodifica)
   é movido para `<nome>.corrompido-<yyyyMMdd-HHmmss UTC>-<uuid>` (mesma `QuarentenaArquivo` do banco da fase 3a, poda nas 5 mais
-  novas) e lê como vazio; arquivo que **existe mas não lê** (I/O) faz `adicionar`/`remover` abortarem (ler como vazio e
-  regravar apagaria a fila inteira);
+  novas) e lê como vazio; arquivo que **existe mas não lê** (I/O) faz `ler`/`contem` lançarem e `adicionar`/`remover` abortarem
+  (ler como vazio esconderia a fila ou faria a regravação apagar a fila inteira); só o `todas()` da limpeza e dos testes tolera a falha;
 - teto de **50 por usuário** (passou, sai a mais antiga); nunca sai por tempo; tudo filtra por `userId` (itens de outro usuário
   ficam intocados e escondidos); `contem(id)`, `remover(id)` e `removerTodos(userId)` (usado pelo `apagarDadosLocais`) — os
   dois últimos devolvem se a remoção gravou de verdade (`false` na falha de leitura/gravação; `remover` também devolve
@@ -550,7 +550,8 @@ estabelecimento: String, cartao: String?, categoria: Categoria, recebidaEm: Inst
 
 - **Aviso no Início** (padrão `AlertaPendencia`, abaixo do resumo, nos estados em andamento e encerrada): **"1 compra esperando
   uma viagem"** / **"N compras esperando uma viagem"** + botão **"Ver"** (dica "Ver as compras"). Relê a fila ao abrir o Início e
-  ao voltar para ele; sem usuário logado, vazia.
+  ao voltar para ele; sem usuário logado, vazia. Se o arquivo existe mas não lê, o lugar do aviso mostra a `FalhaDeLeitura` com
+  **"Tentar de novo"** e as compras já lidas não somem do estado — nunca uma fila vazia falsa.
 - **Folha "Compras sem viagem"** (`ModalBottomSheet`, altura média/cheia; botão "Fechar"): um cartão por compra, a mais recente
   primeiro: ícone da categoria, estabelecimento (1 linha), "{cartão} · dd/MM, HH:mm" (sem o cartão: só "dd/MM, HH:mm"), valor sem "R$".
   Com viagem possível: **"Lançar em {Cidade} · dd/MM"**; sem: **"Crie a viagem desta data para lançar"**. Sempre **"Descartar"**
@@ -707,8 +708,8 @@ certas pelo `gasto_id`; vencimento ausente exige a data e a envia; `limiteDiario
 datas "2026-07-21" decodificam como `LocalDate` e voltam iguais.
 
 ### 12.6 Fila "sem viagem" (`ComprasAguardandoViagemTests`, 12 casos)
-Todos os 12 do iOS: ausente lê como vazia; corrompido vai para a quarentena e lê como vazio; ilegível por I/O aborta `adicionar`
-e `remover` sem apagar nada; teto de 50 por usuário tira a mais antiga; itens de outro usuário ficam intocados e escondidos;
+Todos os 12 do iOS: ausente lê como vazia; corrompido vai para a quarentena e lê como vazio; ilegível por I/O faz `ler`/`contem`
+lançarem e aborta `adicionar`/`remover` sem apagar nada; teto de 50 por usuário tira a mais antiga; itens de outro usuário ficam intocados e escondidos;
 `adicionar` lança quando não grava; duas threads juntas não perdem item; `removerTodos(userId)`. Mais: `lancar` sem espaço não
 grava nem tira da fila; toque duplo lança uma vez só; falha ao gravar mantém o item; `criadoEm` é o `recebidaEm`; data sem
 viagem = só "Descartar"; viagem apagada não conta; sobreposição escolhe a que começou primeiro; valor volta sem perder casas.

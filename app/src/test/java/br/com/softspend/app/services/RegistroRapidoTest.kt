@@ -8,6 +8,7 @@ import br.com.softspend.app.models.UserDTO
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.network.FakeListasAPI
 import java.io.File
+import java.io.IOException
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
@@ -76,7 +77,7 @@ class RegistroRapidoTest {
         valor: String = "12,34",
         estabelecimento: String = "Padaria",
         semEspaco: Boolean = false,
-        filaUsada: ComprasAguardandoViagem = fila,
+        filaUsada: FilaDeComprasAguardandoViagem = fila,
         avisos: AvisosDeDiaria? = null,
     ): ResultadoRegistro = RegistroRapido.registrar(
         valor = valor,
@@ -330,6 +331,57 @@ class RegistroRapidoTest {
         agora = agora.plusSeconds(10)
         assertEquals(ResultadoRegistro.Duplicado, registrar("12,34", "Padaria"))
         assertEquals(1, fila.ler(userId).size)
+    }
+
+    /**
+     * A mesma compra está na fila, mas o arquivo não lê na conferência. Mesmo
+     * se a leitura voltar antes do `adicionar`, o registro falha antes de
+     * gravar — a compra não entra repetida (a tela responde `TEXTO_FALHA`).
+     */
+    @Test fun filaIlegivelNaDuplicataNaoGravaNemDeixaRepetir() = runTest {
+        val original = CompraAguardandoViagem(
+            id = UUID.randomUUID(), userId = userId, valor = dec("12.34"), estabelecimento = "Padaria",
+            cartao = null, categoria = Categoria.ALIMENTACAO, recebidaEm = agora.minusSeconds(10),
+        )
+        fila.adicionar(original)
+        val arquivo = File(pasta.root, ComprasAguardandoViagem.NOME_ARQUIVO)
+        val conteudoOriginal = arquivo.readBytes()
+        // Uma pasta no lugar do arquivo: existe, mas não lê.
+        check(arquivo.delete())
+        check(arquivo.mkdir())
+        var chamadasAdicionar = 0
+        val filaQueVoltaNoMeio = object : FilaDeComprasAguardandoViagem {
+            override fun ler(userId: String): List<CompraAguardandoViagem> = fila.ler(userId)
+
+            override fun contem(id: UUID): Boolean = fila.contem(id)
+
+            override fun adicionar(compra: CompraAguardandoViagem) {
+                chamadasAdicionar++
+                if (arquivo.isDirectory) {
+                    check(arquivo.delete())
+                    arquivo.writeBytes(conteudoOriginal)
+                }
+                fila.adicionar(compra)
+            }
+
+            override fun remover(id: UUID): Boolean = fila.remover(id)
+        }
+
+        try {
+            registrar("12,34", "Padaria", filaUsada = filaQueVoltaNoMeio)
+            fail("com a fila ilegível o registro tinha que falhar antes de gravar")
+        } catch (e: IOException) {
+            // Esperado: quem chamou transforma a exceção em RegistroRapido.TEXTO_FALHA.
+        } finally {
+            if (arquivo.isDirectory) {
+                check(arquivo.delete())
+                arquivo.writeBytes(conteudoOriginal)
+            }
+        }
+
+        assertEquals(0, chamadasAdicionar)
+        assertTrue(s.gastos().isEmpty())
+        assertEquals(listOf(original.id), fila.ler(userId).map { it.id })
     }
 
     @Test fun gastoApagadoNaoContaParaDuplicata() = runTest {

@@ -112,6 +112,7 @@ class InicioViewModelTest {
         private val chamadas = Collections.synchronizedList(mutableListOf<ChamadaDaFila>())
 
         @Volatile var resultadoDaRemocao = true
+        @Volatile var erroAoLer: Exception? = null
         @Volatile var erroAoRemover: Exception? = null
         @Volatile var erroAoContem: Exception? = null
 
@@ -121,6 +122,7 @@ class InicioViewModelTest {
 
         override fun ler(userId: String): List<CompraAguardandoViagem> {
             registrar("ler")
+            erroAoLer?.let { throw it }
             return synchronized(trava) { compras.filter { it.userId == userId } }
         }
 
@@ -208,19 +210,25 @@ class InicioViewModelTest {
         assertTrue(descricao, condicao())
     }
 
+    private fun montarVmComFilaFalsa(
+        fila: FilaFalsa,
+        io: CoroutineDispatcher,
+        repositorio: Repositorio = repo,
+    ): InicioViewModel = InicioViewModel(
+        repositorio,
+        relogio,
+        fila = fila,
+        usuarioId = { "u1" },
+        despachanteIO = io,
+        sincronizar = {},
+    )
+
     private fun vmComFilaFalsa(
         fila: FilaFalsa,
         io: CoroutineDispatcher,
         repositorio: Repositorio = repo,
     ): InicioViewModel {
-        val vm = InicioViewModel(
-            repositorio,
-            relogio,
-            fila = fila,
-            usuarioId = { "u1" },
-            despachanteIO = io,
-            sincronizar = {},
-        )
+        val vm = montarVmComFilaFalsa(fila, io, repositorio)
         esperarAte("a leitura inicial da fila não terminou") { vm.estado.value.comprasFila.isNotEmpty() }
         return vm
     }
@@ -479,6 +487,49 @@ class InicioViewModelTest {
         assertFalse(estado.filaAberta)
         assertTrue(estado.destinosCompras.isEmpty())
         assertNull(estado.erro)
+    }
+
+    /** Arquivo ilegível já na abertura: estado de falha (não fila vazia) e o "Tentar de novo" relê. */
+    @Test fun erroNaLeituraInicialDaFilaViraFalhaERecarregaNoTentarDeNovo() {
+        semExcecaoEscapada {
+            val compra = compraDaFila()
+            val fila = FilaFalsa(listOf(compra)).apply { erroAoLer = IOException("falha de leitura") }
+            val vm = montarVmComFilaFalsa(fila, dispatcher)
+            scheduler.advanceUntilIdle()
+
+            val estado = vm.estado.value
+            assertTrue(estado.leituraDaFilaFalhou)
+            // Nunca houve leitura boa para mostrar, mas a falha deixa claro que isto não é uma fila vazia.
+            assertTrue(estado.comprasFila.isEmpty())
+            assertNull(estado.erro)
+
+            fila.erroAoLer = null
+            vm.recarregarFila()
+            scheduler.advanceUntilIdle()
+
+            val recuperado = vm.estado.value
+            assertFalse(recuperado.leituraDaFilaFalhou)
+            assertEquals(listOf(compra), recuperado.comprasFila)
+        }
+    }
+
+    /** A releitura falhou depois de uma leitura boa: as compras já mostradas não somem do estado. */
+    @Test fun erroAoRelerFilaNaoApagaComprasJaMostradas() {
+        semExcecaoEscapada {
+            val compra = compraDaFila()
+            val fila = FilaFalsa(listOf(compra))
+            val vm = vmComFilaFalsa(fila, dispatcher)
+            assertEquals(listOf(compra), vm.estado.value.comprasFila)
+
+            fila.erroAoLer = IOException("falha de leitura")
+            vm.recarregarFila()
+            scheduler.advanceUntilIdle()
+
+            val estado = vm.estado.value
+            assertTrue(estado.leituraDaFilaFalhou)
+            assertEquals(listOf(compra), estado.comprasFila)
+            assertNull(estado.erro)
+        }
     }
 
     /** `recarregarFila` lê no IO injetado e segue da mais recente para a mais antiga. */
