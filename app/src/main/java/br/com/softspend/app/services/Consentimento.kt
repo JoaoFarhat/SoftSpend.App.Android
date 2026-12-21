@@ -20,6 +20,16 @@ interface Consentimento {
     /** `true` = o aviso da primeira fatura foi aceito com "Continuar" ("Agora não" não grava). */
     var avisoFatura: Boolean
 
+    /**
+     * Volta ao estado de antes da primeira resposta (`leituraAutomatica = null`,
+     * `avisoFatura = false`). A saída de sessão usa este caminho: o aceite é da
+     * conta que saiu, nunca do aparelho.
+     */
+    fun zerar() {
+        leituraAutomatica = null
+        avisoFatura = false
+    }
+
     companion object {
         const val CHAVE = "consentimentoLeituraAutomatica"
         const val CHAVE_AVISO_FATURA = "consentimentoAvisoFatura"
@@ -39,6 +49,12 @@ class ConsentimentoSalvo(private val preferencias: SharedPreferences) : Consenti
     override var avisoFatura: Boolean
         get() = preferencias.getBoolean(Consentimento.CHAVE_AVISO_FATURA, false)
         set(valor) = preferencias.edit { putBoolean(Consentimento.CHAVE_AVISO_FATURA, valor) }
+
+    /** As duas chaves saem no mesmo `edit`: não sobra metade do aceite se o processo morrer. */
+    override fun zerar() = preferencias.edit {
+        remove(Consentimento.CHAVE)
+        putBoolean(Consentimento.CHAVE_AVISO_FATURA, false)
+    }
 }
 
 /** Consentimento em memória (testes e telas de prévia). */
