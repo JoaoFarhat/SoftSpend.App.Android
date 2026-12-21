@@ -35,13 +35,11 @@ sealed class ErroCompraSemViagem(mensagem: String) : Exception(mensagem) {
     )
 
     /**
-     * O gasto foi gravado, mas a fila não conseguiu tirar a compra (falha de
-     * leitura/gravação no JSON). A compra fica na lista para a pessoa
-     * descartar — e marcada em [ViagemDoDia.presas] para um segundo "Lançar
-     * em …" dela não criar outro gasto.
+     * A fila não conseguiu tirar a compra antes do lançamento. Nada foi
+     * gravado; quando a gravação da fila voltar, a compra continua lá.
      */
-    class CompraPresaNaFila : ErroCompraSemViagem(
-        "O gasto foi lançado, mas a compra continua na lista; descarte-a.",
+    class FilaNaoGravou : ErroCompraSemViagem(
+        "Não foi possível lançar esta compra agora. Tente de novo.",
     )
 }
 
@@ -52,14 +50,6 @@ object ViagemDoDia {
      * primeiro grava é no-op (como era o toque duplo antes).
      */
     private val emAndamento = Collections.synchronizedSet(mutableSetOf<UUID>())
-
-    /**
-     * Ids cujo gasto **já foi gravado** mas que a fila não conseguiu tirar
-     * (`remover` devolveu `false`): a compra continua na lista e um novo
-     * "Lançar" dela repete [ErroCompraSemViagem.CompraPresaNaFila] em vez de
-     * criar outro gasto.
-     */
-    private val presas = Collections.synchronizedSet(mutableSetOf<UUID>())
 
     /** Destino do "Lançar": a viagem do dia da compra e o dia vivo dela. */
     data class Destino(val viagem: Viagem, val dia: Dia)
@@ -95,25 +85,21 @@ object ViagemDoDia {
     }
 
     /**
-     * "Lançar em …" (§10.3): grava o gasto no [dia] da compra pelo
-     * [Repositorio] — título `TituloDoGasto.formatar`, `criadoEm` =
-     * `recebidaEm` (a data em que a compra aconteceu, não a de hoje), soma no
-     * total da viagem e `pending` — e **só depois de gravar** tira o item da
-     * fila: se a gravação falha, o item fica.
+     * "Lançar em …" (§10.3): tira a compra da fila **antes** de gravar e só
+     * então grava o gasto no [dia] pelo [Repositorio] — título
+     * `TituloDoGasto.formatar`, `criadoEm` = `recebidaEm` (a data em que a
+     * compra aconteceu, não a de hoje), soma no total da viagem e `pending`.
+     * Se a compra não sai da fila, nada é gravado; se a gravação falha
+     * depois, ela volta para a fila.
      *
-     * Confere que o `id` **ainda está na fila** antes de gravar: a lista da
-     * folha é uma cópia e um toque duplo em "Lançar" não pode criar o gasto
-     * duas vezes. A entrada em [emAndamento] vem **antes** dessa leitura e
-     * cobre tudo até a remoção da fila: um toque com o lançamento em voo vira
-     * no-op silencioso, como antes. Se essa leitura falha, lança
+     * Confere que o `id` **ainda está na fila** antes de remover: a lista da
+     * folha é uma cópia e um toque depois de o lançamento terminar vira
+     * no-op. A entrada em [emAndamento] vem **antes** dessa leitura e cobre
+     * tudo até a gravação: um toque com o lançamento em voo vira no-op
+     * silencioso. Se essa leitura falha, lança
      * [ErroCompraSemViagem.FilaIlegivel] antes de gravar qualquer coisa —
-     * sem gasto e sem mexer na fila.
-     *
-     * Se a fila **não grava** a remoção depois de o gasto já existir, lança
-     * [ErroCompraSemViagem.CompraPresaNaFila]: o gasto está feito e a compra
-     * continua na lista para a pessoa descartar. O `id` fica em [presas] — um
-     * segundo "Lançar em …" dela (o item ainda aparece) repete o aviso em vez
-     * de criar outro gasto.
+     * sem gasto e sem mexer na fila. Se a remoção não regrava a fila, lança
+     * [ErroCompraSemViagem.FilaNaoGravou], também sem gasto.
      *
      * [semEspaco] espelha `BancoLocal.Abertura.semEspacoNoDisco` e entra por
      * parâmetro para o teste: `true` recusa com [ErroCompraSemViagem.SemEspaco]
@@ -138,17 +124,27 @@ object ViagemDoDia {
                 throw ErroCompraSemViagem.FilaIlegivel()
             }
             if (!aindaEstaNaFila) return
-            if (compra.id in presas) throw ErroCompraSemViagem.CompraPresaNaFila()
-            repositorio.criarGasto(
-                diaId = dia.id,
-                titulo = TituloDoGasto.formatar(compra.estabelecimento),
-                valor = compra.valor,
-                categoria = compra.categoria,
-                criadoEm = compra.recebidaEm,
-            )
-            if (!fila.remover(compra.id)) {
-                presas += compra.id
-                throw ErroCompraSemViagem.CompraPresaNaFila()
+            val saiuDaFila = try {
+                fila.remover(compra.id)
+            } catch (e: Exception) {
+                throw ErroCompraSemViagem.FilaNaoGravou()
+            }
+            if (!saiuDaFila) throw ErroCompraSemViagem.FilaNaoGravou()
+            try {
+                repositorio.criarGasto(
+                    diaId = dia.id,
+                    titulo = TituloDoGasto.formatar(compra.estabelecimento),
+                    valor = compra.valor,
+                    categoria = compra.categoria,
+                    criadoEm = compra.recebidaEm,
+                )
+            } catch (e: Exception) {
+                try {
+                    fila.adicionar(compra)
+                } catch (falhaAoDevolver: Exception) {
+                    e.addSuppressed(falhaAoDevolver)
+                }
+                throw e
             }
         } finally {
             emAndamento.remove(compra.id)
