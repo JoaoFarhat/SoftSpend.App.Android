@@ -139,7 +139,8 @@ class InicioViewModel(
     /** Falha aqui não abre diálogo: a lista já avisa erro do servidor e, sem rede, o Início fica calado. */
     private suspend fun lerDiasDaViagemDoInicio() {
         try {
-            val viagem = repositorio.observarViagemDoInicio(relogio.hoje).first() ?: return
+            // A viagem vem da coleta que já alimenta a tela (sem abrir outro observador do banco).
+            val viagem = _estado.first { it.viagem != null || it.leituraFalhou || !it.carregando }.viagem ?: return
             repositorio.abrirViagem(viagem.id)
         } catch (e: CancellationException) {
             throw e
