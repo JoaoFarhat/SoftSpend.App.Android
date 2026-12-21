@@ -89,7 +89,7 @@ class PainelHojeAtualizadorTest {
     private fun iniciar() {
         PainelHojeAtualizador(
             usuario = usuario,
-            viagemDoInicio = { _ -> repo.observarViagemDoInicio(hoje).onEach { emissoes.incrementAndGet() } },
+            viagensDoPainel = { _ -> repo.observarViagensDoPainel(hoje).onEach { emissoes.incrementAndGet() } },
             hoje = hoje,
             arquivo = arquivo,
             avisador = object : AvisadorDoWidget {
@@ -105,7 +105,7 @@ class PainelHojeAtualizadorTest {
 
     private fun iniciarNoTempoVirtual(
         scheduler: TestCoroutineScheduler,
-        viagemDoInicio: (String) -> Flow<Viagem?>,
+        viagensDoPainel: (String) -> Flow<ViagensDoPainel>,
         falhasDoEscopo: MutableList<Throwable>,
         registrar: (String) -> Unit = {},
     ): CoroutineScope {
@@ -115,7 +115,7 @@ class PainelHojeAtualizadorTest {
         )
         PainelHojeAtualizador(
             usuario = usuario,
-            viagemDoInicio = viagemDoInicio,
+            viagensDoPainel = viagensDoPainel,
             hoje = hoje,
             arquivo = arquivo,
             avisador = AvisadorDoWidget.Nenhum,
@@ -183,7 +183,7 @@ class PainelHojeAtualizadorTest {
 
         PainelHojeAtualizador(
             usuario = usuario,
-            viagemDoInicio = { _ -> repositorio.observarViagemDoInicio(hoje) },
+            viagensDoPainel = { _ -> repositorio.observarViagensDoPainel(hoje) },
             hoje = hoje,
             arquivo = arquivo,
             avisador = AvisadorDoWidget.Nenhum,
@@ -206,11 +206,11 @@ class PainelHojeAtualizadorTest {
         val falhasDoEscopo = mutableListOf<Throwable>()
         val escopoVirtual = iniciarNoTempoVirtual(
             scheduler = testScheduler,
-            viagemDoInicio = {
+            viagensDoPainel = {
                 flow {
                     tentativas++
                     if (tentativas == 1) throw IOException("detalhe interno que não vai ao log")
-                    emit(viagem)
+                    emit(ViagensDoPainel(viagem, null))
                 }
             },
             falhasDoEscopo = falhasDoEscopo,
@@ -247,8 +247,8 @@ class PainelHojeAtualizadorTest {
         val falhasDoEscopo = mutableListOf<Throwable>()
         val escopoVirtual = iniciarNoTempoVirtual(
             scheduler = testScheduler,
-            viagemDoInicio = {
-                flow<Viagem?> {
+            viagensDoPainel = {
+                flow<ViagensDoPainel> {
                     instantes.add(testScheduler.currentTime)
                     throw IOException("detalhe interno")
                 }
@@ -281,10 +281,10 @@ class PainelHojeAtualizadorTest {
         val falhasDoEscopo = mutableListOf<Throwable>()
         val escopoVirtual = iniciarNoTempoVirtual(
             scheduler = testScheduler,
-            viagemDoInicio = {
+            viagensDoPainel = {
                 flow {
                     assinaturas++
-                    emit(viagem)
+                    emit(ViagensDoPainel(viagem, null))
                     delay(ESPERA_VIRTUAL + 1)
                     throw SQLiteException("página corrompida")
                 }
@@ -315,17 +315,17 @@ class PainelHojeAtualizadorTest {
         val falhasDoEscopo = mutableListOf<Throwable>()
         val escopoVirtual = iniciarNoTempoVirtual(
             scheduler = testScheduler,
-            viagemDoInicio = {
+            viagensDoPainel = {
                 flow {
                     assinaturas++
                     when (assinaturas) {
                         1 -> throw SQLiteException("página corrompida")
                         2 -> {
-                            emit(viagem)
+                            emit(ViagensDoPainel(viagem, null))
                             delay(60_000)
                             throw SQLiteException("página corrompida")
                         }
-                        else -> emit(viagem)
+                        else -> emit(ViagensDoPainel(viagem, null))
                     }
                 }
             },
@@ -366,10 +366,10 @@ class PainelHojeAtualizadorTest {
         val falhasDoEscopo = mutableListOf<Throwable>()
         val escopoVirtual = iniciarNoTempoVirtual(
             scheduler = testScheduler,
-            viagemDoInicio = {
+            viagensDoPainel = {
                 flow {
                     tentativas++
-                    emit(viagem)
+                    emit(ViagensDoPainel(viagem, null))
                     if (tentativas == 1) {
                         delay(100)
                         throw IOException("detalhe interno")

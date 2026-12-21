@@ -467,12 +467,12 @@ class LembreteFimDoDiaAppTest {
     @Test fun painelHojeAtualizadorReplanejaECancelaSemUsuario() {
         val b = Bancada()
         val usuario = MutableStateFlow<String?>("u1")
-        val viagemDoInicio = MutableStateFlow<Viagem?>(viagem)
+        val viagensDoPainel = MutableStateFlow(ViagensDoPainel(viagem, null))
         val arquivo = File(RuntimeEnvironment.getApplication().cacheDir, "painel-${UUID.randomUUID()}.json")
         val escopo = CoroutineScope(SupervisorJob() + StandardTestDispatcher(scheduler))
         PainelHojeAtualizador(
             usuario = usuario,
-            viagemDoInicio = { _ -> viagemDoInicio },
+            viagensDoPainel = { _ -> viagensDoPainel },
             hoje = MutableStateFlow(d(21)),
             arquivo = arquivo,
             avisador = AvisadorDoWidget.Nenhum,
@@ -488,7 +488,7 @@ class LembreteFimDoDiaAppTest {
         assertEquals(em(21, 20) to idDe(viagem, 21), b.agendador.alarme)
 
         // Gravar o gasto de hoje: o mesmo ponto move o alarme para amanhã.
-        viagemDoInicio.value = comGasto(viagem, 21)
+        viagensDoPainel.value = ViagensDoPainel(comGasto(viagem, 21), null)
         scheduler.advanceUntilIdle()
         assertEquals(em(22, 20) to idDe(viagem, 22), b.agendador.alarme)
 
@@ -509,7 +509,7 @@ class LembreteFimDoDiaAppTest {
         val arquivo = File(RuntimeEnvironment.getApplication().cacheDir, "painel-${UUID.randomUUID()}.json")
         PainelHojeAtualizador(
             usuario = MutableStateFlow("u1"),
-            viagemDoInicio = { _ -> flow { throw SQLiteDatabaseCorruptException("corrompido") } },
+            viagensDoPainel = { _ -> flow<ViagensDoPainel> { throw SQLiteDatabaseCorruptException("corrompido") } },
             hoje = MutableStateFlow(d(21)),
             arquivo = arquivo,
             avisador = AvisadorDoWidget.Nenhum,

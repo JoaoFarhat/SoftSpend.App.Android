@@ -12,6 +12,7 @@ import br.com.softspend.app.models.PainelHoje
 import br.com.softspend.app.models.ResumoViagem
 import br.com.softspend.app.models.SituacaoHoje
 import br.com.softspend.app.models.SoftSpendDatabase
+import br.com.softspend.app.models.ViagemDoPainel
 import br.com.softspend.app.models.bancoEmMemoria
 import br.com.softspend.app.network.CofreEmMemoria
 import br.com.softspend.app.network.FakeListasAPI
@@ -138,20 +139,41 @@ class PainelHojeTest {
 
     private suspend fun montar(userId: String = this.userId, hoje: String = "11/07"): PainelHoje? {
         val dia = data(hoje)
-        val viagem = repositorio().observarViagemDoInicio(flowOf(dia)).first()
-        return PainelHojeApp.montar(viagem, userId, dia)
+        val viagens = repositorio().observarViagensDoPainel(flowOf(dia)).first()
+        return PainelHojeApp.montar(viagens.atual, userId, dia, proxima = viagens.proxima)
     }
 
     private suspend fun atualizar(userId: String = this.userId, hoje: String = "11/07"): Boolean {
         val dia = data(hoje)
-        val viagem = repositorio().observarViagemDoInicio(flowOf(dia)).first()
-        return PainelHojeApp.atualizar(viagem, userId, dia, arquivo)
+        val viagens = repositorio().observarViagensDoPainel(flowOf(dia)).first()
+        return PainelHojeApp.atualizar(viagens.atual, userId, dia, arquivo, proxima = viagens.proxima)
     }
 
     private fun dec(s: String) = BigDecimal(s)
 
     private fun durante(livre: String, gasto: String, dia: Int, de: Int, saldoPrevisto: String? = null) =
         SituacaoHoje.Durante(dec(livre), dec(gasto), dia, de, saldoPrevisto?.let { dec(it) })
+
+    private fun viagemDoPainel(inicio: LocalDate, fim: LocalDate): ViagemDoPainel {
+        var dia = inicio
+        val dias = mutableListOf<DiaPainel>()
+        while (!dia.isAfter(fim)) {
+            dias.add(DiaPainel(dia, BigDecimal.ZERO))
+            dia = dia.plusDays(1)
+        }
+        return ViagemDoPainel(UUID.randomUUID(), "x", dec("180"), null, dias)
+    }
+
+    private fun painelComProxima(atual: ViagemDoPainel, proxima: ViagemDoPainel?) =
+        PainelHoje(
+            userId = userId,
+            cicloId = atual.cicloId,
+            cidade = atual.cidade,
+            diaria = atual.diaria,
+            total = atual.total,
+            dias = atual.dias,
+            proxima = proxima,
+        )
 
     // endregion
 
@@ -236,6 +258,75 @@ class PainelHojeTest {
         assertEquals(durante("180", "0", 3, 3, "396"), painel.situacao(d("12/07", 0, 1), fuso))
     }
 
+    /** A acabando em D e B começando em D+1: à 00:01 de D+1 o resumo gravado já é o de B. */
+    @Test fun depoisDaMeiaNoiteUsaAProximaViagemGravada() = runTest {
+        val a = viagemNoPeriodo("Cuiabá, MT", data("10/07"), data("12/07"), d("01/07"))
+        val b = viagemNoPeriodo("Campo Grande, MS", data("13/07"), data("15/07"), d("02/07"))
+
+        val painel = montar(hoje = "12/07")!!
+        PainelHoje.gravar(painel, arquivo)
+        val lido = PainelHoje.ler(arquivo)!!
+
+        assertEquals(a.id, lido.cicloId)
+        assertEquals(b.id, lido.proxima?.cicloId)
+        assertEquals(durante("180", "0", 1, 3), lido.situacao(d("13/07", 0, 1), fuso))
+        assertEquals(b.id, lido.viagemDoDia(data("13/07")).cicloId)
+        assertEquals("Campo Grande, MS", lido.viagemDoDia(data("13/07")).cidade)
+    }
+
+    /** Sem a próxima gravada, o mesmo instante depois do fim continua "Encerrada". */
+    @Test fun depoisDaMeiaNoiteSemProximaDevolveEncerrada() = runTest {
+        viagemNoPeriodo("Cuiabá, MT", data("10/07"), data("12/07"), d("01/07"))
+
+        val painel = montar(hoje = "12/07")!!
+
+        assertNull(painel.proxima)
+        assertEquals(SituacaoHoje.Encerrada, painel.situacao(d("13/07", 0, 1), fuso))
+    }
+
+    @Test fun proximaComecandoDoisDiasDepoisDoFimEntraNoPainel() = runTest {
+        viagemNoPeriodo("Cuiabá, MT", data("10/07"), data("12/07"), d("01/07"))
+        val b = viagemNoPeriodo("Campo Grande, MS", data("14/07"), data("15/07"), d("02/07"))
+
+        val painel = montar(hoje = "12/07")!!
+
+        assertEquals(b.id, painel.proxima?.cicloId)
+        assertEquals(SituacaoHoje.Antes(1), painel.situacao(d("13/07", 0, 1), fuso))
+        assertEquals(durante("180", "0", 1, 2), painel.situacao(d("14/07", 0, 1), fuso))
+    }
+
+    @Test fun viagemComecandoTresDiasDepoisDoFimNaoEntraNoPainel() = runTest {
+        viagemNoPeriodo("Cuiabá, MT", data("10/07"), data("12/07"), d("01/07"))
+        viagemNoPeriodo("Campo Grande, MS", data("15/07"), data("16/07"), d("02/07"))
+
+        val painel = montar(hoje = "12/07")!!
+
+        assertNull(painel.proxima)
+    }
+
+    /** Os desempates do `viagemDoDia` fora dos dois intervalos, espelhando o `cicloDoInicio`. */
+    @Test fun viagemDoDiaForaDosIntervalos() {
+        val atual = viagemDoPainel(data("10/07"), data("12/07"))
+        val proxima = viagemDoPainel(data("14/07"), data("16/07"))
+        val painel = painelComProxima(atual, proxima)
+
+        // No buraco entre as duas, a próxima (é a mais perto de começar).
+        assertEquals(proxima.cicloId, painel.viagemDoDia(data("13/07")).cicloId)
+        // Antes das duas, a que começa primeiro.
+        assertEquals(atual.cicloId, painel.viagemDoDia(data("09/07")).cicloId)
+        // Depois das duas, a próxima (é a última a encerrar).
+        assertEquals(proxima.cicloId, painel.viagemDoDia(data("17/07")).cicloId)
+    }
+
+    @Test fun viagemDoDiaNaSobreposicaoPrefereAAtual() {
+        val atual = viagemDoPainel(data("10/07"), data("12/07"))
+        val proxima = viagemDoPainel(data("12/07"), data("14/07"))
+        val painel = painelComProxima(atual, proxima)
+
+        assertEquals(atual.cicloId, painel.viagemDoDia(data("12/07")).cicloId)
+        assertEquals(proxima.cicloId, painel.viagemDoDia(data("13/07")).cicloId)
+    }
+
     @Test fun antesDoPrimeiroDia() = runTest {
         viagem()
         val painel = montar()!!
@@ -270,8 +361,10 @@ class PainelHojeTest {
         suspend fun painelDaLista(dia: LocalDate) =
             PainelHojeApp.montar(repo.observarViagens().first(), userId, dia, fuso)
 
-        suspend fun painelDoInicio(dia: LocalDate) =
-            PainelHojeApp.montar(repo.observarViagemDoInicio(flowOf(dia)).first(), userId, dia)
+        suspend fun painelDoInicio(dia: LocalDate): PainelHoje? {
+            val viagens = repo.observarViagensDoPainel(flowOf(dia)).first()
+            return PainelHojeApp.montar(viagens.atual, userId, dia, proxima = viagens.proxima)
+        }
 
         assertEquals(painelDaLista(data("11/07")), painelDoInicio(data("11/07")))
         assertNull(painelDoInicio(data("11/07")))
