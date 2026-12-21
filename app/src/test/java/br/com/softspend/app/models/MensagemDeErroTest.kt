@@ -60,6 +60,10 @@ class MensagemDeErroTest {
             "Não foi possível ler esta compra agora. Tente de novo.",
             ErroCompraSemViagem.FilaIlegivel().paraErro().mensagem,
         )
+        assertEquals(
+            "Não foi possível lançar esta compra agora. Tente de novo.",
+            ErroCompraSemViagem.FilaNaoGravou().paraErro().mensagem,
+        )
     }
 
     @Test fun erroDaFaturaMantemAFraseDele() {

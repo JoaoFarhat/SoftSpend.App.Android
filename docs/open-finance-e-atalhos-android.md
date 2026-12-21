@@ -293,7 +293,7 @@ Porta dos casos de `RegistroApplePayTests` e `UsuarioSalvoTests` **menos** os de
 
 - o extra do `Intent` é ignorado e nada grava antes do toque (§4.6);
 - **sem viagem, a compra aparece no aviso do Início e na folha "Compras sem viagem"** (teste de tela com a fila real e o `InicioViewModel` da 5e),
-  e "Lançar em …" a leva para o dia da compra, tirando-a da fila só depois de gravar;
+  e "Lançar em …" a leva para o dia da compra, tirando-a da fila antes de gravar;
 - toque duplo em "Registrar" grava uma vez só;
 - `TileService`: `onClick` chama `unlockAndRun` e abre a `Activity` (teste com `TileService` falso) nas APIs 33 e 34 (`@Config(sdk = ...)` do Robolectric);
 - o atalho estático do manifesto aponta para a `Activity` certa, com `exported="false"`; o manifesto não ganha outra permissão;

@@ -233,8 +233,9 @@ class InicioViewModel(
     }
 
     /**
-     * "Lançar em …" (§10.3): o item sai da fila só depois de o gasto gravar;
-     * falha → diálogo de erro e o item fica. Depois pede o envio, como o iOS.
+     * "Lançar em …" (§10.3): o item sai da fila antes de gravar; falha da
+     * remoção → diálogo de erro sem gasto, falha da gravação → a compra volta.
+     * Depois pede o envio, como o iOS.
      */
     fun lancar(compra: CompraAguardandoViagem) {
         val f = fila ?: return
