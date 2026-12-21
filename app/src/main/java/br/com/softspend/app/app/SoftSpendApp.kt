@@ -14,6 +14,8 @@ import br.com.softspend.app.services.AuthService
 import br.com.softspend.app.services.AvisosDeDiaria
 import br.com.softspend.app.services.AvisosSalvos
 import br.com.softspend.app.services.AvisadorDoWidget
+import br.com.softspend.app.services.AgendadorDoAparelho
+import br.com.softspend.app.services.LembreteFimDoDiaApp
 import br.com.softspend.app.services.Biometria
 import br.com.softspend.app.services.BloqueioDoApp
 import br.com.softspend.app.services.BloqueioSalvo
@@ -62,6 +64,26 @@ class SoftSpendApp : Application() {
             avisadorDoWidget,
             desligarBloqueio = { bloqueio.desligar() },
             esvaziarNotaRecebida = notaRecebida::esvaziar,
+            cancelarLembrete = { lembreteFimDoDia.sair() },
+        )
+    }
+
+    /**
+     * O lembrete de fim do dia: UM alarme inexato, sem permissão nova
+     * (`LembreteFimDoDiaApp`). Replaneja pelo `PainelHojeAtualizador`, ao abrir
+     * o app e ao mudar a chave do Perfil; o receiver relê o banco ao disparar.
+     */
+    val lembreteFimDoDia: LembreteFimDoDiaApp by lazy {
+        LembreteFimDoDiaApp(
+            agendador = AgendadorDoAparelho(this, notificacoes),
+            guarda = avisosSalvos,
+            pedido = notificacoes,
+            usuarioAtual = { authService.usuarioAtual?.id },
+            lerViagens = { _, hoje -> container.viagensDoLembrete(hoje) },
+            semEspaco = { container.semEspacoNoDisco },
+            escopo = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+            // Lido no disparo (no receiver), não ao agendar.
+            bloqueioAtivo = { bloqueio.ativo.value },
         )
     }
 
@@ -98,6 +120,9 @@ class SoftSpendApp : Application() {
                 // (docs/exclusao-de-conta.md): retoma a cada abertura até concluir.
                 authService.retomarExclusoesPendentes()
                 observarMudancasDoBloqueio()
+                // Abrir o app traz o alarme do lembrete de volta (reiniciar o
+                // celular o apaga; não há receiver de boot) e relê a permissão.
+                escopoDoApp.launch { lembreteFimDoDia.replanejarAgora() }
             }
             override fun onStop(owner: LifecycleOwner) = bloqueio.aoParar()
         })
@@ -161,9 +186,12 @@ class SoftSpendApp : Application() {
      * O aviso de diária (fase 6a, docs/open-finance-e-atalhos-android.md §3):
      * a espera pela permissão roda no escopo do app, não no da tela que salvou.
      */
+    /** As preferências `avisos`: a dos avisos de diária, a do lembrete e a marca do pedido (uma instância só). */
+    private val avisosSalvos: AvisosSalvos by lazy { AvisosSalvos(this) }
+
     val avisosDeDiaria: AvisosDeDiaria by lazy {
         AvisosDeDiaria(
-            guarda = AvisosSalvos(this),
+            guarda = avisosSalvos,
             notificador = notificacoes,
             permissao = notificacoes,
             escopo = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
@@ -188,6 +216,7 @@ class SoftSpendApp : Application() {
             avisos = avisosDeDiaria,
             avisadorDoWidget = avisadorDoWidget,
             bloqueio = bloqueio,
+            lembrete = lembreteFimDoDia,
         )
     }
 

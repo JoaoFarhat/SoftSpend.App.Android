@@ -90,6 +90,51 @@ class ManifestTest {
         assertEquals(android.app.NotificationManager.IMPORTANCE_DEFAULT, canal.importance)
     }
 
+    /** O canal do lembrete de fim do dia também nasce na abertura do app. */
+    @Test fun canalDoLembreteCriadoNaAbertura() {
+        val contexto = RuntimeEnvironment.getApplication()
+        val canal = contexto.getSystemService(android.app.NotificationManager::class.java)
+            .getNotificationChannel(br.com.softspend.app.services.NotificacoesDoAparelho.CANAL_LEMBRETE)
+        assertEquals("lembrete_fim_do_dia", canal.id)
+        assertEquals("Lembrete de fim do dia", canal.name.toString())
+    }
+
+    /**
+     * O lembrete de fim do dia é UM alarme inexato, sem permissão nova: nada
+     * de alarme exato nem de reagendar na inicialização do aparelho (o
+     * manifesto mesclado e o do código), e o receiver dele não é exportado.
+     */
+    @Test fun lembreteSemPermissaoNovaEReceiverNaoExportado() {
+        val contexto = RuntimeEnvironment.getApplication()
+        val pacote = contexto.packageManager.getPackageInfo(
+            contexto.packageName,
+            PackageManager.GET_PERMISSIONS or PackageManager.GET_RECEIVERS,
+        )
+        val pedidas = (pacote.requestedPermissions ?: emptyArray()).toSet()
+        val proibidas = listOf(
+            "android.permission.SCHEDULE_EXACT_ALARM",
+            "android.permission.USE_EXACT_ALARM",
+            "android.permission.RECEIVE_BOOT_COMPLETED",
+            "android.permission.FOREGROUND_SERVICE",
+        )
+        proibidas.forEach { assertFalse(it, it in pedidas) }
+
+        val receptor = pacote.receivers.orEmpty().single { it.name == "br.com.softspend.app.app.LembreteFimDoDiaReceiver" }
+        assertFalse(receptor.exported)
+
+        val noXml = elementos(File("src/main/AndroidManifest.xml"), "receiver")
+            .single { it.getAttributeNS(androidNs, "name") == ".app.LembreteFimDoDiaReceiver" }
+        assertEquals("false", noXml.getAttributeNS(androidNs, "exported"))
+        // Sem filtro: só o PendingIntent explícito do app chega a ele (nem o BOOT_COMPLETED).
+        assertEquals(0, noXml.getElementsByTagName("intent-filter").length)
+
+        // O manifesto do código não pede nenhuma das proibidas (o RECEIVE_BOOT_COMPLETED só aparece para ser removido).
+        val doCodigo = elementos(File("src/main/AndroidManifest.xml"), "uses-permission")
+            .filter { it.getAttributeNS("http://schemas.android.com/tools", "node") != "remove" }
+            .map { it.getAttributeNS(androidNs, "name") }
+        proibidas.forEach { assertFalse(it, it in doCodigo) }
+    }
+
     @Test fun backupDesligado() {
         val flags = RuntimeEnvironment.getApplication().applicationInfo.flags
         assertEquals(0, flags and ApplicationInfo.FLAG_ALLOW_BACKUP)

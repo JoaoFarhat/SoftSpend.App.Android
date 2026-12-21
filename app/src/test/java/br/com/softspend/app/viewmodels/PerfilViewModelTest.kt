@@ -7,7 +7,10 @@ import br.com.softspend.app.models.AuthResponse
 import br.com.softspend.app.network.APIError
 import br.com.softspend.app.network.CofreDeTokensFalso
 import br.com.softspend.app.network.FakeRedefinicaoSenhaAPI
+import br.com.softspend.app.services.AgendadorFalso
 import br.com.softspend.app.services.AuthService
+import br.com.softspend.app.services.GuardaLembreteEmMemoria
+import br.com.softspend.app.services.LembreteFimDoDiaApp
 import br.com.softspend.app.services.BancadaDeAvisos
 import br.com.softspend.app.services.BloqueioDoApp
 import br.com.softspend.app.services.BloqueioEmMemoria
@@ -396,5 +399,35 @@ class PerfilViewModelTest {
         // A raiz observa o mesmo `GuardaTema`: o valor novo já está lá.
         assertEquals(PreferenciaTema.escuro, b.tema.tema.value)
         assertEquals(PreferenciaTema.escuro, b.vm.estado.value.tema)
+    }
+
+    /** "Lembrete de fim do dia": ligado de início; desligar grava, cancela o alarme e não pede permissão. */
+    @Test fun chaveDoLembreteLigadaDeInicioEDesligarCancela() {
+        val b = Bancada()
+        val agendador = AgendadorFalso(permitidaAgora = true)
+        val guarda = GuardaLembreteEmMemoria()
+        val permissao = PermissaoFalsa(permitidaAgora = true)
+        val lembrete = LembreteFimDoDiaApp(
+            agendador = agendador,
+            guarda = guarda,
+            pedido = permissao,
+            usuarioAtual = { "u1" },
+            lerViagens = { _, _ -> emptyList() },
+            escopo = CoroutineScope(StandardTestDispatcher(scheduler)),
+            registrar = {},
+        )
+        agendador.agendar(java.time.Instant.parse("2026-07-21T23:00:00Z"), "lembrete-x")
+        val vm = PerfilViewModel(b.auth, b.tema, avisos = b.avisos.avisos, lembrete = lembrete)
+        scheduler.advanceUntilIdle()
+        assertTrue(vm.estado.value.temLembrete)
+        assertTrue(vm.estado.value.lembreteAtivo)
+
+        vm.mudarLembrete(false)
+        scheduler.advanceUntilIdle()
+
+        assertFalse(guarda.lembreteAtivo.value)
+        assertFalse(vm.estado.value.lembreteAtivo)
+        assertTrue(agendador.alarmes.isEmpty())
+        assertEquals(0, permissao.pedidos)
     }
 }
