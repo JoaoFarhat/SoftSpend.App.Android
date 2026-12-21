@@ -59,7 +59,7 @@ caso "mudou durante o envio" volta o item a pendente com `tentativas = 0` (`docs
 | 401 | sessão vencida | renovação da §1; não é falha do item | não |
 | 403 `subscription_required` (só no POST de viagem) | sem assinatura | espera na fila, **sem** backoff e sem falha; sobe quando a compra chegar (`forcar`) | não |
 | 403 outro | recusado | falha comum | sim |
-| 404 com `request_id` | o item ou o pai foi apagado em outro aparelho | descarta no aparelho (decisão de 12/11); no `PUT` de gasto um GET confirma antes: ausente descarta, presente ou confirmação falha vira falha comum; no `DELETE` conta como sucesso | no `PUT`, só quando vira falha; nos demais, não |
+| 404 com `request_id` | o item ou o pai foi apagado em outro aparelho | descarta no aparelho (decisão de 12/11); exceção do `PUT` de gasto com `backendId`: vira `failed` com "O gasto não foi encontrado no servidor" e a leitura completa da viagem confirma a ausência; no `DELETE` conta como sucesso | no `PUT` de gasto, sim; nos demais, não |
 | 404 sem `request_id` (`"-"`) | rota inexistente / servidor velho | falha comum; **não** descarta nem conta como apagado | sim |
 | 429 por minuto | limite de pedidos | espera fixa de 60 s, sem falha e sem `tentativas`; **freia o `sync` inteiro** (nenhuma chamada depois, nem com `forcar`) | não |
 | 429 `daily_ai_limit` | cota diária de leitura por IA | falha comum (não é do sync de gastos) | sim |
@@ -156,16 +156,16 @@ entre as duas tabelas é defeito de um dos lados; abaixo, o que bate e o que nã
 | 429 por minuto (com ou sem `request_id`) | `pending`, +60 s a partir do início do `sync`, sem tentativa, sem mensagem; para o `sync` | idem | sim |
 | 429 `daily_ai_limit` | falha comum, não para | idem | sim |
 | 403 `subscription_required` | `pending`, sem prazo, com `erroAssinaturaNecessaria`, sem tentativa | idem | sim |
-| 404 com `request_id` / sem `request_id` | descarta (no DELETE conta como feito) / falha comum | idem | sim |
+| 404 com `request_id` / sem `request_id` | descarta (no `PUT` de gasto com `backendId`, falha com o marcador de não encontrado; no DELETE conta como feito) / falha comum | idem | sim |
 | Sucesso e "mudou durante o envio" | `tentativas = 0`, sem prazo; `synced` / `pending` | idem | sim |
 | `deveTentar` | `forcar`, ou sem prazo, ou prazo `<= agora` | idem | sim |
 | `podeTerSidoCriadoNoServidor` | as mesmas duas exceções | idem | sim |
 | O que conta para o freio | `URLError` ou 5xx; 4xx não conta nem zera; sucesso zera | `IOException` ou 5xx; idem | sim |
 | Tamanho do freio | 3 falhas | 3 falhas | sim |
 
-Depois desta conferência, o 404 do `PUT` de gasto passou a pedir confirmação com `GET /gastos/{id}`: o gasto ausente é
-descartado; o gasto presente (ou uma confirmação que falhou) vira falha comum (ver §4). A regra é combinada para os dois apps;
-no iPhone ela entra pela tarefa gêmea.
+Depois desta conferência, o 404 do `PUT` de gasto passou a virar falha com o marcador "O gasto não foi encontrado no servidor":
+a leitura completa da viagem é a confirmação de que o servidor apagou o gasto (ver §4 e `docs/sync-android.md` §8.12). A regra é
+combinada para os dois apps e já está implementada nos dois.
 
 ### 9.2 O que não bate
 

@@ -202,6 +202,24 @@ class SyncEngineTest {
         assertEquals(SyncStatus.PENDING, intocada?.syncStatus)
     }
 
+    /** O 404 da API no PUT de gasto com `backendId` grava o marcador; a leitura completa decide a remoção. */
+    @Test fun putGasto404GravaMarcadorDeNaoEncontrado() = runTest {
+        cenario.criarViagemOffline()
+        assertEquals(0, cenario.sync())
+        val gasto = cenario.gastos().single()
+        api.deleteGasto(checkNotNull(gasto.backendId))
+        api.limparChamadas()
+
+        cenario.editarGasto(gasto.id) { it.copy(titulo = "Almoço caro") }
+        assertEquals(1, cenario.sync(forcar = true))
+
+        assertEquals(listOf(PUT_GASTO), api.chamadas)
+        val depois = checkNotNull(cenario.gasto(gasto.id))
+        assertEquals(SyncStatus.FAILED, depois.syncStatus)
+        assertEquals(SyncEngine.ERRO_GASTO_NAO_ENCONTRADO, depois.syncError)
+        assertEquals(1, depois.tentativas)
+    }
+
     // MARK: Encaixe do comprovante (§4.8)
 
     /**
