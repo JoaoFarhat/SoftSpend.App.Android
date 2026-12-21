@@ -26,8 +26,10 @@ import br.com.softspend.app.models.ValoresViagem
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.agoraNoBanco
 import br.com.softspend.app.models.cicloIdDoInicio
+import br.com.softspend.app.models.comecouAntes
 import br.com.softspend.app.models.copiarMoeda
 import br.com.softspend.app.models.copiarOpenFinance
+import br.com.softspend.app.models.diasValidos
 import br.com.softspend.app.models.intervaloDoPeriodo
 import br.com.softspend.app.models.temAlteracaoLocal
 import br.com.softspend.app.models.temComprovanteValido
@@ -37,6 +39,7 @@ import java.math.BigDecimal
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
@@ -77,6 +80,22 @@ interface Repositorio {
      */
     fun observarViagemDoInicio(hoje: Flow<LocalDate>): Flow<Viagem?>
     fun observarGasto(gastoId: UUID): Flow<GastoComViagem?>
+
+    /**
+     * O destino de um gasto na [data] (a viagem que contém a data e o dia
+     * válido dela), lido uma vez só. A escolha usa os intervalos leves e só
+     * carrega a viagem escolhida — nunca a lista inteira do `observarViagens`.
+     * [fuso] só entra no ano do `periodo` de viagem sem dias.
+     */
+    suspend fun destinoNoDia(data: LocalDate, fuso: ZoneId): ViagemDoDia.Destino?
+
+    /**
+     * Gastos vivos do usuário criados depois de [limite] (exclusivo), sem os
+     * de dia ou viagem apagados. Serve à janela curta de duplicata: o filtro
+     * acontece no SQLite, não num histórico montado em memória.
+     */
+    suspend fun gastosCriadosDepois(limite: Instant): List<Gasto>
+
     /**
      * Lê o resumo do servidor. Na primeira vez da sessão sempre lê; depois só
      * relê com [forcar] (o puxar-para-atualizar).
@@ -333,6 +352,41 @@ class RepositorioViagens(
     }
 
     /**
+     * A viagem que contém [data] e o dia válido dela, sem montar o histórico:
+     * a peneira SQL traz só os intervalos possíveis (viagem sem dia vivo vem
+     * para o `periodo` ser lido em Kotlin) e só a escolhida é carregada com
+     * dias. Em sobreposição vale o mesmo `comecouAntes` do [ViagemDoDia].
+     */
+    override suspend fun destinoNoDia(data: LocalDate, fuso: ZoneId): ViagemDoDia.Destino? =
+        withContext(Dispatchers.Default) {
+            val userId = usuarioAtual() ?: return@withContext null
+            val candidatos = cicloDao.intervalosContendo(userId, data)
+                .map { it.paraIntervaloDeViagem(fuso) }
+                .mapNotNull { intervaloViagem ->
+                    val intervalo = intervaloViagem.intervalo ?: return@mapNotNull null
+                    if (data < intervalo.first || data > intervalo.second) return@mapNotNull null
+                    Triple(intervaloViagem, intervalo.first, intervalo.second)
+                }
+            val escolhido = candidatos.minWithOrNull { a, b ->
+                if (comecouAntes(a.first.criadoEm, a.second, b.first.criadoEm, b.second)) -1 else 1
+            }?.first ?: return@withContext null
+            val viagem = cicloDao.buscarComDias(escolhido.id, userId)
+                ?.takeIf { it.ciclo.deletadoEm == null }
+                ?.paraViagem() ?: return@withContext null
+            val dia = diasValidos(viagem).firstOrNull { it.data == data } ?: return@withContext null
+            ViagemDoDia.Destino(viagem, dia)
+        }
+
+    /** A janela curta da duplicata, filtrada no SQLite. */
+    override suspend fun gastosCriadosDepois(limite: Instant): List<Gasto> =
+        withContext(Dispatchers.Default) {
+            val userId = usuarioAtual() ?: return@withContext emptyList()
+            gastoDao.listarCriadosDepois(userId, limite).map { item ->
+                item.gasto.paraGasto(item.syncErrorDaViagem, item.gasto.diaId)
+            }
+        }
+
+    /**
      * O invólucro de usuário dos fluxos de leitura. O [flowOn] joga a coleta —
      * consulta do Room e o `paraViagem` de cada item — fora da thread
      * principal: sem ele, o mapeamento rodava onde a tela coleta.
@@ -345,13 +399,13 @@ class RepositorioViagens(
     /**
      * O `intervaloViagem` sem dias: primeiro ao último dia vivo (datas de
      * calendário, sem fuso); sem eles, o `periodo` com o ano escolhido a
-     * partir do `criadoEm` (um instante de verdade) lido no fuso do celular agora.
+     * partir do `criadoEm` (um instante de verdade) lido no [fuso].
      */
-    private fun CicloComIntervalo.paraIntervaloDeViagem(): IntervaloDeViagem {
+    private fun CicloComIntervalo.paraIntervaloDeViagem(fuso: ZoneId = fusoDoCelular()): IntervaloDeViagem {
         val intervalo = if (primeiroDia != null && ultimoDia != null) {
             primeiroDia to ultimoDia
         } else {
-            intervaloDoPeriodo(ciclo.periodo, ciclo.criadoEm, fusoDoCelular())
+            intervaloDoPeriodo(ciclo.periodo, ciclo.criadoEm, fuso)
         }
         return IntervaloDeViagem(id = ciclo.id, criadoEm = ciclo.criadoEm, intervalo = intervalo)
     }

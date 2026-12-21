@@ -35,6 +35,12 @@ data class GastoParaEnviar(
     val diaBackendId: Long?,
 )
 
+/** Um gasto lido com o `syncError` da viagem dele, sem carregar a viagem inteira. */
+data class GastoComErroDaViagem(
+    @Embedded val gasto: GastosDia,
+    val syncErrorDaViagem: String?,
+)
+
 /** Um dia com os gastos dele (inclusive os marcados; as telas filtram `deletadoEm`). */
 data class DiaComGastos(
     @Embedded val dia: DiaSoftex,
@@ -185,6 +191,28 @@ abstract class CicloDao {
         """,
     )
     abstract fun observarIntervalos(userId: String): Flow<List<CicloComIntervalo>>
+
+    /**
+     * Só os intervalos que contêm [data], mais os de viagem sem dia vivo
+     * (nessas o intervalo sai do `periodo` em Kotlin). Leitura uma vez só,
+     * sem dias nem gastos: é a peneira barata antes de carregar a escolhida.
+     */
+    @Query(
+        """
+        SELECT ciclo.*, MIN(dia.data) AS primeiroDia, MAX(dia.data) AS ultimoDia
+        FROM ciclo LEFT JOIN dia ON dia.cicloId = ciclo.id AND dia.deletadoEm IS NULL
+        WHERE ciclo.userId = :userId AND ciclo.deletadoEm IS NULL
+        GROUP BY ciclo.id
+        HAVING MIN(dia.data) IS NULL OR (MIN(dia.data) <= :data AND MAX(dia.data) >= :data)
+        ORDER BY ciclo.criadoEm DESC, ciclo.id
+        """,
+    )
+    abstract suspend fun intervalosContendo(userId: String, data: LocalDate): List<CicloComIntervalo>
+
+    /** Uma viagem com dias e gastos, lida uma vez só (não observada). */
+    @Transaction
+    @Query("SELECT * FROM ciclo WHERE id = :id AND userId = :userId")
+    abstract suspend fun buscarComDias(id: UUID, userId: String): CicloComDias?
 
     /** Casa um ciclo do servidor pelo `backendId` (inclusive os com exclusão pendente). */
     @Query("SELECT * FROM ciclo WHERE backendId = :backendId AND userId = :userId")
@@ -532,6 +560,23 @@ abstract class GastoDao {
         """,
     )
     abstract fun observar(id: UUID, userId: String): Flow<GastosDia?>
+
+    /**
+     * Gastos vivos criados depois de [limite] (exclusivo), de dia e viagem
+     * vivos do usuário. É a janela curta da duplicata do registro rápido: o
+     * banco filtra antes de montar qualquer objeto, sem arrastar o histórico.
+     */
+    @Query(
+        """
+        SELECT gasto.*, ciclo.syncError AS syncErrorDaViagem FROM gasto
+        JOIN dia ON dia.id = gasto.diaId
+        JOIN ciclo ON ciclo.id = dia.cicloId
+        WHERE ciclo.userId = :userId AND ciclo.deletadoEm IS NULL AND dia.deletadoEm IS NULL
+          AND gasto.deletadoEm IS NULL AND gasto.criadoEm > :limite
+        ORDER BY gasto.criadoEm, gasto.id
+        """,
+    )
+    abstract suspend fun listarCriadosDepois(userId: String, limite: Instant): List<GastoComErroDaViagem>
 
     /** Todos os gastos com este `backendId`, do usuário (duplicatas que ficaram — a dedup de gasto, T6). */
     @Query(

@@ -13,6 +13,7 @@ import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.FilaDeComprasAguardandoViagem
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.Repositorio
+import br.com.softspend.app.services.ViagemDoDia
 import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
 import java.io.File
@@ -144,12 +145,12 @@ class InicioViewModelTest {
         fun quantidade(): Int = synchronized(trava) { compras.size }
     }
 
-    /** Repassa tudo ao fake, menos o `observarViagens` — que o teste controla. */
-    private class RepositorioComViagensControladas(
+    /** Repassa tudo ao fake, menos o `destinoNoDia` — que o teste controla. */
+    private class RepositorioComDestinosControlados(
         base: Repositorio,
-        private val leitura: () -> Flow<List<Viagem>>,
+        private val leitura: suspend (LocalDate, ZoneId) -> ViagemDoDia.Destino?,
     ) : Repositorio by base {
-        override fun observarViagens(): Flow<List<Viagem>> = leitura()
+        override suspend fun destinoNoDia(data: LocalDate, fuso: ZoneId): ViagemDoDia.Destino? = leitura(data, fuso)
     }
 
     /** A primeira leitura do Início quebra como o SQLite; na seguinte o repositório volta ao normal. */
@@ -445,7 +446,7 @@ class InicioViewModelTest {
     /** A leitura das viagens falhou: a folha não abre com destinos errados; o diálogo avisa para tentar de novo. */
     @Test fun abrirFilaSemConseguirLerViagensNaoAbreEMostraErro() {
         val fila = FilaFalsa(listOf(compraDaFila()))
-        val repositorioQuebrado = RepositorioComViagensControladas(repo) { throw IOException("falha no banco") }
+        val repositorioQuebrado = RepositorioComDestinosControlados(repo) { _, _ -> throw IOException("falha no banco") }
         val vm = vmComFilaFalsa(fila, dispatcher, repositorioQuebrado)
 
         vm.abrirFila()
@@ -462,8 +463,8 @@ class InicioViewModelTest {
     /** Cancelar a leitura (sair da tela, por exemplo) não é falha do banco: não abre a folha nem vira diálogo. */
     @Test fun cancelamentoAoLerViagensNaoAbreNemViraErro() {
         val fila = FilaFalsa(listOf(compraDaFila()))
-        val repositorioCancelado = RepositorioComViagensControladas(repo) {
-            flow<List<Viagem>> { throw CancellationException("saiu da tela") }
+        val repositorioCancelado = RepositorioComDestinosControlados(repo) { _, _ ->
+            throw CancellationException("saiu da tela")
         }
         val vm = vmComFilaFalsa(fila, dispatcher, repositorioCancelado)
 
