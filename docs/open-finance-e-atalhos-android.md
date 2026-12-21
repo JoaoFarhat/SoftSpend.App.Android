@@ -135,7 +135,7 @@ do registro rápido (D6). Não dispara ao sincronizar, ao abrir o app, ao lança
 | Canal | Nome | Quando sai | Tela travada | Agendamento |
 |---|---|---|---|---|
 | `avisos_diaria` | Avisos de diária | ao salvar um gasto de hoje (80% e passou da diária) | "Aviso de diária" | nenhum: sai na hora |
-| `lembrete_fim_do_dia` | Lembrete de fim do dia | às 20h, se o dia da viagem `Durante` ficou sem gasto | "Lembrete de gasto" (sem a cidade) | **um** alarme inexato |
+| `lembrete_fim_do_dia` | Lembrete de fim do dia | às 20h, se o dia da viagem `Durante` ficou sem gasto | "Você não lançou nada hoje" (sem a cidade) | **um** alarme inexato |
 
 O lembrete de fim do dia (`services/LembreteFimDoDiaApp.kt`, regra em `LembreteFimDoDia.planejar`):
 
@@ -153,7 +153,7 @@ O lembrete de fim do dia (`services/LembreteFimDoDiaApp.kt`, regra em `LembreteF
   tinha sido agendado num fuso mais a leste), reagenda para elas e não notifica. Passadas as 20h locais, só notifica se ainda há
   usuário, a viagem segue `Durante`, o dia continua sem gasto (vale o gasto lido na sincronização) e ainda é o mesmo dia local;
   depois agenda o próximo. Atrasado depois da meia-noite: não notifica.
-- **Bloqueio do app ligado:** o título sai "Lembrete de gasto", sem a cidade (como o aviso de diária esconde o valor). A chave é lida
+- **Bloqueio do app ligado:** o título sai "Você não lançou nada hoje", sem a cidade (como o aviso de diária esconde o valor). A chave é lida
   no disparo, não ao agendar.
 - **Reiniciar o celular apaga o alarme**: ele volta quando o app abre (aceito; sem receiver de boot).
 - **Permissão:** a mesma marca `avisosDiariaPermissaoPedida` (o app pergunta uma vez só). Pede ao ligar a chave e depois de salvar um
