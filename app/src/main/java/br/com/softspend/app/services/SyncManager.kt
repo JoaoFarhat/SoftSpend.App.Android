@@ -207,7 +207,19 @@ class SyncManager(
             // Nenhuma etapa roda e nenhuma requisição sai, mas a faixa
             // "N alterações aguardando envio" reflete o que está na fila — sem
             // isso ela some justamente quando há gastos novos esperando para subir.
-            _pendentesRestantes.value = if (userIdInicial.isEmpty()) 0 else eng.contarPendentes(userIdInicial)
+            val pendentes = if (userIdInicial.isEmpty()) {
+                0
+            } else {
+                try {
+                    eng.contarPendentes(userIdInicial)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    registrar("SyncManager: contagem de pendentes falhou (${e.javaClass.simpleName})")
+                    null
+                }
+            }
+            if (pendentes != null) _pendentesRestantes.value = pendentes
             registrar("SyncManager: sem conexão, sync ignorado (pendentes=${_pendentesRestantes.value})")
             return false
         }
@@ -252,6 +264,11 @@ class SyncManager(
             } while (haPedidoPendente())
             // Só os testes ligam: pausa entre a última conferência e a liberação.
             antesDeLiberar?.invoke()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            registrar("SyncManager: rodada do sync falhou (${e.javaClass.simpleName})")
+            limparPedidos()
         } finally {
             _isSyncing.value = false
         }
