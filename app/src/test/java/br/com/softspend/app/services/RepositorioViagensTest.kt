@@ -702,14 +702,14 @@ class RepositorioViagensTest {
             diaResp(101, clientId = "d-101", data = c.s.hoje(1)),
         )))
         // A página de dias chega; antes de gravar, a leitura da lista tira a viagem.
-        c.api.duranteDias = { c.s.banco.cicloDao().apagar(ciclo.id, c.s.usuario.id) }
+        c.api.duranteDias = { c.s.banco.cicloDao().apagar(ciclo.id, c.s.userId) }
 
         c.repo.abrirViagem(ciclo.id) // sem erro: não há o que mostrar de uma viagem que saiu
 
         assertNull(c.s.ciclo(ciclo.id))
         assertNull(c.s.dia(dia.id))
-        assertTrue(c.s.banco.diaDao().listarDaViagem(ciclo.id, c.s.usuario.id).isEmpty())
-        assertTrue(c.s.banco.gastoDao().listarPorBackendIds(listOf(1000L), c.s.usuario.id).isEmpty())
+        assertTrue(c.s.banco.diaDao().listarDaViagem(ciclo.id, c.s.userId).isEmpty())
+        assertTrue(c.s.banco.gastoDao().listarPorBackendIds(listOf(1000L), c.s.userId).isEmpty())
     }
 
     @Test fun viagemApagadaNoAparelhoDuranteALeituraDosDiasNaoGanhaDiaNemGasto() = runTest {
@@ -725,8 +725,8 @@ class RepositorioViagensTest {
         c.repo.abrirViagem(ciclo.id)
 
         assertNotNull(c.s.ciclo(ciclo.id)?.deletadoEm)
-        assertEquals(listOf(dia.id), c.s.banco.diaDao().listarDaViagem(ciclo.id, c.s.usuario.id).map { it.id })
-        assertTrue(c.s.banco.gastoDao().listarPorBackendIds(listOf(1000L), c.s.usuario.id).isEmpty())
+        assertEquals(listOf(dia.id), c.s.banco.diaDao().listarDaViagem(ciclo.id, c.s.userId).map { it.id })
+        assertTrue(c.s.banco.gastoDao().listarPorBackendIds(listOf(1000L), c.s.userId).isEmpty())
     }
 
     // endregion
