@@ -146,13 +146,14 @@ internal fun textoConvertido(estado: EstadoLancarGasto): String? =
 internal fun textoApoioCotacao(estado: EstadoLancarGasto): String {
     val r = estado.rascunho
     if (estado.buscandoCotacao && r.cotacaoTexto.isEmpty()) {
-        return "Buscando a cotação do dia. ${MoedaNaTela.AVISO_COTACAO}"
+        return "Buscando a cotação do dia."
     }
     if (r.faltaCotacao) return "Digite a cotação (reais por 1 ${moedaDoRascunho(estado)?.simbolo.orEmpty()}) para salvar."
-    if (r.origemCotacao == RascunhoGasto.OrigemCotacao.ULTIMA_USADA) {
-        return "Última cotação que você usou nesta moeda; ajuste se quiser."
+    return when (val origem = r.origemCotacao) {
+        is RascunhoGasto.OrigemCotacao.BancoCentral -> MoedaNaTela.textoAvisoPtax(origem.data)
+        RascunhoGasto.OrigemCotacao.UltimaUsada -> "Última cotação que você usou nesta moeda; ajuste se quiser."
+        RascunhoGasto.OrigemCotacao.Digitada, RascunhoGasto.OrigemCotacao.Guardada, null -> ""
     }
-    return MoedaNaTela.AVISO_COTACAO
 }
 
 /** A câmera de verdade (CameraX); os testes trocam por uma falsa. */
@@ -402,7 +403,7 @@ private fun Cabecalho(
     aoTocarMiniatura: () -> Unit,
 ) {
     val escala = LocalDensity.current.fontScale
-    val tamanhoValor = (38 * escala).sp
+    val tamanhoValor = 38.sp
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Espaco.m),
@@ -563,13 +564,19 @@ private fun LinhaCotacao(estado: EstadoLancarGasto, aoMudar: (String) -> Unit) {
                 Text(it, fontSize = 17.sp, color = coresTema.texto)
             }
         }
-        // Região ao vivo (educada): "Buscando…", "Digite a cotação…" e "Última cotação…" são anunciados.
-        Text(
-            textoApoioCotacao(estado),
-            fontSize = 13.sp,
-            color = coresTema.textoFraco,
-            modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
-        )
+        // Região ao vivo (educada): "Buscando…", "PTAX de…", "Digite a cotação…" e "Última cotação…" são anunciados.
+        val apoio = textoApoioCotacao(estado)
+        if (apoio.isNotEmpty()) {
+            Text(
+                apoio,
+                fontSize = 13.sp,
+                color = coresTema.textoFraco,
+                modifier = Modifier.fillMaxWidth().semantics {
+                    liveRegion = LiveRegionMode.Polite
+                    contentDescription = apoio
+                },
+            )
+        }
     }
 }
 

@@ -4,8 +4,10 @@ import androidx.lifecycle.SavedStateHandle
 import br.com.softspend.app.models.MoedaDoGasto
 import br.com.softspend.app.models.RascunhoGasto
 import br.com.softspend.app.models.Viagem
+import br.com.softspend.app.network.APIError
 import br.com.softspend.app.network.CotacaoApi
 import br.com.softspend.app.network.CotacaoSugerida
+import br.com.softspend.app.scenes.textoApoioCotacao
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.GastoEmMoeda
 import br.com.softspend.app.services.GuardaDeCotacoesEmMemoria
@@ -16,6 +18,7 @@ import br.com.softspend.app.services.viagemDeTeste
 import java.io.IOException
 import java.math.BigDecimal
 import java.time.Clock
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -49,6 +52,7 @@ class LancarEmMoedaViewModelTest {
     /** A `CotacaoApi` falsa: responde [resposta] (ou lança [erro]); com [segurar], espera ele completar. */
     private class CotacaoFalsa : CotacaoApi {
         var resposta: BigDecimal = BigDecimal("6.21")
+        var data: LocalDate? = LocalDate.of(2026, 12, 14)
         var erro: Exception? = null
         var segurar: CompletableDeferred<Unit>? = null
         val pedidas = mutableListOf<String>()
@@ -57,7 +61,7 @@ class LancarEmMoedaViewModelTest {
             pedidas += moeda
             segurar?.await()
             erro?.let { throw it }
-            return CotacaoSugerida(moeda, resposta, "2026-07-04")
+            return CotacaoSugerida(moeda, resposta, data)
         }
     }
 
@@ -81,12 +85,16 @@ class LancarEmMoedaViewModelTest {
     /** Viagem de 1 a 10/07 (diária 450) na [moeda]. */
     private fun viagem(moeda: String = "EUR"): Viagem = viagemDeTeste(ida = d(1), volta = d(10)).copy(moeda = moeda)
 
-    private fun lancar(viagem: Viagem, salvo: SavedStateHandle = SavedStateHandle()): LancarGastoViewModel {
+    private fun lancar(
+        viagem: Viagem,
+        salvo: SavedStateHandle = SavedStateHandle(),
+        relogioDoDia: RelogioDoDia = relogio,
+    ): LancarGastoViewModel {
         repo.viagens.value = listOf(viagem)
         salvo[LancarGastoViewModel.ARG_CICLO_ID] = viagem.id.toString()
         return LancarGastoViewModel(
             repositorio = repo,
-            relogio = relogio,
+            relogio = relogioDoDia,
             salvo = salvo,
             cotacaoApi = api,
             guardaCotacoes = guarda,
@@ -120,6 +128,27 @@ class LancarEmMoedaViewModelTest {
         vm.mudarValor(valor)
     }
 
+    /** Um lançamento novo em euro cuja busca falha com [erro]; dependências novas a cada cenário do laço. */
+    private fun lancarComBuscaFalha(erro: Exception, ultimaUsada: BigDecimal? = null): Pair<LancarGastoViewModel, CotacaoFalsa> {
+        val repoLocal = FakeRepositorioViagens()
+        val guardaLocal = GuardaDeCotacoesEmMemoria()
+        if (ultimaUsada != null) GastoEmMoeda.gravarUltimaCotacao(ultimaUsada, "EUR", guardaLocal)
+        val v = viagem()
+        repoLocal.viagens.value = listOf(v)
+        val salvo = SavedStateHandle()
+        salvo[LancarGastoViewModel.ARG_CICLO_ID] = v.id.toString()
+        val apiLocal = CotacaoFalsa().apply { this.erro = erro }
+        val vm = LancarGastoViewModel(
+            repositorio = repoLocal,
+            relogio = relogio,
+            salvo = salvo,
+            cotacaoApi = apiLocal,
+            guardaCotacoes = guardaLocal,
+        ).also { scheduler.advanceUntilIdle() }
+        preencher(vm)
+        return vm to apiLocal
+    }
+
     // region Moeda que vem marcada
 
     @Test fun viagemEmReaisAbreEmReaisSemBuscarCotacao() {
@@ -144,7 +173,8 @@ class LancarEmMoedaViewModelTest {
         preencher(vm)
         val e = vm.estado.value
         assertEquals("6,21", e.rascunho.cotacaoTexto)
-        assertEquals(RascunhoGasto.OrigemCotacao.BANCO_CENTRAL, e.rascunho.origemCotacao)
+        assertEquals(RascunhoGasto.OrigemCotacao.BancoCentral(LocalDate.of(2026, 12, 14)), e.rascunho.origemCotacao)
+        assertEquals("PTAX de 14/12, sem IOF; ajuste se quiser.", textoApoioCotacao(e))
         assertFalse(e.buscandoCotacao)
         // 12,50 × 6,21 = 77,625 → meio centavo para cima.
         assertEquals(dec("77.63"), e.rascunho.valor)
@@ -158,6 +188,25 @@ class LancarEmMoedaViewModelTest {
         assertEquals(0, dec("6.21").compareTo(GastoEmMoeda.ultimaCotacao("EUR", guarda)))
     }
 
+    @Test fun sugestaoSemDataUsaOTextoPtaxSemDia() {
+        api.data = null
+        val vm = lancar(viagem())
+        val e = vm.estado.value
+        assertEquals(RascunhoGasto.OrigemCotacao.BancoCentral(null), e.rascunho.origemCotacao)
+        assertEquals("PTAX, sem IOF; ajuste se quiser.", textoApoioCotacao(e))
+    }
+
+    @Test fun sabadoMostraASextaFeiraQueVeioNaResposta() {
+        api.data = LocalDate.of(2026, 12, 11)
+        val relogioSabado = RelogioDoDia(
+            relogio = Clock.fixed(Instant.parse("2026-12-12T12:00:00Z"), ZoneId.of("UTC")),
+            fuso = { fuso },
+        )
+        val vm = lancar(viagem(), relogioDoDia = relogioSabado)
+        assertEquals(DayOfWeek.SATURDAY, vm.estado.value.hoje.dayOfWeek)
+        assertEquals("PTAX de 11/12, sem IOF; ajuste se quiser.", textoApoioCotacao(vm.estado.value))
+    }
+
     @Test fun cotacaoDigitadaNaoETrocadaPelaSugestaoQueChegaDepois() {
         api.segurar = CompletableDeferred()
         val vm = lancar(viagem())
@@ -169,7 +218,8 @@ class LancarEmMoedaViewModelTest {
 
         val r = vm.estado.value.rascunho
         assertEquals("6,30", r.cotacaoTexto)
-        assertEquals(RascunhoGasto.OrigemCotacao.DIGITADA, r.origemCotacao)
+        assertEquals(RascunhoGasto.OrigemCotacao.Digitada, r.origemCotacao)
+        assertEquals("", textoApoioCotacao(vm.estado.value))
         assertFalse(vm.estado.value.buscandoCotacao)
     }
 
@@ -197,31 +247,54 @@ class LancarEmMoedaViewModelTest {
 
     // region Falha da busca
 
-    @Test fun falhaDaBuscaUsaAUltimaCotacaoSemMostrarErro() {
-        GastoEmMoeda.gravarUltimaCotacao(dec("6.05"), "EUR", guarda)
-        api.erro = IOException("sem internet")
-        val vm = lancar(viagem())
-        preencher(vm)
-        val e = vm.estado.value
-        assertEquals("6,05", e.rascunho.cotacaoTexto)
-        assertEquals(RascunhoGasto.OrigemCotacao.ULTIMA_USADA, e.rascunho.origemCotacao)
-        assertNull(e.rascunho.aviso)
-        assertFalse(e.buscandoCotacao)
-        assertTrue(e.podeSalvar)
+    @Test fun falhasDaBuscaUsamAUltimaCotacaoSemMostrarErro() {
+        val erros = listOf(
+            APIError.ServerError("cotacao_indisponivel", "pedido", 404),
+            APIError.ServerError("servico_indisponivel", "pedido", 503),
+            APIError.ServerError("muitos_pedidos", "pedido", 429),
+            IOException("sem internet"),
+            IllegalStateException("outro erro"),
+        )
+
+        for (erro in erros) {
+            val (vm, apiLocal) = lancarComBuscaFalha(erro, ultimaUsada = dec("6.05"))
+            val e = vm.estado.value
+            assertEquals(erro.toString(), "6,05", e.rascunho.cotacaoTexto)
+            assertEquals(erro.toString(), RascunhoGasto.OrigemCotacao.UltimaUsada, e.rascunho.origemCotacao)
+            assertEquals("Última cotação que você usou nesta moeda; ajuste se quiser.", textoApoioCotacao(e))
+            assertNull(erro.toString(), e.rascunho.aviso)
+            assertNull(erro.toString(), e.erro)
+            assertFalse(e.buscandoCotacao)
+            assertTrue(erro.toString(), e.podeSalvar)
+            assertEquals(1, apiLocal.pedidas.size)
+        }
     }
 
-    @Test fun falhaDaBuscaSemUltimaCotacaoDeixaOCampoVazioSemErro() {
-        api.erro = IOException("503")
-        val vm = lancar(viagem())
-        preencher(vm)
-        val e = vm.estado.value
-        assertEquals("", e.rascunho.cotacaoTexto)
-        assertNull(e.rascunho.origemCotacao)
-        assertNull(e.rascunho.aviso)
-        assertFalse(e.buscandoCotacao)
-        assertTrue(e.rascunho.faltaCotacao)
-        // Uma busca só: a tela não fica tentando de novo.
-        assertEquals(1, api.pedidas.size)
+    @Test fun falhasDaBuscaSemUltimaDeixamOCampoVazioEOFormularioUsavel() {
+        val erros = listOf(
+            APIError.ServerError("cotacao_indisponivel", "pedido", 404),
+            APIError.ServerError("servico_indisponivel", "pedido", 503),
+            APIError.ServerError("muitos_pedidos", "pedido", 429),
+            IOException("sem internet"),
+            IllegalStateException("outro erro"),
+        )
+
+        for (erro in erros) {
+            val (vm, apiLocal) = lancarComBuscaFalha(erro)
+            val e = vm.estado.value
+            assertEquals(erro.toString(), "", e.rascunho.cotacaoTexto)
+            assertNull(erro.toString(), e.rascunho.origemCotacao)
+            assertNull(erro.toString(), e.rascunho.aviso)
+            assertNull(erro.toString(), e.erro)
+            assertFalse(e.buscandoCotacao)
+            assertTrue(e.rascunho.faltaCotacao)
+            assertEquals("Digite a cotação (reais por 1 €) para salvar.", textoApoioCotacao(e))
+            // Uma busca só: a tela não fica tentando de novo.
+            assertEquals(1, apiLocal.pedidas.size)
+
+            vm.mudarCotacao("6,40")
+            assertTrue(erro.toString(), vm.estado.value.podeSalvar)
+        }
     }
 
     // endregion
@@ -288,7 +361,7 @@ class LancarEmMoedaViewModelTest {
         assertEquals("EUR", r.moeda)
         assertEquals("12,50", r.valorTexto)
         assertEquals("6,21", r.cotacaoTexto)
-        assertEquals(RascunhoGasto.OrigemCotacao.GUARDADA, r.origemCotacao)
+        assertEquals(RascunhoGasto.OrigemCotacao.Guardada, r.origemCotacao)
         assertTrue(api.pedidas.isEmpty())
 
         vm.mudarTitulo("Jantar com o time")
@@ -356,6 +429,20 @@ class LancarEmMoedaViewModelTest {
         assertEquals("USD", r.moeda)
         assertEquals("5,10", r.cotacaoTexto)
         assertTrue(r.cotacaoFixada)
+        assertTrue(api.pedidas.isEmpty())
+    }
+
+    @Test fun rascunhoRestauradoMantemODiaDaPtaxSemBuscarDeNovo() {
+        val salvo = SavedStateHandle()
+        val vm = lancar(viagem(), salvo)
+        preencher(vm)
+
+        api.pedidas.clear()
+        val restaurado = LancarGastoViewModel(repo, relogio, salvo, cotacaoApi = api, guardaCotacoes = guarda)
+            .also { scheduler.advanceUntilIdle() }
+        val r = restaurado.estado.value.rascunho
+        assertEquals(RascunhoGasto.OrigemCotacao.BancoCentral(LocalDate.of(2026, 12, 14)), r.origemCotacao)
+        assertEquals("PTAX de 14/12, sem IOF; ajuste se quiser.", textoApoioCotacao(restaurado.estado.value))
         assertTrue(api.pedidas.isEmpty())
     }
 

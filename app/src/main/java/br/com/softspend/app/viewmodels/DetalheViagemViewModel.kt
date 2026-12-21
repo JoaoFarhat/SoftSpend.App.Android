@@ -11,6 +11,7 @@ import br.com.softspend.app.models.paraErro
 import br.com.softspend.app.services.Repositorio
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,6 +22,10 @@ import kotlinx.coroutines.launch
 data class EstadoDetalheViagem(
     /** `null` = apagada (o menu some, como o `if let ciclo` do iOS). */
     val viagem: Viagem? = null,
+    /** Antes da primeira leitura do banco. */
+    val carregando: Boolean = true,
+    /** A leitura contínua do banco quebrou; a tela troca o conteúdo pelo "Tentar de novo". */
+    val leituraFalhou: Boolean = false,
     /** O diálogo "Excluir {Cidade}?" está aberto. */
     val confirmandoExcluir: Boolean = false,
     val excluindo: Boolean = false,
@@ -45,8 +50,11 @@ class DetalheViagemViewModel(
 
     private val cicloId: UUID? = salvo.get<String>(ARG_CICLO_ID)?.let { runCatching { UUID.fromString(it) }.getOrNull() }
 
-    private val _estado = MutableStateFlow(EstadoDetalheViagem())
+    private val _estado = MutableStateFlow(EstadoDetalheViagem(carregando = cicloId != null))
     val estado: StateFlow<EstadoDetalheViagem> = _estado.asStateFlow()
+
+    /** A coleta da viagem em andamento: recomeçada pelo "Tentar de novo". */
+    private var leitura: Job? = null
 
     init {
         val id = cicloId
@@ -62,11 +70,31 @@ class DetalheViagemViewModel(
                     _estado.update { it.copy(erro = e.paraErro()) }
                 }
             }
-            viewModelScope.launch {
-                repositorio.observarViagem(id)
-                    .capturarErroDeLeitura { _estado.update { it.copy(erro = ERRO_LER_DADOS) } }
-                    .collect { viagem -> _estado.update { it.copy(viagem = viagem) } }
-            }
+            iniciarColetaViagem(id)
+        }
+    }
+
+    /** Depois de uma falha de leitura do banco, abandona a coleta antiga e tenta de novo. */
+    fun tentarLerDeNovo() {
+        val id = cicloId ?: return
+        iniciarColetaViagem(id)
+    }
+
+    /**
+     * A coleta contínua fica num [Job]: quando o fluxo do Room quebra, ele
+     * termina; o "Tentar de novo" cancela o que sobrou e cria outra coleta.
+     */
+    private fun iniciarColetaViagem(id: UUID) {
+        leitura?.cancel()
+        _estado.update { it.copy(leituraFalhou = false) }
+        leitura = viewModelScope.launch {
+            repositorio.observarViagem(id)
+                .capturarErroDeLeitura {
+                    _estado.update {
+                        it.copy(carregando = false, leituraFalhou = true, erro = ERRO_LER_DADOS)
+                    }
+                }
+                .collect { viagem -> _estado.update { it.copy(viagem = viagem, carregando = false) } }
         }
     }
 

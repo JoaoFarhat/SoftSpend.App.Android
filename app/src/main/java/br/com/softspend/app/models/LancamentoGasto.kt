@@ -1,5 +1,6 @@
 package br.com.softspend.app.models
 
+import br.com.softspend.app.network.CotacaoSugerida
 import br.com.softspend.app.services.GastoEmMoeda
 import br.com.softspend.app.services.LimiteTexto
 import br.com.softspend.app.services.LimiteValor
@@ -72,18 +73,18 @@ data class RascunhoGasto(
     enum class Campo { TITULO, VALOR, CATEGORIA }
 
     /** De onde veio a cotação que está no campo. */
-    enum class OrigemCotacao {
-        /** Sugestão do servidor (Banco Central). */
-        BANCO_CENTRAL,
+    sealed interface OrigemCotacao {
+        /** Sugestão do servidor (Banco Central), com o dia da PTAX quando ele veio legível. */
+        data class BancoCentral(val data: LocalDate?) : OrigemCotacao
 
         /** A busca falhou: a última usada nesta moeda. */
-        ULTIMA_USADA,
+        data object UltimaUsada : OrigemCotacao
 
         /** Digitada pela pessoa. */
-        DIGITADA,
+        data object Digitada : OrigemCotacao
 
         /** A do gasto em edição, sem buscar de novo. */
-        GUARDADA,
+        data object Guardada : OrigemCotacao
     }
 
     /** Os três dados de moeda de um gasto já salvo em outra moeda. */
@@ -194,7 +195,7 @@ data class RascunhoGasto(
     fun editarCotacao(texto: String): RascunhoGasto = copy(
         cotacaoTexto = texto.take(MoedaNaTela.MAX_CARACTERES_COTACAO),
         cotacaoFixada = true,
-        origemCotacao = OrigemCotacao.DIGITADA,
+        origemCotacao = OrigemCotacao.Digitada,
     )
 
     /** Em outra moeda, sem cotação fixada e com o campo vazio: a tela pede a sugestão. */
@@ -206,13 +207,16 @@ data class RascunhoGasto(
      * o campo fica vazio para a pessoa digitar. Cotação fixada (digitada ou
      * guardada) ou moeda trocada no meio: nada muda.
      */
-    fun receberSugestao(moedaDaBusca: String, sugestao: BigDecimal?, ultimaUsada: BigDecimal?): RascunhoGasto {
+    fun receberSugestao(moedaDaBusca: String, sugestao: CotacaoSugerida?, ultimaUsada: BigDecimal?): RascunhoGasto {
         if (cotacaoFixada || moedaDaBusca != moeda || emReais) return this
-        if (sugestao != null && sugestao > BigDecimal.ZERO) {
-            return copy(cotacaoTexto = MoedaNaTela.textoCotacao(sugestao), origemCotacao = OrigemCotacao.BANCO_CENTRAL)
+        if (sugestao != null && sugestao.cotacao > BigDecimal.ZERO) {
+            return copy(
+                cotacaoTexto = MoedaNaTela.textoCotacao(sugestao.cotacao),
+                origemCotacao = OrigemCotacao.BancoCentral(sugestao.data),
+            )
         }
         if (ultimaUsada != null && ultimaUsada > BigDecimal.ZERO) {
-            return copy(cotacaoTexto = MoedaNaTela.textoCotacao(ultimaUsada), origemCotacao = OrigemCotacao.ULTIMA_USADA)
+            return copy(cotacaoTexto = MoedaNaTela.textoCotacao(ultimaUsada), origemCotacao = OrigemCotacao.UltimaUsada)
         }
         return this
     }
@@ -246,7 +250,7 @@ data class RascunhoGasto(
                 moeda = codigo,
                 cotacaoTexto = MoedaNaTela.textoCotacao(cotacao),
                 cotacaoFixada = true,
-                origemCotacao = OrigemCotacao.GUARDADA,
+                origemCotacao = OrigemCotacao.Guardada,
                 moedaGuardada = MoedaGuardada(codigo, original, cotacao),
             )
         }

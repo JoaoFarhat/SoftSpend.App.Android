@@ -135,6 +135,14 @@
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             tools:node="remove" />
 
+        <!-- O lembrete de fim do dia: UM alarme inexato (AlarmManager.set com
+             RTC), sem alarme exato, sem serviço em primeiro plano e sem
+             reagendar na inicialização do aparelho (o alarme volta quando o
+             app abre). NÃO exportado: só o PendingIntent explícito do app chega. -->
+        <receiver
+            android:name=".app.LembreteFimDoDiaReceiver"
+            android:exported="false" />
+
         <!-- Widget "quanto posso gastar hoje" (fase 9c, §3.4 de
              docs/paridade-android.md). Exportado porque o Android exige
              para o receptor de widget; só o filtro do widget e os de

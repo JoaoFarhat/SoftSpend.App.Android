@@ -371,7 +371,17 @@ fun DetalheViagemView(
     // Excluiu: volta.
     LaunchedEffect(estado.concluido) { if (estado.concluido) aoVoltar() }
 
-    TodosGastosView(vm = lista, raiz = false, irPara = irPara, aoVoltar = aoVoltar) {
+    TodosGastosView(
+        vm = lista,
+        raiz = false,
+        irPara = irPara,
+        aoVoltar = aoVoltar,
+        leituraFalhouExterna = estado.leituraFalhou,
+        aoTentarDeNovo = {
+            vm.tentarLerDeNovo()
+            lista.tentarLerDeNovo()
+        },
+    ) {
         val viagem = estado.viagem
         if (viagem != null) {
             Box {

@@ -61,6 +61,12 @@ class PainelHojeAtualizador(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val agoraMs: () -> Long = SystemClock::elapsedRealtime,
     private val registrar: (String) -> Unit = { Log.w(TAG, it) },
+    /**
+     * O mesmo ponto replaneja o lembrete de fim do dia (`LembreteFimDoDiaApp.replanejar`):
+     * `(userId, viagem do início)` a cada leitura, `(null, null)` sem usuário.
+     * Leitura que falhou não chega aqui (o `retryWhen`): o alarme fica como está.
+     */
+    private val aoLer: (userId: String?, viagem: Viagem?) -> Unit = { _, _ -> },
 ) {
     private sealed interface Pedido {
         data object Apagar : Pedido
@@ -121,6 +127,7 @@ class PainelHojeAtualizador(
     }
 
     private suspend fun processar(pedido: Pedido) {
+        replanejarLembrete(pedido)
         val mudou = try {
             withContext(io) {
                 when (pedido) {
@@ -149,6 +156,23 @@ class PainelHojeAtualizador(
             } catch (e: Exception) {
                 registrar("Widget não foi avisado: ${e::class.simpleName}")
             }
+        }
+    }
+
+    /** O lembrete acompanha a mesma leitura; a conta que já saiu conta como "sem usuário". */
+    private suspend fun replanejarLembrete(pedido: Pedido) {
+        try {
+            withContext(io) {
+                when (pedido) {
+                    Pedido.Apagar -> aoLer(null, null)
+                    is Pedido.Gravar ->
+                        if (usuarioAtual() == pedido.userId) aoLer(pedido.userId, pedido.viagem) else aoLer(null, null)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            registrar("Lembrete não replanejou: ${e::class.simpleName}")
         }
     }
 

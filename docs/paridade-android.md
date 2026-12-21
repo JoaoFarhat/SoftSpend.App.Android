@@ -337,6 +337,16 @@ telas). Aí o Claude escreve a especificação do Android com o que o iOS realme
   `ConfirmarGastoMoedaViewTest`.
 - Fica de fora (não pedido): o relatório continua o do servidor; o "Lançar de novo" (ainda não feito) terá de copiar a moeda.
 
+**Feito em 18/12 (dia da PTAX no formulário, gêmea da tarefa do iPhone):**
+
+- A sugestão guarda o dia lido do `AAAA-MM-DD` da resposta como `LocalDate` (sem passar pelo fuso do aparelho); dia ausente,
+  fora do formato ou impossível não invalida a cotação.
+- O apoio da linha diz "PTAX de DD/MM, sem IOF; ajuste se quiser." (sem o dia: "PTAX, sem IOF; ajuste se quiser."), com o texto
+  montado pela função pura `MoedaNaTela.textoAvisoPtax` e lido igual no TalkBack. Enquanto busca: "Buscando a cotação do dia.".
+- Digitar a cotação tira a marca PTAX; a sugestão atrasada continua sem trocar o digitado. Falhas (404 de moeda sem PTAX, 503,
+  429, outro erro e sem internet) seguem sem mensagem de erro: usam a última cotação ou deixam o campo vazio e o Salvar espera
+  a cotação, com uma busca por moeda.
+
 ---
 
 ## 7. Testes: tabela iOS → Android

@@ -14,6 +14,7 @@ import br.com.softspend.app.models.Gasto
 import br.com.softspend.app.models.MensagemDeErro
 import br.com.softspend.app.models.MoedaDoGasto
 import br.com.softspend.app.network.CotacaoApi
+import br.com.softspend.app.network.lerDiaDaCotacao
 import br.com.softspend.app.services.GastoEmMoeda
 import br.com.softspend.app.services.GuardaDeCotacoesEmMemoria
 import br.com.softspend.app.services.GuardaValoresDeTexto
@@ -31,6 +32,7 @@ import br.com.softspend.app.services.Consentimento
 import br.com.softspend.app.services.ConsentimentoEmMemoria
 import br.com.softspend.app.services.ErroDeComprovante
 import br.com.softspend.app.services.AvisosDeDiaria
+import br.com.softspend.app.services.LembreteFimDoDiaApp
 import br.com.softspend.app.services.ErroSemEspaco
 import br.com.softspend.app.services.FalhaComprovante
 import br.com.softspend.app.services.LeituraComprovante
@@ -178,6 +180,8 @@ class LancarGastoViewModel(
     private val cotacaoApi: CotacaoApi? = null,
     /** Onde fica a última cotação usada em cada moeda. */
     private val guardaCotacoes: GuardaValoresDeTexto = GuardaDeCotacoesEmMemoria(),
+    /** O lembrete de fim do dia: pede a permissão depois do gasto (como os avisos); `null` nos testes. */
+    private val lembrete: LembreteFimDoDiaApp? = null,
 ) : ViewModel() {
 
     private val cicloId: UUID? = uuid(salvo.get<String>(ARG_CICLO_ID))
@@ -287,7 +291,7 @@ class LancarGastoViewModel(
         _estado.update { it.copy(buscandoCotacao = true) }
         buscaCotacao = viewModelScope.launch {
             val resposta = try {
-                cotacaoApi?.cotacao(moeda)?.cotacao
+                cotacaoApi?.cotacao(moeda)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -295,7 +299,7 @@ class LancarGastoViewModel(
                 Log.i(TAG, "cotação sugerida indisponível ($moeda): ${e::class.simpleName}")
                 null
             }
-            val sugestao = resposta?.takeIf { it > BigDecimal.ZERO }
+            val sugestao = resposta?.takeIf { it.cotacao > BigDecimal.ZERO }
             if (!isActive) return@launch
             val ultima = if (sugestao == null) GastoEmMoeda.ultimaCotacao(moeda, guardaCotacoes) else null
             _estado.update { it.copy(buscandoCotacao = false) }
@@ -637,13 +641,15 @@ class LancarGastoViewModel(
      * **depois** da gravação. Falha aqui não desfaz nem esconde o salvamento.
      */
     private suspend fun avisarSeForDeHoje(diaId: UUID) {
-        val avisos = avisos ?: return
+        if (avisos == null && lembrete == null) return
         val id = cicloId ?: return
         try {
             val hoje = relogio.hoje.value
             val viagem = repositorio.observarViagem(id).first() ?: return
             if (viagem.dias.firstOrNull { it.id == diaId }?.data != hoje) return
-            avisos.verificar(viagem, hoje)
+            val trabalhoDosAvisos = avisos?.verificar(viagem, hoje)
+            // O lembrete pede depois dos avisos (a mesma marca): o app nunca pergunta duas vezes.
+            lembrete?.aoSalvarGasto(viagem, hoje, antes = trabalhoDosAvisos)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -795,13 +801,20 @@ class LancarGastoViewModel(
         salvo[K_MOEDA] = r.moeda
         salvo[K_COTACAO] = r.cotacaoTexto
         salvo[K_COTACAO_FIXADA] = r.cotacaoFixada
-        salvo[K_ORIGEM_COTACAO] = r.origemCotacao?.name
+        salvo[K_ORIGEM_COTACAO] = when (r.origemCotacao) {
+            is RascunhoGasto.OrigemCotacao.BancoCentral -> ORIGEM_BANCO_CENTRAL
+            RascunhoGasto.OrigemCotacao.UltimaUsada -> ORIGEM_ULTIMA_USADA
+            RascunhoGasto.OrigemCotacao.Digitada -> ORIGEM_DIGITADA
+            RascunhoGasto.OrigemCotacao.Guardada -> ORIGEM_GUARDADA
+            null -> null
+        }
+        salvo[K_DATA_COTACAO] = (r.origemCotacao as? RascunhoGasto.OrigemCotacao.BancoCentral)?.data?.toString()
     }
 
     private fun limparSalvo() {
         for (k in listOf(
             K_TITULO, K_VALOR, K_CATEGORIA, K_DIA, K_EDITADOS, K_ETAPA,
-            K_MOEDA, K_COTACAO, K_COTACAO_FIXADA, K_ORIGEM_COTACAO,
+            K_MOEDA, K_COTACAO, K_COTACAO_FIXADA, K_ORIGEM_COTACAO, K_DATA_COTACAO,
         )) {
             salvo.remove<Any>(k)
         }
@@ -823,8 +836,14 @@ class LancarGastoViewModel(
             moeda = MoedaNaTela.codigoValido(salvo.get<String>(K_MOEDA)),
             cotacaoTexto = salvo.get<String>(K_COTACAO).orEmpty(),
             cotacaoFixada = salvo.get<Boolean>(K_COTACAO_FIXADA) == true,
-            origemCotacao = salvo.get<String>(K_ORIGEM_COTACAO)
-                ?.let { n -> RascunhoGasto.OrigemCotacao.entries.firstOrNull { it.name == n } },
+            origemCotacao = when (salvo.get<String>(K_ORIGEM_COTACAO)) {
+                ORIGEM_BANCO_CENTRAL ->
+                    RascunhoGasto.OrigemCotacao.BancoCentral(lerDiaDaCotacao(salvo.get<String>(K_DATA_COTACAO)))
+                ORIGEM_ULTIMA_USADA -> RascunhoGasto.OrigemCotacao.UltimaUsada
+                ORIGEM_DIGITADA -> RascunhoGasto.OrigemCotacao.Digitada
+                ORIGEM_GUARDADA -> RascunhoGasto.OrigemCotacao.Guardada
+                else -> null
+            },
         )
     }
 
@@ -851,6 +870,12 @@ class LancarGastoViewModel(
         private const val K_COTACAO = "rascunho_cotacao"
         private const val K_COTACAO_FIXADA = "rascunho_cotacao_fixada"
         private const val K_ORIGEM_COTACAO = "rascunho_origem_cotacao"
+        private const val K_DATA_COTACAO = "rascunho_data_cotacao"
+
+        private const val ORIGEM_BANCO_CENTRAL = "BANCO_CENTRAL"
+        private const val ORIGEM_ULTIMA_USADA = "ULTIMA_USADA"
+        private const val ORIGEM_DIGITADA = "DIGITADA"
+        private const val ORIGEM_GUARDADA = "GUARDADA"
 
         private fun uuid(texto: String?): UUID? = texto?.let { runCatching { UUID.fromString(it) }.getOrNull() }
 

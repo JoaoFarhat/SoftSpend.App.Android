@@ -11,7 +11,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.platform.LocalDensity
 import br.com.softspend.app.tema.Tipografia
 import br.com.softspend.app.tema.formatarBRL
 import br.com.softspend.app.tema.formatarBRLCurto
@@ -22,7 +21,8 @@ import java.math.BigDecimal
  * Dinheiro em pt-BR com algarismos tabulares (`ValorMonetario` do iOS).
  *
  * [destaque] = o valor grande da tela (38sp bold, um por tela), encolhendo
- * até 70% em vez de quebrar (o `minimumScaleFactor` do iOS). A cor vem de
+ * até 50% em vez de quebrar — o papel do `minimumScaleFactor` do iOS, com
+ * a margem maior da escala linear do Android. A cor vem de
  * quem usa. [simbolo] com `false` tira o "R$ " ("104,60").
  */
 @Composable
@@ -35,14 +35,14 @@ fun ValorMonetario(
     cor: Color = Color.Unspecified,
 ) {
     val texto = if (simbolo) formatarBRL(valor) else formatarValorSemSimbolo(valor)
-    val tamanhoDestaque = 38.sp * LocalDensity.current.fontScale
+    val tamanhoDestaque = 38.sp
     Box(modifier = modifier) {
         if (destaque) {
             BasicText(
                 text = texto,
                 style = Tipografia.larga(tamanhoDestaque, FontWeight.Bold).copy(letterSpacing = (-0.4).sp, color = cor),
                 maxLines = 1,
-                autoSize = TextAutoSize.StepBased(minFontSize = tamanhoDestaque * 0.7f, maxFontSize = tamanhoDestaque),
+                autoSize = TextAutoSize.StepBased(minFontSize = tamanhoDestaque * 0.5f, maxFontSize = tamanhoDestaque),
                 modifier = Modifier.semantics { contentDescription = formatarBRL(valor) },
             )
         } else {

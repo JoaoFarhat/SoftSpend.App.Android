@@ -63,7 +63,12 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import br.com.softspend.app.models.Viagem
+import br.com.softspend.app.services.LembreteFimDoDiaApp
+import java.time.LocalDate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
@@ -100,6 +105,8 @@ class ContainerDoApp(
     val bloqueio: BloqueioDoApp? = null,
     /** O celular tem bloqueio de tela (sem ele, "Bloquear o app" não liga). */
     private val celularTemTrava: () -> Boolean = { Biometria.celularTemTrava(contexto) },
+    /** O lembrete de fim do dia (o alarme único); `null` nos testes que não o usam. */
+    val lembrete: LembreteFimDoDiaApp? = null,
 ) {
     private var painelHoje: Job? = null
 
@@ -121,7 +128,24 @@ class ContainerDoApp(
             arquivo = PainelHoje.arquivo(contexto),
             avisador = avisadorDoWidget,
             usuarioAtual = { authService.usuarioAtual?.id },
+            // Um ponto só: a mesma leitura replaneja o alarme do lembrete de fim do dia.
+            aoLer = { userId, viagem -> lembrete?.replanejar(listOfNotNull(viagem), userId, Instant.now()) },
         ).iniciar(escopo)
+    }
+
+    /**
+     * As viagens do lembrete de fim do dia: a viagem do início do usuário
+     * logado para [hoje], lida do banco (a mesma consulta do
+     * `observarViagemDoInicio`), nunca de uma lista de tela. Funciona também
+     * com o app frio, acordado só pelo alarme. Lança quando o banco não lê.
+     */
+    suspend fun viagensDoLembrete(hoje: LocalDate): List<Viagem> {
+        val banco = banco()
+        val repo = _repositorio.value ?: repositorio(
+            authService.apiDeListas ?: throw IllegalStateException("O AuthService não expõe ListasAPI"),
+            banco,
+        )
+        return listOfNotNull(repo.observarViagemDoInicio(flowOf(hoje)).first())
     }
 
     private var bancoCache: SoftSpendDatabase? = null
@@ -261,7 +285,7 @@ class ContainerDoApp(
                         salvo = extras.createSavedStateHandle(),
                     ) as T
                 modelClass.isAssignableFrom(PerfilViewModel::class.java) ->
-                    PerfilViewModel(authService, guardaTema, consentimento, avisos, bloqueio, celularTemTrava) as T
+                    PerfilViewModel(authService, guardaTema, consentimento, avisos, bloqueio, celularTemTrava, lembrete) as T
                 modelClass.isAssignableFrom(ImportarFaturaViewModel::class.java) ->
                     importarFatura(repositorio, extras.createSavedStateHandle()) as T
                 else -> throw IllegalArgumentException("ViewModel desconhecido: $modelClass")
@@ -289,6 +313,7 @@ class ContainerDoApp(
             relogio = relogio,
             salvo = salvo,
             avisos = avisos,
+            lembrete = lembrete,
             consentimento = consentimento,
             lerComprovante = ler,
             abrirArquivo = { uri -> withContext(Dispatchers.IO) { NotaFiscal.abrir(resolvedor, uri) } },
