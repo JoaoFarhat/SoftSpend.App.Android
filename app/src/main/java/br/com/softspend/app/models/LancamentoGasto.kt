@@ -141,7 +141,8 @@ data class RascunhoGasto(
             !salvando
 
     /** Motivo de o Salvar estar desligado quando o valor passa do teto do servidor. */
-    val erroValor: String? get() = if (valor > LimiteValor.MAXIMO) LimiteValor.MENSAGEM else null
+    val erroValor: String?
+        get() = if (valor > LimiteValor.MAXIMO || textoDeValorPassaDoLimite(valorTexto)) LimiteValor.MENSAGEM else null
 
     /** Edição feita pela pessoa (`marcarEditado` do iOS). */
     fun marcarEditado(campo: Campo): RascunhoGasto = copy(camposEditados = camposEditados + campo)
