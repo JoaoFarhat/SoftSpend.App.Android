@@ -772,6 +772,60 @@ class RepositorioViagensTest {
         assertEquals(SyncStatus.PENDING, c.s.gasto(gasto.id)!!.syncStatus)
     }
 
+    @Test fun apagarGastoDuasVezesDescontaUmaVezSoDoTotal() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        c.s.somarAoTotal(ciclo.id, BigDecimal("25"))
+        val gasto = gastoServidor(c.s, dia.id, 1000)
+
+        c.repo.apagarGasto(gasto.id)
+        val primeiraExclusao = c.s.gasto(gasto.id)!!.deletadoEm
+        assertNotNull(primeiraExclusao)
+        assertValor("0", c.s.ciclo(ciclo.id)!!.gastoTotal)
+        c.s.alterarGasto(gasto.id) { it.copy(syncStatusRaw = SyncStatus.SYNCED.valor) }
+
+        c.s.relogio.avancar(60)
+        c.repo.apagarGasto(gasto.id)
+
+        assertValor("0", c.s.ciclo(ciclo.id)!!.gastoTotal)
+        assertEquals(primeiraExclusao, c.s.gasto(gasto.id)!!.deletadoEm)
+        assertEquals(SyncStatus.SYNCED, c.s.gasto(gasto.id)!!.syncStatus)
+    }
+
+    @Test fun editarGastoApagadoNaoMudaTotalNemOGasto() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        c.s.somarAoTotal(ciclo.id, BigDecimal("25"))
+        val gasto = gastoServidor(c.s, dia.id, 1000)
+        c.repo.apagarGasto(gasto.id)
+        val apagado = c.s.gasto(gasto.id)!!
+
+        c.s.relogio.avancar(60)
+        c.repo.editarGasto(gasto.id, dia.id, "Jantar", BigDecimal("40"), Categoria.ALIMENTACAO)
+
+        val atual = c.s.gasto(gasto.id)!!
+        assertValor("0", c.s.ciclo(ciclo.id)!!.gastoTotal)
+        assertValor("100", c.s.dia(dia.id)!!.saldo)
+        assertEquals(apagado.deletadoEm, atual.deletadoEm)
+        assertEquals(apagado.titulo, atual.titulo)
+        assertValor("25", atual.valor)
+        assertEquals(SyncStatus.PENDING, atual.syncStatus)
+    }
+
+    @Test fun editarGastoInexistenteSaiSemGravar() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+
+        c.repo.editarGasto(UUID.randomUUID(), dia.id, "Jantar", BigDecimal("40"), Categoria.ALIMENTACAO)
+
+        assertTrue(c.s.gastos().isEmpty())
+        assertValor("0", c.s.ciclo(ciclo.id)!!.gastoTotal)
+        assertValor("100", c.s.dia(dia.id)!!.saldo)
+    }
+
     @Test fun encurtarViagemMarcaOsDiasQueSaem() = runTest {
         c = Cenario()
         c.repo.criarViagem("Cuiabá, MT", LocalDate.of(2026, 9, 1), LocalDate.of(2026, 9, 5), BigDecimal("500"))
