@@ -322,6 +322,7 @@ class FakeSyncApi : SyncApi {
         return synchronized(trava) {
             val i = _gastos.indexOfFirst { it.id == gastoId }
             if (i < 0) throw naoEncontrado()
+            if (pedido.diaId != null && _dias.none { it.id == pedido.diaId }) throw naoEncontrado()
             _gastos[i] = _gastos[i].copy(
                 titulo = pedido.titulo,
                 valor = pedido.valor,

@@ -24,10 +24,11 @@ import org.robolectric.annotation.Config
 /**
  * Apagado em outro aparelho (docs/sync-android.md §4.5 e §8.6,
  * `FalhaFinal404Tests` do iOS; decisão do usuário de 12/11: descartar). 404
- * **da API** no POST/PUT de gasto ou no POST de dia: o item sai do aparelho e
- * o valor sai do `gastoTotal`, sem requisição a mais. 404 sem `request_id`
- * (rota inexistente) é falha comum com backoff. Os syncs são forçados de
- * propósito: nem o forçado reenvia um item descartado.
+ * **da API** no POST de gasto ou no POST de dia: o item sai do aparelho e
+ * o valor sai do `gastoTotal`, sem requisição a mais. No PUT de gasto o 404
+ * pode ser só do dia de destino: falha comum, sem descarte imediato. 404 sem
+ * `request_id` (rota inexistente) é falha comum com backoff. Os syncs são
+ * forçados de propósito: nem o forçado reenvia um item descartado.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -72,8 +73,30 @@ class FalhaFinal404Test {
         assertValor("25", cenario.ciclo().gastoTotal)
     }
 
-    /** PUT de gasto que já não existe no servidor: descartado, sem reenvio, e o valor editado sai do total. */
-    @Test fun putGasto404DescartaGasto() = runTest {
+    @Test fun putParaDiaApagadoNoServidorNaoDescartaOGasto() = runTest {
+        val ciclo = cenario.criarViagemOffline(gastoTotal = BigDecimal("25"))
+        val diaDestino = cenario.inserirDia(ciclo.id, data = cenario.hoje(1))
+        assertEquals(0, cenario.sync())
+        val gasto = cenario.gastos().single()
+        val diaAntigoBackendId = checkNotNull(cenario.dia(gasto.diaId)?.backendId)
+        val diaDestinoBackendId = checkNotNull(cenario.dia(diaDestino.id)?.backendId)
+        api.deleteDia(diaDestinoBackendId)
+        api.limparChamadas()
+        cenario.editarGasto(gasto.id) { it.copy(diaId = diaDestino.id) }
+
+        assertEquals(1, cenario.sync())
+
+        assertEquals(listOf(PUT_GASTO), api.chamadas)
+        val depois = checkNotNull(cenario.gasto(gasto.id))
+        assertEquals(SyncStatus.FAILED, depois.syncStatus)
+        assertEquals(1, depois.tentativas)
+        assertNotNull(depois.proximaTentativaEm)
+        assertValor("25", cenario.ciclo(ciclo.id)?.gastoTotal)
+        assertEquals(diaAntigoBackendId, api.gastos.single().diaId)
+    }
+
+    /** PUT de gasto que já não existe no servidor: falha comum, sem descarte imediato nem desconto do total. */
+    @Test fun putGasto404FalhaENaoDescarta() = runTest {
         subirViagem()
         api.deleteGasto(api.gastos.single().id)
         api.limparChamadas()
@@ -82,20 +105,25 @@ class FalhaFinal404Test {
         cenario.editarGasto(gasto.id) { it.copy(titulo = "Almoço caro", valor = BigDecimal("50")) }
         cenario.somarAoTotal(cenario.ciclo().id, BigDecimal("25"))
 
-        assertEquals(0, cenario.sync(forcar = true))
+        assertEquals(1, cenario.sync(forcar = true))
         assertEquals(listOf(PUT_GASTO), api.chamadas)
+        val falho = checkNotNull(cenario.gasto(gasto.id))
+        assertEquals(SyncStatus.FAILED, falho.syncStatus)
+        assertEquals(1, falho.tentativas)
+        assertNotNull(falho.proximaTentativaEm)
+        assertValor("50", cenario.ciclo().gastoTotal)
 
         api.limparChamadas()
-        assertEquals(0, cenario.sync(forcar = true))
-        assertTrue(api.chamadas.isEmpty())
+        assertEquals(1, cenario.sync(forcar = true))
+        assertEquals(listOf(PUT_GASTO), api.chamadas)
 
-        assertTrue(cenario.gastos().isEmpty())
         assertEquals(1, cenario.dias().size)
-        assertValor("0", cenario.ciclo().gastoTotal)
+        assertEquals(2, checkNotNull(cenario.gasto(gasto.id)).tentativas)
+        assertValor("50", cenario.ciclo().gastoTotal)
     }
 
-    /** Editar com o PUT em voo e o PUT responder 404: descartado com a última edição, descontado uma vez só. */
-    @Test fun editarDuranteOEnvio404DescartaUmaVezSo() = runTest {
+    /** Editar com o PUT em voo e o PUT responder 404: a última edição fica no gasto falho, sem desconto no total. */
+    @Test fun editarDuranteOEnvio404MantemAUltimaEdicao() = runTest {
         subirViagem()
         api.deleteGasto(api.gastos.single().id)
         api.limparChamadas()
@@ -114,15 +142,14 @@ class FalhaFinal404Test {
         cenario.somarAoTotal(cicloId, BigDecimal("10"))
 
         put.liberar()
-        assertEquals(0, tarefa.await())
+        assertEquals(1, tarefa.await())
         assertEquals(listOf(PUT_GASTO), api.chamadas)
 
-        assertTrue(cenario.gastos().isEmpty())
-        assertValor("0", cenario.ciclo().gastoTotal)
-
-        api.limparChamadas()
-        assertEquals(0, cenario.sync(forcar = true))
-        assertTrue(api.chamadas.isEmpty())
+        val depois = checkNotNull(cenario.gasto(gasto.id))
+        assertEquals("Almoço caro", depois.titulo)
+        assertValor("50", depois.valor)
+        assertEquals(SyncStatus.FAILED, depois.syncStatus)
+        assertValor("50", cenario.ciclo().gastoTotal)
     }
 
     /** POST de dia cuja viagem foi apagada em outro aparelho: o dia sai com os gastos; os vivos saem do total. */

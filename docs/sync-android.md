@@ -149,7 +149,7 @@ Classificação de erros (usada em todo o sync):
 |---|---|---|
 | 429 de limite por minuto (que **não** é `daily_ai_limit`) | esperar 60 s | "espera sem falha" (§4.4) e freia o `sync` inteiro |
 | 403 `subscription_required` | viagem nova sem assinatura | só no POST de viagem: fica na fila sem falha (§4.4) |
-| 404 **com `request_id` no corpo** | o item ou o pai foi apagado em outro aparelho | descarta no aparelho (§4.5) |
+| 404 **com `request_id` no corpo** | o item ou o pai foi apagado em outro aparelho | descarta no aparelho (§4.5), menos no `putGasto`: falha comum, porque o 404 pode ser só do dia de destino |
 | 404 **sem `request_id`** (`"-"`) | rota inexistente, servidor velho | falha comum com backoff; **não** descarta e **não** conta como apagado |
 | qualquer outro | falha | `marcarFalha` com backoff |
 
@@ -221,6 +221,8 @@ Fotos (comparar decimais com `compareTo`, bytes com `contentEquals`):
 
 **`syncGastos`** (`deletadoEm == null`, dia e viagem vivos, `deveTentar`; gasto cujo dia ainda não tem `backendId` espera):
 - com `backendId` → `putGasto`; sem → `postGasto` (resposta sem `id` é falha).
+- 404 com `request_id`: no `postGasto` descarta (§4.5); no `putGasto` vira falha comum, porque pode ser só o dia de
+  destino que sumiu, com o gasto ainda vivo no dia antigo.
 - resposta: grava sempre `backendId`, `comprovanteUrl` e copia o Open Finance; depois `concluirGasto`: se mudou → "mudou durante o
   envio"; senão, se **não** há comprovante a mexer (`comprovanteParaRemover` ou bytes cifrados), sucesso; se há, deixa para o
   `syncComprovantes`.
@@ -262,9 +264,11 @@ Filho de pai apagado (`deletadoEm != null`) **não é enviado e não conta como 
 
 ### 4.5 Apagado em outro aparelho (decisão do usuário, 12/11: descartar)
 
-404 (com `request_id`) no `postDiasLote`, no `postGasto` ou no `putGasto`: o item é **apagado do aparelho**, sem outra requisição
+404 (com `request_id`) no `postDiasLote` ou no `postGasto`: o item é **apagado do aparelho**, sem outra requisição
 e sem mover para outro dia. Isso desconta do `gastoTotal` da viagem: o valor do gasto (só se o gasto **não** tinha `deletadoEm`,
-que já saiu do total), ou a soma dos gastos vivos do dia (os já apagados já tinham saído). No início de todo `sync`,
+que já saiu do total), ou a soma dos gastos vivos do dia (os já apagados já tinham saído). No `putGasto` o 404 **não** descarta
+de cara: ele pode ser do dia de destino, com o gasto ainda vivo no dia antigo; o gasto vira falha comum com backoff e a leitura
+da viagem é quem confirma o estado do servidor. No início de todo `sync`,
 `descartarAntigosApagadosEmOutroAparelho` descarta (gastos primeiro, salvando, depois dias) o que ficou marcado com o texto antigo.
 
 ### 4.6 Sem `backendId` e apagado (T7)
@@ -431,7 +435,7 @@ forma equivalente. **Cada caso abaixo é obrigatório**; o Devin pode acrescenta
 - apagar viagem não sobe filhos pendentes e `contarPendentes == 0` (`apagarCicloNaoSobeFilhosPendentes`); gasto pendente em dia apagado não sobe (`gastoPendenteEmDiaApagadoNaoSobe`).
 
 ### 8.6 404, 429 e 403 (`FalhaFinal404Tests`, `LimitePorMinutoTests`, `AssinaturaSyncTests`)
-- POST/PUT de gasto com 404 descarta o gasto e desconta do total (`postGasto404DescartaGasto`, `putGasto404DescartaGasto`); editar durante o envio com 404 descarta uma vez só (`editarDuranteOEnvio404DescartaUmaVezSo`); POST de dia com 404 descarta dia e gastos (`postDia404DescartaDiaEGastos`);
+- POST de gasto com 404 descarta o gasto e desconta do total (`postGasto404DescartaGasto`); PUT de gasto com 404 vira falha comum, sem descarte nem desconto (`putGasto404FalhaENaoDescarta`, `putParaDiaApagadoNoServidorNaoDescartaOGasto`); editar durante o envio com 404 mantém a última edição (`editarDuranteOEnvio404MantemAUltimaEdicao`); POST de dia com 404 descarta dia e gastos (`postDia404DescartaDiaEGastos`);
 - itens antigos com o texto de "apagado em outro aparelho" são descartados no começo do `sync` (`itensAntigosComFalhaFinalSaoDescartados`);
 - 500 segue com backoff (`erro500SegueComBackoff`); rota inexistente (404 sem `request_id`) não descarta nem apaga (`postGastoRotaInexistenteNaoDescarta`, `postDiasLoteRotaInexistenteNaoDescarta`, `deleteGastoRotaInexistenteNaoApaga`);
 - 429 por minuto: gasto fica `pending` sem erro (`gastoRecusadoFicaPendingSemErro`); depois de 1 minuto sobe tudo (`depoisDeUmMinutoSobeTudo`); antes de 1 minuto não tenta (`antesDeUmMinutoNaoTentaDeNovo`); freia todas as etapas mesmo com `forcar` (`limiteNaViagemParaTodasAsEtapasMesmoForcado`); `daily_ai_limit`, 429 de outro tipo e 500 continuam falha (`limiteDiarioIAContinuaFalha`, `nsErrorComStatusCode429ContinuaFalha`, `erroQuinhentosContinuaFalha`); o mesmo para edição de viagem, exclusão e recuperação de id (`edicaoDaViagemRecusadaFicaPendingSemErro`, `exclusaoRecusadaFicaPendingSemErro`, `recuperacaoDeIdRecusadaFicaPendingSemErro`); comprovante (`comprovanteRecusadoFicaPendingSemErro`) vai para a fase 5;
@@ -446,7 +450,7 @@ forma equivalente. **Cada caso abaixo é obrigatório**; o Devin pode acrescenta
 ### 8.8 Troca de conta (`TrocaDeContaSyncTests`)
 - troca durante o POST da viagem: não envia mais nada (`trocaDuranteOPostDaViagemNaoEnviaMaisNada`); quando o dono volta tudo sobe sem duplicar (`quandoODonoVoltaTudoSobeSemDuplicar`);
 - logout durante o envio para tudo (`logoutDuranteOEnvioParaTudo`); outra conta já logada não chama a API (`outraContaJaLogadaNaoChamaAAPI`);
-- 404 depois da troca não descarta o gasto (`notFoundDepoisDaTrocaNaoDescartaOGasto`); sem troca descarta como sempre (`notFoundSemTrocaDescartaComoHoje`);
+- 404 do POST depois da troca não descarta o gasto (`notFoundDepoisDaTrocaNaoDescartaOGasto`); sem troca o POST com 404 descarta (`notFoundSemTrocaDescartaComoHoje`);
 - troca durante o `DELETE` não marca sucesso (`trocaDuranteODeleteNaoMarcaSucesso`); sem troca o envio é igual ao de hoje (`semTrocaOEnvioEIgualAoDeHoje`);
 - logout no meio não roda a volta guardada do `SyncManager` (`logoutNoMeioNaoRodaAVoltaGuardada`).
 

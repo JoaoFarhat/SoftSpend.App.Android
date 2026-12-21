@@ -321,7 +321,7 @@ class SyncEngine(
                 ?: registrar("$etapa: dia não existe mais no aparelho")
         }
 
-        /** 404 no POST/PUT do gasto: o dia (ou o próprio gasto) foi apagado em outro aparelho. */
+        /** 404 no POST do gasto: o dia foi apagado em outro aparelho. */
         private suspend fun descartarGasto(id: UUID, etapa: String) = gravar(etapa) {
             gastoDao.buscar(id, userId)?.let { descartarNaTransacao(it) }
                 ?: registrar("$etapa: gasto não existe mais no aparelho")
@@ -630,8 +630,9 @@ class SyncEngine(
                             gravarGasto(gasto.id, "syncGastos-limite") { it.com(EstadoSync.aguardandoLimite(it.estadoSync, agora)) }
                             break
                         }
-                        if (classificar(erro) == ClasseDoErro.NaoEncontrado) {
-                            // O dia (POST) ou o gasto (PUT) foi apagado em outro aparelho.
+                        // No POST o 404 confirma o dia apagado; no PUT pode ser só o dia de destino,
+                        // com o gasto ainda vivo no dia antigo — falha comum e a leitura da viagem decide.
+                        if (classificar(erro) == ClasseDoErro.NaoEncontrado && gasto.backendId == null) {
                             descartarGasto(gasto.id, "syncGastos-404")
                         } else {
                             gravarGasto(gasto.id, "syncGastos-catch") { it.com(falha(it.estadoSync, mensagem(erro))) }
