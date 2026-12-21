@@ -485,8 +485,9 @@ class NetworkManager(
 
         // Lidos juntos, sem suspensão no meio: o refresh token entregue à
         // renovação é da mesma sessão do access token comparado.
-        val buscaAccess = buscarAccessToken()
-        val buscaRefresh = buscarRefreshToken()
+        val (buscaAccess, buscaRefresh) = synchronized(gravacaoDoPar) {
+            buscarAccessToken() to buscarRefreshToken()
+        }
         if (buscaAccess is ResultadoLeituraToken.Ilegivel || buscaRefresh is ResultadoLeituraToken.Ilegivel) {
             deslogarPorLoginIlegivel()
             throw APIError.LoginIlegivel()
