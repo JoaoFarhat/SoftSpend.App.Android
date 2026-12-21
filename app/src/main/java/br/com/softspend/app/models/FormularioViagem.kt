@@ -38,6 +38,7 @@ fun lerValorDigitado(texto: String): BigDecimal? {
     } else {
         s = s.replace(".", "")
     }
+    if (s.length > MAX_CARACTERES_VALOR) return null
     if (!s.all { it in '0'..'9' || it == '.' }) return null
     if (s.count { it == '.' } > 1) return null
     if (!s.any { it in '0'..'9' }) return null

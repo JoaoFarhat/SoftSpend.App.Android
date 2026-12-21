@@ -68,6 +68,29 @@ class LancamentoGastoTest {
         assertEquals("O valor máximo é R$ 99.999.999,99", r.erroValor)
     }
 
+    @Test fun valorOriginalAcimaDoTetoDoServidorBloqueiaEAvisa() {
+        val r = RascunhoGasto(
+            moeda = "COP",
+            valorTexto = "12.000.000.000",
+            cotacaoTexto = "0,0014",
+            titulo = "x",
+            diaId = UUID.randomUUID(),
+        )
+        assertTrue("o valor em reais segue abaixo do teto", r.valor <= LimiteValor.MAXIMO)
+        assertFalse(r.podeSalvar)
+        assertEquals("O valor máximo é 9.999.999.999,99", r.erroValor)
+    }
+
+    @Test fun valorOriginalNoTetoDoServidorLiberaSalvar() {
+        val r = valido().copy(
+            moeda = "COP",
+            valorTexto = "9.999.999.999,99",
+            cotacaoTexto = "0,0001",
+        )
+        assertTrue(r.podeSalvar)
+        assertNull(r.erroValor)
+    }
+
     @Test fun valorDe16CaracteresAcimaDoTetoAvisa() {
         val r = RascunhoGasto().comValor("1.000.000.000,00")
         assertEquals(LimiteValor.MENSAGEM, r.erroValor)
