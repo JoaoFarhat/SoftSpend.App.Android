@@ -24,7 +24,7 @@ class PainelHojeArquivoTest {
 
     private val arquivo: File get() = File(pasta.root, PainelHoje.NOME_ARQUIVO)
 
-    private fun painel(gastoHoje: String = "96", total: String? = null) = PainelHoje(
+    private fun painel(gastoHoje: String = "96", total: String? = null, proxima: ViagemDoPainel? = null) = PainelHoje(
         userId = "u1",
         cicloId = UUID.fromString("3f7c0e1a-0000-4000-8000-000000000001"),
         cidade = "Cuiabá, MT",
@@ -34,6 +34,7 @@ class PainelHojeArquivoTest {
             DiaPainel(LocalDate.of(2026, 7, 10), BigDecimal.ZERO),
             DiaPainel(LocalDate.of(2026, 7, 11), BigDecimal(gastoHoje)),
         ),
+        proxima = proxima,
     )
 
     @Test fun semArquivoLeNull() {
@@ -79,6 +80,22 @@ class PainelHojeArquivoTest {
 
         assertEquals(painel, PainelHoje.ler(arquivo))
         assertTrue(arquivo.readText(), arquivo.readText().contains("\"total\":\"540.50\""))
+    }
+
+    @Test fun idaEVoltaDoJsonComProxima() {
+        val proxima = ViagemDoPainel(
+            cicloId = UUID.fromString("3f7c0e1a-0000-4000-8000-000000000002"),
+            cidade = "Campo Grande, MS",
+            diaria = BigDecimal("200"),
+            total = BigDecimal("600"),
+            dias = listOf(DiaPainel(LocalDate.of(2026, 7, 12), BigDecimal.ZERO)),
+        )
+        val painel = painel(proxima = proxima)
+
+        PainelHoje.gravar(painel, arquivo)
+
+        assertEquals(painel, PainelHoje.ler(arquivo))
+        assertTrue(arquivo.readText(), arquivo.readText().contains("\"proxima\""))
     }
 
     @Test fun totalEntraNaIgualdadePorValor() {

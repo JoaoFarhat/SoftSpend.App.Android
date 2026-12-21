@@ -7,6 +7,7 @@ import br.com.softspend.app.models.GastoComViagem
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.cicloDoInicio
+import br.com.softspend.app.models.proximaViagemDoPainel
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
@@ -47,6 +48,11 @@ internal class FakeRepositorioViagens : Repositorio {
     override fun observarViagemDoInicio(hoje: Flow<LocalDate>): Flow<Viagem?> =
         // O fuso só entra no ano do `periodo` de viagem sem dias; o do teste é o da máquina.
         combine(viagens, hoje) { lista, h -> cicloDoInicio(lista, h, fusoDoCelular()) }
+    override fun observarViagensDoPainel(hoje: Flow<LocalDate>): Flow<ViagensDoPainel> =
+        combine(viagens, hoje) { lista, h ->
+            val atual = cicloDoInicio(lista, h, fusoDoCelular())
+            ViagensDoPainel(atual, proximaViagemDoPainel(lista, atual, fusoDoCelular()))
+        }
     override fun observarGasto(gastoId: UUID): Flow<GastoComViagem?> =
         viagens.map { lista ->
             lista.firstNotNullOfOrNull { v ->

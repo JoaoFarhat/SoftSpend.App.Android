@@ -112,6 +112,36 @@ class LogicaTelasTest {
         assertEquals(janeiro.id, cicloIdDoInicio(listOf(encerrada, janeiro), LocalDate.of(2026, 12, 20)))
     }
 
+    // cicloIdProximoDoPainel
+    private fun intervaloDe(ida: LocalDate, volta: LocalDate, criadoEm: Instant = Instant.parse("2026-07-01T12:00:00Z")) =
+        IntervaloDeViagem(id = UUID.randomUUID(), criadoEm = criadoEm, intervalo = ida to volta)
+
+    @Test fun proximaDoPainelEhAQuePassaDoFimDaAtualComecandoAteDoisDiasDepois() {
+        val atual = intervaloDe(d(10), d(12))
+        val valida = intervaloDe(d(13), d(15))
+        val longe = intervaloDe(d(16), d(18))
+        assertEquals(valida.id, cicloIdProximoDoPainel(listOf(atual, valida), atual.id))
+        assertEquals(valida.id, cicloIdProximoDoPainel(listOf(atual, valida, longe), atual.id))
+        assertNull(cicloIdProximoDoPainel(listOf(atual, longe), atual.id))
+    }
+    @Test fun proximaDoPainelAceitaSobrepostaQueTerminaDepois() {
+        val atual = intervaloDe(d(10), d(12))
+        val sobreposta = intervaloDe(d(11), d(14))
+        assertEquals(sobreposta.id, cicloIdProximoDoPainel(listOf(atual, sobreposta), atual.id))
+    }
+    @Test fun proximaDoPainelPrefereAQueComecaPrimeiro() {
+        val atual = intervaloDe(d(10), d(12))
+        val depois = intervaloDe(d(14), d(16))
+        val antes = intervaloDe(d(13), d(17))
+        assertEquals(antes.id, cicloIdProximoDoPainel(listOf(atual, depois, antes), atual.id))
+    }
+    @Test fun proximaDoPainelIgnoraContidaNaAtualESemAtual() {
+        val atual = intervaloDe(d(10), d(15))
+        val contida = intervaloDe(d(11), d(13))
+        assertNull(cicloIdProximoDoPainel(listOf(atual, contida), atual.id))
+        assertNull(cicloIdProximoDoPainel(listOf(atual, contida), null))
+    }
+
     // ResumoViagem / DiaResumo
     @Test fun resumoDuranteCalculaDiaEGasto() {
         val viagem = viagemDeTeste(ida = d(1), volta = d(6))

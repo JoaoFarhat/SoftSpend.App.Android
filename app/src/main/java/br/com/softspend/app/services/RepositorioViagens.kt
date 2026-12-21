@@ -26,6 +26,7 @@ import br.com.softspend.app.models.ValoresViagem
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.agoraNoBanco
 import br.com.softspend.app.models.cicloIdDoInicio
+import br.com.softspend.app.models.cicloIdProximoDoPainel
 import br.com.softspend.app.models.comecouAntes
 import br.com.softspend.app.models.copiarMoeda
 import br.com.softspend.app.models.copiarOpenFinance
@@ -63,6 +64,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+/** A escolhida do início e a guardada para atravessar a virada no widget. */
+data class ViagensDoPainel(val atual: Viagem?, val proxima: Viagem?)
+
 /**
  * O que as telas precisam do repositório (docs/telas-android.md §9 — nos
  * testes é o `FakeRepositorioViagens` em memória). A implementação real é
@@ -79,6 +83,13 @@ interface Repositorio {
      * só ela, não as outras. `null` quando não há viagem.
      */
     fun observarViagemDoInicio(hoje: Flow<LocalDate>): Flow<Viagem?>
+
+    /**
+     * A viagem do início e a próxima que o widget guarda para a virada,
+     * observadas juntas pela mesma escolha de intervalos. Sem gastos das
+     * outras viagens: um lançamento fora das duas não remonta este fluxo.
+     */
+    fun observarViagensDoPainel(hoje: Flow<LocalDate>): Flow<ViagensDoPainel>
     fun observarGasto(gastoId: UUID): Flow<GastoComViagem?>
 
     /**
@@ -325,6 +336,32 @@ class RepositorioViagens(
             .distinctUntilChanged()
             .flatMapLatest { id -> if (id == null) flowOf<Viagem?>(null) else observarViagem(id) }
             .flowOn(Dispatchers.Default)
+
+    private data class IdsDoPainel(val atual: UUID?, val proxima: UUID?)
+
+    override fun observarViagensDoPainel(hoje: Flow<LocalDate>): Flow<ViagensDoPainel> =
+        combine(observarIntervalos(), hoje) { intervalos, h ->
+            intervalos?.let {
+                val atual = cicloIdDoInicio(it, h)
+                IdsDoPainel(atual, cicloIdProximoDoPainel(it, atual))
+            }
+        }
+            .distinctUntilChanged()
+            .flatMapLatest { ids ->
+                if (ids == null) {
+                    flowOf(ViagensDoPainel(null, null))
+                } else {
+                    combine(
+                        viagemObservadaOuNula(ids.atual),
+                        viagemObservadaOuNula(ids.proxima),
+                    ) { atual, proxima -> ViagensDoPainel(atual, proxima) }
+                }
+            }
+            .distinctUntilChanged()
+            .flowOn(Dispatchers.Default)
+
+    private fun viagemObservadaOuNula(id: UUID?): Flow<Viagem?> =
+        if (id == null) flowOf(null) else observarViagem(id)
 
     /** Intervalos das viagens vivas para o `cicloIdDoInicio`; `null` sem usuário. */
     private fun observarIntervalos(): Flow<List<IntervaloDeViagem>?> = fluxoDoUsuario { userId ->

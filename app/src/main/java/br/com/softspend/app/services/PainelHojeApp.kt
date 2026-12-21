@@ -4,7 +4,9 @@ import br.com.softspend.app.models.DiaPainel
 import br.com.softspend.app.models.PainelHoje
 import br.com.softspend.app.models.ResumoViagem
 import br.com.softspend.app.models.Viagem
+import br.com.softspend.app.models.ViagemDoPainel
 import br.com.softspend.app.models.cicloDoInicio
+import br.com.softspend.app.models.proximaViagemDoPainel
 import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
@@ -43,17 +45,19 @@ object PainelHojeApp {
         viagem: Viagem?,
         userId: String,
         hoje: LocalDate,
+        proxima: Viagem? = null,
     ): PainelHoje? {
         if (userId.isEmpty()) return null
         val escolhida = viagem ?: return null
-        val resumo = ResumoViagem(escolhida, hoje)
+        val atual = painelDaViagem(escolhida, hoje)
         return PainelHoje(
             userId = userId,
-            cicloId = escolhida.id,
-            cidade = escolhida.titulo,
-            diaria = resumo.diaria,
-            total = resumo.total,
-            dias = resumo.dias.map { DiaPainel(it.data, it.gasto) },
+            cicloId = atual.cicloId,
+            cidade = atual.cidade,
+            diaria = atual.diaria,
+            total = atual.total,
+            dias = atual.dias,
+            proxima = proxima?.let { painelDaViagem(it, hoje) },
         )
     }
 
@@ -67,7 +71,21 @@ object PainelHojeApp {
         userId: String,
         hoje: LocalDate,
         fuso: ZoneId,
-    ): PainelHoje? = montar(cicloDoInicio(viagens, hoje, fuso), userId, hoje)
+    ): PainelHoje? {
+        val escolhida = cicloDoInicio(viagens, hoje, fuso)
+        return montar(escolhida, userId, hoje, proxima = proximaViagemDoPainel(viagens, escolhida, fuso))
+    }
+
+    private fun painelDaViagem(viagem: Viagem, hoje: LocalDate): ViagemDoPainel {
+        val resumo = ResumoViagem(viagem, hoje)
+        return ViagemDoPainel(
+            cicloId = viagem.id,
+            cidade = viagem.titulo,
+            diaria = resumo.diaria,
+            total = resumo.total,
+            dias = resumo.dias.map { DiaPainel(it.data, it.gasto) },
+        )
+    }
 
     /**
      * Regrava o resumo da viagem já escolhida, ou o apaga quando o [montar]
@@ -81,9 +99,10 @@ object PainelHojeApp {
         userId: String,
         hoje: LocalDate,
         arquivo: File,
+        proxima: Viagem? = null,
         aindaVale: () -> Boolean = { true },
     ): Boolean {
-        val painel = montar(viagem, userId, hoje) ?: return PainelHoje.apagar(arquivo)
+        val painel = montar(viagem, userId, hoje, proxima) ?: return PainelHoje.apagar(arquivo)
         return PainelHoje.gravar(painel, arquivo, aindaVale)
     }
 
@@ -98,5 +117,15 @@ object PainelHojeApp {
         arquivo: File,
         fuso: ZoneId,
         aindaVale: () -> Boolean = { true },
-    ): Boolean = atualizar(cicloDoInicio(viagens, hoje, fuso), userId, hoje, arquivo, aindaVale)
+    ): Boolean {
+        val escolhida = cicloDoInicio(viagens, hoje, fuso)
+        return atualizar(
+            escolhida,
+            userId,
+            hoje,
+            arquivo,
+            proxima = proximaViagemDoPainel(viagens, escolhida, fuso),
+            aindaVale = aindaVale,
+        )
+    }
 }
