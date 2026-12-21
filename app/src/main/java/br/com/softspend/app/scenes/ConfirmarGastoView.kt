@@ -402,7 +402,7 @@ private fun Cabecalho(
     aoTocarMiniatura: () -> Unit,
 ) {
     val escala = LocalDensity.current.fontScale
-    val tamanhoValor = (38 * escala).sp
+    val tamanhoValor = 38.sp
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Espaco.m),

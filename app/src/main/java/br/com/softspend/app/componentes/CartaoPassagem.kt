@@ -60,8 +60,9 @@ fun CartaoPassagem(
     aoTocarDia: (DiaResumo) -> Unit = {},
 ) {
     val escala = LocalDensity.current.fontScale
-    val tamanhoCodigo = 30.sp * escala
-    val tamanhoDestaque = 38.sp * escala
+    val tamanhoCodigo = 30.sp
+    val tamanhoDestaque = 38.sp
+    val alturaCodigo = (30 * escala).dp
     val recorte = 20.dp
 
     Column(
@@ -87,12 +88,12 @@ fun CartaoPassagem(
             if (origem != null) {
                 LadoPassagem(nomeCidade(origem), codigoCidade(origem), alinhadoAEsquerda = true, tamanhoCodigo = tamanhoCodigo)
                 Spacer(Modifier.weight(1f))
-                Icon(Icons.Filled.Flight, null, tint = coresTema.marca, modifier = Modifier.size((18 * escala).dp).padding(bottom = tamanhoCodigo.value.dp * 0.45f))
+                Icon(Icons.Filled.Flight, null, tint = coresTema.marca, modifier = Modifier.size((18 * escala).dp).padding(bottom = alturaCodigo * 0.45f))
                 Spacer(Modifier.weight(1f))
                 LadoPassagem(nomeCidade(destino), codigoCidade(destino), alinhadoAEsquerda = false, tamanhoCodigo = tamanhoCodigo)
             } else {
                 LadoPassagem("Para ${nomeCidade(destino)}", codigoCidade(destino), alinhadoAEsquerda = true, tamanhoCodigo = tamanhoCodigo)
-                Icon(Icons.Filled.Flight, null, tint = coresTema.marca, modifier = Modifier.size((18 * escala).dp).padding(bottom = tamanhoCodigo.value.dp * 0.12f, start = Espaco.m))
+                Icon(Icons.Filled.Flight, null, tint = coresTema.marca, modifier = Modifier.size((18 * escala).dp).padding(bottom = alturaCodigo * 0.12f, start = Espaco.m))
                 Spacer(Modifier.weight(1f))
             }
         }
