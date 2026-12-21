@@ -123,12 +123,11 @@ class SyncApiNetworkManagerTest {
         val criado = api.postGasto(GastoCreateRequest("g1", "Almoço", BigDecimal("25.50"), "ALIMENTACAO", 20))
         assertEquals(setOf("client_id", "titulo", "valor", "categoria", "dia_id") + chavesMoeda, corpoDoUltimo().keys)
         api.putGasto(30, GastoUpdateRequest("Almoço", BigDecimal("25.50"), "ALIMENTACAO", 20))
-        api.getGasto(30)
         api.deleteGasto(30)
         api.deleteDia(20)
 
         assertEquals(
-            listOf("POST /dias/20/gastos", "PUT /gastos/30", "GET /gastos/30", "DELETE /gastos/30", "DELETE /dias/20"),
+            listOf("POST /dias/20/gastos", "PUT /gastos/30", "DELETE /gastos/30", "DELETE /dias/20"),
             servidor.pedidos.map { "${it.method} ${it.path}" },
         )
         assertEquals(30L, criado.id)

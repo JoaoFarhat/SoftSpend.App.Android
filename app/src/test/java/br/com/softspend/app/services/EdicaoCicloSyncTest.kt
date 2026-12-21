@@ -114,7 +114,7 @@ class EdicaoCicloSyncTest {
         assertFalse(metodos.any { it.startsWith("put", ignoreCase = true) && it.contains("dia", ignoreCase = true) })
         assertEquals(
             setOf(
-                "postCiclo", "putCiclo", "deleteCiclo", "postDiasLote", "deleteDia", "postGasto", "getGasto", "putGasto", "deleteGasto",
+                "postCiclo", "putCiclo", "deleteCiclo", "postDiasLote", "deleteDia", "postGasto", "putGasto", "deleteGasto",
                 // Da fase 5a (envio do comprovante; a leitura por IA fica na `ExtracaoAPI`).
                 "uploadComprovante", "deleteComprovante",
             ),

@@ -641,22 +641,13 @@ class SyncEngine(
                             break
                         }
                         // No POST o 404 confirma o dia apagado. No PUT ele pode ser do dia de
-                        // destino ou do próprio gasto: um GET separa os dois casos antes de descartar.
+                        // destino ou do próprio gasto: vira falha com o marcador, e a leitura
+                        // completa da viagem confirma se o gasto sumiu do servidor.
                         if (classificar(erro) == ClasseDoErro.NaoEncontrado) {
-                            val backendId = gasto.backendId
-                            if (backendId == null) {
+                            if (gasto.backendId == null) {
                                 descartarGasto(gasto.id, "syncGastos-404")
                             } else {
-                                when (val confirmacao = confirmarGastoNoServidor(gasto, backendId)) {
-                                    ConfirmacaoDeGasto.Existe ->
-                                        gravarGasto(gasto.id, "syncGastos-catch") { it.com(falha(it.estadoSync, mensagem(erro))) }
-                                    ConfirmacaoDeGasto.NaoExiste -> descartarGasto(gasto.id, "syncGastos-404")
-                                    ConfirmacaoDeGasto.AguardandoLimite ->
-                                        gravarGasto(gasto.id, "syncGastos-limite") { it.com(EstadoSync.aguardandoLimite(it.estadoSync, agora)) }
-                                    is ConfirmacaoDeGasto.Falhou ->
-                                        gravarGasto(gasto.id, "syncGastos-catch") { it.com(falha(it.estadoSync, confirmacao.erro)) }
-                                    ConfirmacaoDeGasto.UsuarioTrocou -> Unit
-                                }
+                                gravarGasto(gasto.id, "syncGastos-catch") { it.com(falha(it.estadoSync, ERRO_GASTO_NAO_ENCONTRADO)) }
                             }
                         } else {
                             gravarGasto(gasto.id, "syncGastos-catch") { it.com(falha(it.estadoSync, mensagem(erro))) }
@@ -849,28 +840,6 @@ class SyncEngine(
 
         // endregion
 
-        /**
-         * Depois do 404 do `PUT`: o `GET` diz se o próprio gasto ainda existe.
-         * O 404 dele confirma o descarte; qualquer outro erro só impede a
-         * confirmação e vira falha comum (429 segue a espera sem falha de sempre).
-         */
-        private suspend fun confirmarGastoNoServidor(gasto: GastosDia, backendId: Long): ConfirmacaoDeGasto {
-            if (!mesmoUsuario()) return ConfirmacaoDeGasto.UsuarioTrocou
-            val resultado = chamar(AlvoDoEnvio.Item(gasto.id)) { api.getGasto(backendId) }
-            if (!mesmoUsuario()) return ConfirmacaoDeGasto.UsuarioTrocou
-            return when (resultado) {
-                is Resultado.Ok -> ConfirmacaoDeGasto.Existe
-                is Resultado.Erro -> when (classificar(resultado.erro)) {
-                    ClasseDoErro.NaoEncontrado -> ConfirmacaoDeGasto.NaoExiste
-                    ClasseDoErro.LimitePorMinuto -> {
-                        limiteAtingido = true
-                        ConfirmacaoDeGasto.AguardandoLimite
-                    }
-                    else -> ConfirmacaoDeGasto.Falhou(mensagem(resultado.erro))
-                }
-            }
-        }
-
         // region Recuperar o backendId de item apagado (T7, §4.6)
 
         /** Repete o POST do gasto com o mesmo `client_id` só para descobrir o `backendId`. */
@@ -929,24 +898,6 @@ class SyncEngine(
         // endregion
     }
 
-    /** Resultado de confirmar no servidor um gasto cujo `PUT` voltou 404. */
-    private sealed interface ConfirmacaoDeGasto {
-        /** O gasto existe: o 404 do `PUT` era do dia de destino. */
-        data object Existe : ConfirmacaoDeGasto
-
-        /** O gasto não existe: descartar no aparelho. */
-        data object NaoExiste : ConfirmacaoDeGasto
-
-        /** 429 por minuto: espera 60 s, sem falha. */
-        data object AguardandoLimite : ConfirmacaoDeGasto
-
-        /** Não deu para confirmar agora: backoff. */
-        class Falhou(val erro: String) : ConfirmacaoDeGasto
-
-        /** Outra conta entrou: nada é marcado. */
-        data object UsuarioTrocou : ConfirmacaoDeGasto
-    }
-
     /** Resultado de procurar no servidor um item apagado no aparelho sem `backendId`. */
     private sealed interface Recuperacao {
         /** O servidor tem o item: este é o id do `DELETE`. */
@@ -993,6 +944,9 @@ class SyncEngine(
 
         /** Texto antigo do 404 final (versões anteriores); hoje só serve para achar e descartar. A tela usa. */
         const val ERRO_APAGADO_EM_OUTRO_APARELHO = "O dia ou a viagem foi apagado em outro aparelho"
+
+        /** `syncError` do 404 da API no PUT de gasto com `backendId`; a leitura completa confirma a ausência. A tela usa. */
+        const val ERRO_GASTO_NAO_ENCONTRADO = "O gasto não foi encontrado no servidor"
 
         /** `syncError` da viagem nova recusada com 403 `subscription_required`: não é falha. */
         const val ERRO_ASSINATURA_NECESSARIA = "Assinatura necessária para enviar esta viagem"
