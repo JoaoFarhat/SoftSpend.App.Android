@@ -232,7 +232,9 @@ Ordem das checagens:
    `InterpretadorComprovante.inferirCategoria([estabelecimento]) ?: OUTROS` (já existe).
 5. **Duplicata** (janela deslizante de **60 s**): existe gasto vivo do usuário **ou item da fila** com o mesmo valor e o mesmo título
    (sem acento, sem maiúsculas, sem espaços repetidos) e `criadoEm`/`recebidaEm` há menos de 60 s. `Duplicado`, nada grava.
-   Gasto apagado (`deletadoEm`) e gasto de outro usuário **não contam**. Efeito aceito, como no iOS: dois cafés iguais em menos de 1 minuto viram um.
+   Gasto apagado (`deletadoEm`) e gasto de outro usuário **não contam**. Se a fila existe mas não lê, a conferência lança e o registro
+   falha antes de gravar (a tela diz "Não consegui gravar a compra. Lance no app.") — nunca deixa a mesma compra entrar repetida.
+   Efeito aceito, como no iOS: dois cafés iguais em menos de 1 minuto viram um.
 6. **Onde grava**: `ViagemDoDia.viagemEDia(hoje, viagens)` (a 5e já criou): viagem do usuário, viva, cujo intervalo contém hoje (em
    sobreposição, a que começou primeiro) e o dia vivo de hoje. Achou: `Repositorio.criarGasto(diaId, título, valor, categoria, criadoEm = agora)`
    (soma no total da viagem, `pending`, pede sync) → `Gravado`.
