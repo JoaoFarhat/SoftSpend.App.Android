@@ -2,7 +2,7 @@ package br.com.softspend.app.services
 
 import android.util.Log
 import br.com.softspend.app.models.Categoria
-import br.com.softspend.app.models.Viagem
+import br.com.softspend.app.models.Gasto
 import br.com.softspend.app.tema.formatarBRL
 import java.math.BigDecimal
 import java.time.Instant
@@ -82,11 +82,12 @@ object RegistroRapido {
         val titulo = TituloDoGasto.formatar(estabelecimento)
         val categoria = InterpretadorComprovante.inferirCategoria(listOf(estabelecimento)) ?: Categoria.OUTROS
 
-        val viagens = repositorio.observarViagens().first()
-        if (ehDuplicata(titulo, quantia, userId, viagens, fila, agora)) return ResultadoRegistro.Duplicado
+        val limiteDaDuplicata = agora.minusSeconds(JANELA_DUPLICATA_SEGUNDOS)
+        val gastosDaJanela = repositorio.gastosCriadosDepois(limiteDaDuplicata)
+        if (ehDuplicata(titulo, quantia, userId, gastosDaJanela, fila, limiteDaDuplicata)) return ResultadoRegistro.Duplicado
 
         val hoje = DiaDoCalendario.diaDoInstante(agora, fuso)
-        val destino = ViagemDoDia.viagemEDia(hoje, viagens, fuso)
+        val destino = repositorio.destinoNoDia(hoje, fuso)
         if (destino != null) {
             repositorio.criarGasto(
                 diaId = destino.dia.id,
@@ -135,24 +136,23 @@ object RegistroRapido {
 
     /**
      * Já existe gasto vivo do usuário **ou item da fila** com o mesmo valor e o
-     * mesmo título, criado há menos de [JANELA_DUPLICATA_SEGUNDOS]. As
-     * [viagens] já vêm só do usuário e só com gastos vivos (o repositório
-     * filtra `userId` e `deletadoEm`).
+     * mesmo título, criado depois de [limite]. Os [gastos] já vêm só do
+     * usuário, vivos e dentro da janela (o repositório filtra `userId`,
+     * `deletadoEm` e `criadoEm` no SQLite); a conferência do instante aqui é
+     * só cinto e suspensório para um repositório de teste menos fiel.
      */
     private fun ehDuplicata(
         titulo: String,
         valor: BigDecimal,
         userId: String,
-        viagens: List<Viagem>,
+        gastos: List<Gasto>,
         fila: ComprasAguardandoViagem,
-        agora: Instant,
+        limite: Instant,
     ): Boolean {
-        val limite = agora.minusSeconds(JANELA_DUPLICATA_SEGUNDOS)
         val alvo = normalizarTitulo(titulo)
-        val bateGasto = viagens.asSequence()
-            .flatMap { it.dias.asSequence() }
-            .flatMap { it.gastos.asSequence() }
-            .any { it.criadoEm.isAfter(limite) && it.valor.compareTo(valor) == 0 && normalizarTitulo(it.titulo) == alvo }
+        val bateGasto = gastos.any {
+            it.criadoEm.isAfter(limite) && it.valor.compareTo(valor) == 0 && normalizarTitulo(it.titulo) == alvo
+        }
         if (bateGasto) return true
         return fila.ler(userId).any {
             it.recebidaEm.isAfter(limite) && it.valor.compareTo(valor) == 0 && normalizarTitulo(it.estabelecimento) == alvo

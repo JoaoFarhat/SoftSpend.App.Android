@@ -28,7 +28,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -181,18 +180,21 @@ class InicioViewModel(
 
     /**
      * O "Ver" do aviso: abre a folha já com o destino de cada compra — o
-     * `viagemEDia` lê as viagens do **banco** (§10.2), não do estado da tela,
-     * que pode ainda não ter carregado.
+     * `destinoNoDia` lê o **banco** (§10.2), não o estado da tela, que pode
+     * ainda não ter carregado.
      */
     fun abrirFila() {
         viewModelScope.launch {
             try {
-                val viagens = repositorio.observarViagens().first()
                 // A data de cada compra no fuso do celular no momento de lançar (§3, item 6).
                 val fusoAgora = fuso()
-                val destinos = _estado.value.comprasFila.mapNotNull { compra ->
-                    ViagemDoDia.viagemEDia(compra.recebidaEm.comoLocalDate(fusoAgora), viagens, fusoAgora)
-                        ?.let { compra.id to it }
+                val compras = _estado.value.comprasFila
+                val datas = compras.map { it.recebidaEm.comoLocalDate(fusoAgora) }.distinct()
+                val destinosPorData = datas.mapNotNull { data ->
+                    repositorio.destinoNoDia(data, fusoAgora)?.let { data to it }
+                }.toMap()
+                val destinos = compras.mapNotNull { compra ->
+                    destinosPorData[compra.recebidaEm.comoLocalDate(fusoAgora)]?.let { compra.id to it }
                 }.toMap()
                 _estado.update { it.copy(destinosCompras = destinos, filaAberta = true) }
             } catch (e: CancellationException) {

@@ -4,6 +4,7 @@ import br.com.softspend.app.models.ComprovanteCifrado
 import br.com.softspend.app.models.DiaDao
 import br.com.softspend.app.models.DiaParaEnviar
 import br.com.softspend.app.models.DiaSoftex
+import br.com.softspend.app.models.GastoComErroDaViagem
 import br.com.softspend.app.models.GastoDao
 import br.com.softspend.app.models.GastoParaEnviar
 import br.com.softspend.app.models.GastosDia
@@ -139,6 +140,9 @@ internal class GastoDaoContador(private val base: GastoDao) : GastoDao() {
         chamadas += "observar"
         return base.observar(id, userId)
     }
+
+    override suspend fun listarCriadosDepois(userId: String, limite: Instant): List<GastoComErroDaViagem> =
+        contando("listarCriadosDepois") { base.listarCriadosDepois(userId, limite) }
 
     override suspend fun listarPorBackendId(backendId: Long, userId: String): List<GastosDia> =
         contando("listarPorBackendId") { base.listarPorBackendId(backendId, userId) }

@@ -5,6 +5,7 @@ import br.com.softspend.app.models.CicloSoftex
 import br.com.softspend.app.models.DiaSoftex
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.UserDTO
+import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.network.FakeListasAPI
 import java.io.File
 import java.math.BigDecimal
@@ -14,6 +15,7 @@ import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -90,6 +92,18 @@ class RegistroRapidoTest {
 
     private fun dec(texto: String) = BigDecimal(texto)
 
+    /** Conta qualquer chamada ao caminho antigo, que montaria o histórico inteiro. */
+    private class RepositorioContandoViagens(
+        private val base: Repositorio,
+    ) : Repositorio by base {
+        var chamadasObservarViagens = 0
+
+        override fun observarViagens(): Flow<List<Viagem>> {
+            chamadasObservarViagens++
+            return base.observarViagens()
+        }
+    }
+
     // endregion
 
     // region Gravação
@@ -139,6 +153,44 @@ class RegistroRapidoTest {
         assertEquals(1, s.gastos().size)
         registrar("50,00", "Outro lugar")
         assertEquals(2, s.gastos().size)
+    }
+
+    /**
+     * Histórico grande, registro frio: a compra cai no dia de hoje e a segunda
+     * igual é recusada sem passar pelo `observarViagens` — as 50 viagens não
+     * são montadas e a duplicata não percorre os 2.000 gastos em memória. Os
+     * 5 s são de relógio de parede e medem só os dois registros (a semente fica fora).
+     */
+    @Test fun com50ViagensE2000GastosGravaNoDiaCertoEBarraDuplicataSemObservarViagens() = runTest {
+        val atual = s.inserirCiclo(titulo = "Atual")
+        val diaAtual = s.inserirDia(atual.id, data = hoje)
+        val diasDas50 = mutableListOf(diaAtual)
+        for (i in 1 until 50) {
+            val antiga = s.inserirCiclo(titulo = "Antiga $i")
+            diasDas50 += s.inserirDia(antiga.id, data = hoje.minusDays((i + 1).toLong()))
+        }
+        for (dia in diasDas50) repeat(40) { s.inserirGasto(dia.id) }
+        assertEquals(2_000, s.gastos().size)
+
+        val contado = RepositorioContandoViagens(repo)
+        val inicio = System.nanoTime()
+        val primeiro = RegistroRapido.registrar(
+            valor = "12,34", estabelecimento = "Padaria", usuario = usuario, fila = fila,
+            repositorio = contado, semEspaco = { false }, agora = agora, fuso = fuso,
+        )
+        val segundo = RegistroRapido.registrar(
+            valor = "12,34", estabelecimento = "Padaria", usuario = usuario, fila = fila,
+            repositorio = contado, semEspaco = { false }, agora = agora, fuso = fuso,
+        )
+        val milissegundos = (System.nanoTime() - inicio) / 1_000_000
+
+        assertTrue(primeiro is ResultadoRegistro.Gravado)
+        assertEquals(ResultadoRegistro.Duplicado, segundo)
+        assertEquals(0, contado.chamadasObservarViagens)
+        val gastosDoDia = s.banco.gastoDao().listarDoDia(diaAtual.id, userId).filter { it.deletadoEm == null }
+        assertEquals(41, gastosDoDia.size)
+        assertTrue(gastosDoDia.any { it.titulo == "Padaria" && it.criadoEm == agora })
+        assertTrue("dois registros levaram ${milissegundos}ms", milissegundos < 5_000)
     }
 
     @Test fun categoriaSugerida() = runTest {

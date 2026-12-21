@@ -27,7 +27,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -430,9 +429,7 @@ class DetalheGastoViewModel(
     private suspend fun destinoDeCopia(item: GastoComViagem): ViagemDoDia.Destino? {
         val hoje = relogio.hoje.value
         diasValidos(item.viagem).firstOrNull { it.data == hoje }?.let { return ViagemDoDia.Destino(item.viagem, it) }
-        val fuso = relogio.fusoAgora()
-        val viagens = repositorio.observarViagens().first()
-        return ViagemDoDia.viagemEDia(hoje, viagens, fuso)
+        return repositorio.destinoNoDia(hoje, relogio.fusoAgora())
     }
 
     /** A tela já navegou para a rota desta emissão: limpa para não navegar de novo na recomposição. */

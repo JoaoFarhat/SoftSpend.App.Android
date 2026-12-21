@@ -2,6 +2,7 @@ package br.com.softspend.app.services
 
 import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.EstadoDaLeitura
+import br.com.softspend.app.models.Gasto
 import br.com.softspend.app.models.GastoComViagem
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.Viagem
@@ -9,6 +10,7 @@ import br.com.softspend.app.models.cicloDoInicio
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,6 +53,16 @@ internal class FakeRepositorioViagens : Repositorio {
                 v.dias.firstNotNullOfOrNull { d -> d.gastos.firstOrNull { it.id == gastoId }?.let { GastoComViagem(it, d, v) } }
             }
         }
+
+    var chamadasDestinoNoDia = 0
+    override suspend fun destinoNoDia(data: LocalDate, fuso: ZoneId): ViagemDoDia.Destino? {
+        chamadasDestinoNoDia++
+        erroNaLeitura?.let { erroNaLeitura = null; throw it }
+        return ViagemDoDia.viagemEDia(data, viagens.value, fuso)
+    }
+
+    override suspend fun gastosCriadosDepois(limite: Instant): List<Gasto> =
+        viagens.value.flatMap { it.dias }.flatMap { it.gastos }.filter { it.criadoEm.isAfter(limite) }
 
     var erroNaProximaAtualizacao: Exception? = null
 
