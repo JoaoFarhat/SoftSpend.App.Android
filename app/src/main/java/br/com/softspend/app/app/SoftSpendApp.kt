@@ -200,7 +200,16 @@ class SoftSpendApp : Application() {
     }
 
     /** O "hoje" do app (docs/telas-android.md §2.2): único, lido por todos os ViewModels. */
-    val relogio: RelogioDoDia by lazy { RelogioDoDia(fuso = ::fusoDoCelular) }
+    val relogio: RelogioDoDia by lazy {
+        RelogioDoDia(
+            fuso = ::fusoDoCelular,
+            // Trocar de fuso sem virar a data não emite no `hoje`; a hora local
+            // do lembrete mudou mesmo assim, então ele replaneja relendo o banco.
+            aoTrocarFuso = {
+                escopoDoApp.launch { lembreteFimDoDia.replanejarAgora() }
+            },
+        )
+    }
 
     /** A fábrica manual das dependências das telas (docs/telas-android.md §4). */
     val container: ContainerDoApp by lazy {
