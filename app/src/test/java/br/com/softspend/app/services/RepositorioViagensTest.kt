@@ -727,6 +727,101 @@ class RepositorioViagensTest {
 
     // endregion
 
+    // region Resposta atrasada: o GET saiu antes de uma edição que já subiu
+
+    /** Viagem de 1 dia e 1 gasto já enviada ao servidor falso do envio; devolve os três como ficaram. */
+    private suspend fun viagemEnviada(): Triple<CicloSoftex, DiaSoftex, GastosDia> {
+        val ciclo = c.s.criarViagem(qtdDias = 1, gastosPorDia = 1)
+        c.s.sync()
+        return Triple(checkNotNull(c.s.ciclo(ciclo.id)), c.s.dias().single(), c.s.gastos().single())
+    }
+
+    /** O que o `GET /dias` respondeu antes da edição: o gasto como "A", o dia com saldo 100. */
+    private fun respostaVelhaDosDias(ciclo: CicloSoftex, dia: DiaSoftex, gasto: GastosDia) {
+        c.api.diasPorCiclo = mapOf(
+            ciclo.backendId!! to listOf(
+                listOf(
+                    diaResp(
+                        dia.backendId!!, clientId = dia.clientId, data = dia.data, saldo = "100",
+                        gastos = listOf(gastoResp(gasto.backendId, clientId = gasto.clientId, valor = "10", titulo = "A")),
+                    ),
+                ),
+            ),
+        )
+    }
+
+    @Test fun respostaAtrasadaNaoSobrescreveGastoEditadoQueJaSubiu() = runTest {
+        c = Cenario()
+        val (ciclo, dia, gasto) = viagemEnviada()
+        respostaVelhaDosDias(ciclo, dia, gasto)
+        // Durante o GET: a pessoa edita o gasto para "B" e o envio termina o PUT.
+        c.api.duranteDias = {
+            c.repo.editarGasto(gasto.id, dia.id, "B", BigDecimal("10"), Categoria.ALIMENTACAO)
+            c.s.sync()
+            assertEquals(SyncStatus.SYNCED, c.s.gasto(gasto.id)!!.syncStatus)
+        }
+
+        c.repo.abrirViagem(ciclo.id)
+
+        val depois = c.s.gasto(gasto.id)!!
+        assertEquals("B", depois.titulo)
+        assertEquals(SyncStatus.SYNCED, depois.syncStatus)
+        assertEquals("B", c.s.api.gastos.single().titulo) // aparelho e servidor iguais
+    }
+
+    @Test fun respostaAtrasadaNaoSobrescreveDiaEditadoQueJaSubiu() = runTest {
+        c = Cenario()
+        val (ciclo, dia, gasto) = viagemEnviada()
+        respostaVelhaDosDias(ciclo, dia, gasto)
+        c.api.duranteDias = {
+            c.s.editarDia(dia.id) { it.copy(saldo = BigDecimal("77")) }
+            c.s.sync()
+            assertEquals(SyncStatus.SYNCED, c.s.dia(dia.id)!!.syncStatus)
+        }
+
+        c.repo.abrirViagem(ciclo.id)
+
+        val depois = c.s.dia(dia.id)!!
+        assertValor("77", depois.saldo)
+        assertEquals(SyncStatus.SYNCED, depois.syncStatus)
+        // O gasto, que não mudou no meio, recebe a resposta como sempre.
+        assertEquals("A", c.s.gasto(gasto.id)!!.titulo)
+    }
+
+    @Test fun respostaAtrasadaNaoSobrescreveViagemEditadaQueJaSubiu() = runTest {
+        c = Cenario()
+        val (ciclo, _, _) = viagemEnviada()
+        c.api.paginasDeResumo = listOf(listOf(cicloResp(ciclo.backendId!!, clientId = ciclo.clientId, titulo = "A")))
+        c.api.duranteResumo = {
+            c.s.editarCiclo(ciclo.id) { it.copy(titulo = "B") }
+            c.s.sync()
+            assertEquals(SyncStatus.SYNCED, c.s.ciclo(ciclo.id)!!.syncStatus)
+        }
+
+        c.repo.atualizar()
+
+        val depois = c.s.ciclo(ciclo.id)!!
+        assertEquals("B", depois.titulo)
+        assertEquals(SyncStatus.SYNCED, depois.syncStatus)
+        assertEquals("B", c.s.api.ciclos.single().titulo)
+    }
+
+    @Test fun semEdicaoNoMeioARespostaDaRedeGravaComoSempre() = runTest {
+        c = Cenario()
+        val (ciclo, dia, gasto) = viagemEnviada()
+        respostaVelhaDosDias(ciclo, dia, gasto)
+        c.api.paginasDeResumo = listOf(listOf(cicloResp(ciclo.backendId!!, clientId = ciclo.clientId, titulo = "A")))
+
+        c.repo.atualizar()
+        c.repo.abrirViagem(ciclo.id)
+
+        assertEquals("A", c.s.ciclo(ciclo.id)!!.titulo)
+        assertValor("100", c.s.dia(dia.id)!!.saldo)
+        assertEquals("A", c.s.gasto(gasto.id)!!.titulo)
+    }
+
+    // endregion
+
     // region §8.13: totais e escritas locais
 
     @Test fun gastoTotalDoServidorEntraSemAlteracaoLocalNaViagem() = runTest {
