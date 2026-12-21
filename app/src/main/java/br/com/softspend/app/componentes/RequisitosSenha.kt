@@ -35,6 +35,7 @@ fun RequisitosSenha(regra: RegraSenha, modifier: Modifier = Modifier) {
         Requisito("Uma letra minúscula", atende = regra.temMinuscula)
         Requisito("Um número", atende = regra.temNumero)
         Requisito("Um caractere especial (!@#$...)", atende = regra.temEspecial)
+        Requisito("No máximo 128 caracteres", atende = regra.cabeNoMaximo)
     }
 }
 

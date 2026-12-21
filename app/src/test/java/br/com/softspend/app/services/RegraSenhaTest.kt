@@ -17,6 +17,18 @@ class RegraSenhaTest {
         assertFalse(RegraSenha("A#1" + "a".repeat(126)).valida)  // > 128
     }
 
+    @Test fun senhaCom129CaracteresSoFalhaNoMaximo() {
+        val regra = RegraSenha("Aa1!" + "a".repeat(125))
+
+        assertTrue(regra.temMinimo)
+        assertTrue(regra.temMaiuscula)
+        assertTrue(regra.temMinuscula)
+        assertTrue(regra.temNumero)
+        assertTrue(regra.temEspecial)
+        assertFalse(regra.cabeNoMaximo)
+        assertFalse(regra.valida)
+    }
+
     @Test fun cadaRequisitoMarcaSo() {
         val boa = RegraSenha("Senha#2026")
         assertTrue(boa.temMinimo && boa.cabeNoMaximo && boa.temMaiuscula)
