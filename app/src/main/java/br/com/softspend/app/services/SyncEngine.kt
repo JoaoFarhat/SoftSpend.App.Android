@@ -321,6 +321,11 @@ class SyncEngine(
                 ?: registrar("$etapa: dia não existe mais no aparelho")
         }
 
+        /** 404 no PUT da viagem: ela foi apagada em outro aparelho; a cascata leva os dias e os gastos. */
+        private suspend fun descartarCiclo(id: UUID, etapa: String) = gravar(etapa) {
+            if (cicloDao.apagar(id, userId) == 0) registrar("$etapa: viagem não existe mais no aparelho")
+        }
+
         /** 404 no POST/PUT do gasto: o dia (ou o próprio gasto) foi apagado em outro aparelho. */
         private suspend fun descartarGasto(id: UUID, etapa: String) = gravar(etapa) {
             gastoDao.buscar(id, userId)?.let { descartarNaTransacao(it) }
@@ -455,6 +460,11 @@ class SyncEngine(
                         gravarCiclo(ciclo.id, "sincronizarEdicaoCiclo-limite") {
                             it.com(EstadoSync.aguardandoLimite(it.estadoSync, agora))
                         }
+                        return
+                    }
+                    if (classificar(erro) == ClasseDoErro.NaoEncontrado) {
+                        // A viagem foi apagada em outro aparelho: sai do aparelho com os dias e os gastos, sem outra requisição.
+                        descartarCiclo(ciclo.id, "sincronizarEdicaoCiclo-404")
                         return
                     }
                     gravarCiclo(ciclo.id, "sincronizarEdicaoCiclo-catch") { it.com(falha(it.estadoSync, mensagem(erro))) }

@@ -262,9 +262,10 @@ Filho de pai apagado (`deletadoEm != null`) **não é enviado e não conta como 
 
 ### 4.5 Apagado em outro aparelho (decisão do usuário, 12/11: descartar)
 
-404 (com `request_id`) no `postDiasLote`, no `postGasto` ou no `putGasto`: o item é **apagado do aparelho**, sem outra requisição
-e sem mover para outro dia. Isso desconta do `gastoTotal` da viagem: o valor do gasto (só se o gasto **não** tinha `deletadoEm`,
-que já saiu do total), ou a soma dos gastos vivos do dia (os já apagados já tinham saído). No início de todo `sync`,
+404 (com `request_id`) no `putCiclo`, no `postDiasLote`, no `postGasto` ou no `putGasto`: o item é **apagado do aparelho**, sem
+outra requisição e sem mover para outro dia. Na viagem, a cascata leva os dias e os gastos (não há total a acertar). No dia ou no
+gasto, isso desconta do `gastoTotal` da viagem: o valor do gasto (só se o gasto **não** tinha `deletadoEm`, que já saiu do total),
+ou a soma dos gastos vivos do dia (os já apagados já tinham saído). No início de todo `sync`,
 `descartarAntigosApagadosEmOutroAparelho` descarta (gastos primeiro, salvando, depois dias) o que ficou marcado com o texto antigo.
 
 ### 4.6 Sem `backendId` e apagado (T7)
@@ -431,9 +432,9 @@ forma equivalente. **Cada caso abaixo é obrigatório**; o Devin pode acrescenta
 - apagar viagem não sobe filhos pendentes e `contarPendentes == 0` (`apagarCicloNaoSobeFilhosPendentes`); gasto pendente em dia apagado não sobe (`gastoPendenteEmDiaApagadoNaoSobe`).
 
 ### 8.6 404, 429 e 403 (`FalhaFinal404Tests`, `LimitePorMinutoTests`, `AssinaturaSyncTests`)
-- POST/PUT de gasto com 404 descarta o gasto e desconta do total (`postGasto404DescartaGasto`, `putGasto404DescartaGasto`); editar durante o envio com 404 descarta uma vez só (`editarDuranteOEnvio404DescartaUmaVezSo`); POST de dia com 404 descarta dia e gastos (`postDia404DescartaDiaEGastos`);
+- PUT de viagem com 404 descarta viagem, dias e gastos (`putCiclo404DescartaViagemDiasEGastos`); POST/PUT de gasto com 404 descarta o gasto e desconta do total (`postGasto404DescartaGasto`, `putGasto404DescartaGasto`); editar durante o envio com 404 descarta uma vez só (`editarDuranteOEnvio404DescartaUmaVezSo`); POST de dia com 404 descarta dia e gastos (`postDia404DescartaDiaEGastos`);
 - itens antigos com o texto de "apagado em outro aparelho" são descartados no começo do `sync` (`itensAntigosComFalhaFinalSaoDescartados`);
-- 500 segue com backoff (`erro500SegueComBackoff`); rota inexistente (404 sem `request_id`) não descarta nem apaga (`postGastoRotaInexistenteNaoDescarta`, `postDiasLoteRotaInexistenteNaoDescarta`, `deleteGastoRotaInexistenteNaoApaga`);
+- 500 segue com backoff (`erro500SegueComBackoff`); rota inexistente (404 sem `request_id`) não descarta nem apaga (`putCicloRotaInexistenteNaoDescarta`, `postGastoRotaInexistenteNaoDescarta`, `postDiasLoteRotaInexistenteNaoDescarta`, `deleteGastoRotaInexistenteNaoApaga`);
 - 429 por minuto: gasto fica `pending` sem erro (`gastoRecusadoFicaPendingSemErro`); depois de 1 minuto sobe tudo (`depoisDeUmMinutoSobeTudo`); antes de 1 minuto não tenta (`antesDeUmMinutoNaoTentaDeNovo`); freia todas as etapas mesmo com `forcar` (`limiteNaViagemParaTodasAsEtapasMesmoForcado`); `daily_ai_limit`, 429 de outro tipo e 500 continuam falha (`limiteDiarioIAContinuaFalha`, `nsErrorComStatusCode429ContinuaFalha`, `erroQuinhentosContinuaFalha`); o mesmo para edição de viagem, exclusão e recuperação de id (`edicaoDaViagemRecusadaFicaPendingSemErro`, `exclusaoRecusadaFicaPendingSemErro`, `recuperacaoDeIdRecusadaFicaPendingSemErro`); comprovante (`comprovanteRecusadoFicaPendingSemErro`) vai para a fase 5;
 - 403 `subscription_required`: viagem nova fica `pending` sem backoff (`viagemNovaCom403FicaPendenteSemBackoff`); dias e gastos dela não sobem (`diasEGastosDaViagemBloqueadaNaoSaoEnviados`); um só `postCiclo` por `sync` (`soUmPostCicloPorSync`); não reenvia nas passadas seguintes (`viagemBloqueadaNaoReenviaNasPassadasSeguintes`); depois da compra tudo sobe na mesma chamada (`depoisDaCompraTudoSobeNaMesmaChamada`); outro 403 vai para falha com backoff (`outro403VaiParaFalhaComBackoff`); não renova token nem desloga (`assinaturaNaoRenovaTokenNemDesloga`); apagar viagem bloqueada não faz requisição (`apagarViagemBloqueadaNaoFazRequisicao`); o marcador tira do "talvez no servidor" (`marcadorTiraDoTalvezNoServidorMesmoComTentativas`); recuperação de id com 403 conta como "não existe" (`recuperacaoDoIdCom403ContaComoNaoExiste`); edição de viagem existente segue normal (`edicaoDeViagemExistenteSegueNormal`); o gasto da viagem bloqueada mostra "assinatura necessária" (`gastoDaViagemBloqueadaMostraAssinaturaNecessaria`).
 
