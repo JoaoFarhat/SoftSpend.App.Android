@@ -103,7 +103,10 @@ interface FilaDeComprasAguardandoViagem {
      */
     fun contem(id: UUID): Boolean
 
-    /** Tira o item da fila e devolve se saiu de verdade. */
+    /** Guarda a compra e lança quando a gravação falha. */
+    fun adicionar(compra: CompraAguardandoViagem)
+
+    /** Tira o item da fila e devolve se ele existia e saiu de verdade. */
     fun remover(id: UUID): Boolean
 }
 
@@ -164,7 +167,7 @@ class ComprasAguardandoViagem(
     /** Guarda a compra e **lança** quando a gravação falha — quem chama (a
      *  fase 6) responde "lance no app" em vez de "guardado" com a compra
      *  perdida. */
-    fun adicionar(compra: CompraAguardandoViagem) {
+    override fun adicionar(compra: CompraAguardandoViagem) {
         synchronized(trava) {
             val lista = todasTrancado().toMutableList()
             lista.add(compra)
@@ -181,12 +184,13 @@ class ComprasAguardandoViagem(
     }
 
     /**
-     * Tira o item da fila e devolve se saiu de verdade do arquivo. Falha na
-     * leitura ou na gravação devolve `false` (e sai no log) e deixa o item —
-     * o usuário pode tentar de novo; nunca some compra sem querer (nem grava
-     * uma lista "vazia" por cima de um arquivo ilegível). Quem precisa saber
-     * se a compra ficou para trás (o `lancar`, o `apagarDadosLocais`) olha o
-     * retorno; quem só descarta ignora.
+     * Tira o item da fila e devolve se ele existia e saiu de verdade do
+     * arquivo. Id ausente, falha na leitura ou na gravação devolvem `false`
+     * (a falha sai no log) e nada é regravado — o usuário pode tentar de
+     * novo; nunca some compra sem querer (nem grava uma lista "vazia" por
+     * cima de um arquivo ilegível). Quem precisa saber se a compra ficou
+     * para trás (o `lancar`, o `apagarDadosLocais`) olha o retorno; quem só
+     * descarta ignora.
      */
     override fun remover(id: UUID): Boolean = synchronized(trava) {
         val lista = try {
@@ -196,6 +200,7 @@ class ComprasAguardandoViagem(
             return@synchronized false
         }
         val restantes = lista.filterNot { it.id == id }
+        if (restantes.size == lista.size) return@synchronized false
         try {
             gravar(restantes)
             true

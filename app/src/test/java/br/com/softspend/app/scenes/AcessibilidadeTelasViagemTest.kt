@@ -120,6 +120,7 @@ class AcessibilidadeTelasViagemTest {
         private val itens = compras.toMutableList()
         override fun ler(userId: String): List<CompraAguardandoViagem> = itens.filter { it.userId == userId }
         override fun contem(id: UUID): Boolean = itens.any { it.id == id }
+        override fun adicionar(compra: CompraAguardandoViagem) { itens += compra }
         override fun remover(id: UUID): Boolean = itens.removeAll { it.id == id }
     }
 

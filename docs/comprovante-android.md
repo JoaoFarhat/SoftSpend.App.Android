@@ -532,7 +532,8 @@ estabelecimento: String, cartao: String?, categoria: Categoria, recebidaEm: Inst
   regravar apagaria a fila inteira);
 - teto de **50 por usuário** (passou, sai a mais antiga); nunca sai por tempo; tudo filtra por `userId` (itens de outro usuário
   ficam intocados e escondidos); `contem(id)`, `remover(id)` e `removerTodos(userId)` (usado pelo `apagarDadosLocais`) — os
-  dois últimos devolvem se a remoção gravou de verdade (`false` na falha de leitura/gravação);
+  dois últimos devolvem se a remoção gravou de verdade (`false` na falha de leitura/gravação; `remover` também devolve
+  `false` quando o id já não está na fila);
 - `adicionar` **lança** quando não consegue gravar (quem chama, a fase 6, responde "lance no app" em vez de "guardado").
 
 ### 10.2 `TituloDoGasto` e a viagem do dia (`services/TituloDoGasto.kt`, `services/ViagemDoDia.kt`)
@@ -557,12 +558,12 @@ estabelecimento: String, cartao: String?, categoria: Categoria, recebidaEm: Inst
   A folha fecha sozinha quando a última sai.
 - **"Lançar"** (`lancar(compra, dia)`): recusa **antes de gravar e sem tirar da fila** se o banco abriu só em memória por
   falta de espaço (`Abertura.semEspacoNoDisco`: "Sem espaço no celular; libere espaço e lance de novo."); confere que o `id`
-  **ainda está na fila** (a lista da folha é uma cópia: um toque duplo não lança duas vezes; vira no-op); grava o gasto pelo
-  `RepositorioViagens` com `criadoEm = recebidaEm` (a data em que a compra aconteceu, não a de hoje), título
-  `TituloDoGasto.formatar`, soma no total da viagem, `pending`; **só depois de gravar** tira da fila (se a gravação falha, o
-  item fica); um "Lançar" em voo na mesma compra faz o 2º toque virar no-op silencioso; a fila não gravando a remoção, avisa
-  "O gasto foi lançado, mas a compra continua na lista; descarte-a." (`CompraPresaNaFila`) e um "Lançar" depois dessa falha
-  repete o aviso sem criar outro gasto (o `id` fica marcado só nesse caso); pede `sync(forcar = true)`.
+  **ainda está na fila** (a lista da folha é uma cópia: um toque depois de lançado vira no-op); tira a compra da fila
+  **antes de gravar** — não regravando a remoção, nenhum gasto nasce e a tela avisa "Não foi possível lançar esta compra
+  agora. Tente de novo." (`FilaNaoGravou`); grava o gasto pelo `RepositorioViagens` com `criadoEm = recebidaEm` (a data em
+  que a compra aconteceu, não a de hoje), título `TituloDoGasto.formatar`, soma no total da viagem, `pending`; se essa
+  gravação falha, a compra volta à fila; um "Lançar" em voo na mesma compra faz o 2º toque virar no-op silencioso; pede
+  `sync(forcar = true)`.
 - A fase 5 **não** cria a fila de produção sozinha: nenhum caminho da fase 5 chama `adicionar`. Os testes e uma tela de
   teste de UI povoam a fila direto.
 

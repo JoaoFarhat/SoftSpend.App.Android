@@ -105,6 +105,10 @@ class InicioViewTest {
 
         override fun contem(id: UUID): Boolean = synchronized(trava) { compras.any { it.id == id } }
 
+        override fun adicionar(compra: CompraAguardandoViagem) {
+            synchronized(trava) { compras += compra }
+        }
+
         override fun remover(id: UUID): Boolean = false
     }
 
@@ -353,6 +357,25 @@ class InicioViewTest {
         // Sem viagem naquela data (a repo falso não tem viagem em 14/11).
         regra.onNodeWithText("Crie a viagem desta data para lançar").performScrollTo().assertIsDisplayed()
         regra.onNodeWithText("Descartar").assertIsDisplayed()
+    }
+
+    @Test fun lancarSemConseguirTirarDaFilaMostraErroSemGasto() {
+        val repo = FakeRepositorioViagens()
+        repo.viagens.value = listOf(
+            viagemDeTeste(ida = LocalDate.of(2026, 11, 13), volta = LocalDate.of(2026, 11, 15)),
+        )
+        val fila = FilaRecusandoRemocao(listOf(compra()))
+        desenhar(vm(repo, 5, fila = fila, usuarioId = { "u1" }))
+
+        esperarTexto("1 compra esperando uma viagem")
+        regra.onNodeWithText("Ver").performClick()
+        esperarTexto("Lançar em Cuiabá, MT · 14/11")
+        regra.onNodeWithText("Lançar em Cuiabá, MT · 14/11").performScrollTo().performClick()
+
+        esperarTexto("Não foi possível lançar esta compra agora. Tente de novo.")
+        regra.onNodeWithText("Não foi possível lançar esta compra agora. Tente de novo.").assertIsDisplayed()
+        regra.onNodeWithText("Compras sem viagem").assertIsDisplayed()
+        assertTrue(repo.gastosGravados.isEmpty())
     }
 
     @Test fun descartarSemConseguirRemoverMostraErroComAFolhaAberta() {

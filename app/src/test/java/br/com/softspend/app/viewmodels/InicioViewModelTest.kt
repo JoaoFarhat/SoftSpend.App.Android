@@ -130,12 +130,16 @@ class InicioViewModelTest {
             return synchronized(trava) { compras.any { it.id == id } }
         }
 
+        override fun adicionar(compra: CompraAguardandoViagem) {
+            registrar("adicionar")
+            synchronized(trava) { compras += compra }
+        }
+
         override fun remover(id: UUID): Boolean {
             registrar("remover")
             erroAoRemover?.let { throw it }
             if (!resultadoDaRemocao) return false
-            synchronized(trava) { compras.removeAll { item -> item.id == id } }
-            return true
+            return synchronized(trava) { compras.removeAll { item -> item.id == id } }
         }
 
         fun quantas(metodo: String): Int = synchronized(chamadas) { chamadas.count { it.metodo == metodo } }
@@ -623,6 +627,48 @@ class InicioViewModelTest {
         assertEquals(gastosAntes, repo.gastosGravados.size)
         assertEquals(0, fila.quantas("remover"))
         assertEquals(listOf(compra), estado.comprasFila)
+    }
+
+    /** A fila não regravou a remoção: o gasto não nasce e a tela avisa. */
+    @Test fun lancarSemConseguirTirarDaFilaMostraErroSemGravar() {
+        val compra = compraDaFila()
+        val viagem = viagemDeTeste(ida = dia(1), volta = dia(10))
+        repo.viagens.value = listOf(viagem)
+        val gastosAntes = repo.gastosGravados.size
+        val fila = FilaFalsa(listOf(compra)).apply { resultadoDaRemocao = false }
+        val vm = vmComFilaFalsa(fila, dispatcher)
+        vm.abrirFila()
+        scheduler.advanceUntilIdle()
+        assertTrue(compra.id in vm.estado.value.destinosCompras)
+
+        vm.lancar(compra)
+        scheduler.advanceUntilIdle()
+
+        val estado = vm.estado.value
+        assertEquals("Não foi possível lançar esta compra agora. Tente de novo.", estado.erro?.mensagem)
+        assertEquals(gastosAntes, repo.gastosGravados.size)
+        assertEquals(1, fila.quantas("remover"))
+        assertEquals(listOf(compra), estado.comprasFila)
+    }
+
+    /** A gravação falhou depois da remoção: a compra volta à fila que a tela relê. */
+    @Test fun lancarComGravacaoFalhandoDevolveACompraParaAFila() {
+        val compra = compraDaFila()
+        val viagem = viagemDeTeste(ida = dia(1), volta = dia(10))
+        repo.viagens.value = listOf(viagem)
+        repo.erroNaProximaEscrita = IOException("falha ao gravar")
+        val fila = FilaFalsa(listOf(compra))
+        val vm = vmComFilaFalsa(fila, dispatcher)
+        vm.abrirFila()
+        scheduler.advanceUntilIdle()
+        assertTrue(compra.id in vm.estado.value.destinosCompras)
+
+        vm.lancar(compra)
+        scheduler.advanceUntilIdle()
+
+        assertEquals(0, repo.gastosGravados.size)
+        assertEquals(1, fila.quantas("adicionar"))
+        assertEquals(listOf(compra), vm.estado.value.comprasFila)
     }
 
     @Test fun tocarNaMesmaBarraEsconde() {
