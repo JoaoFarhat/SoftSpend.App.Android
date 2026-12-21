@@ -25,7 +25,10 @@ object Biometria {
      * desconhecido) contam como "tem": o pedido decide.
      */
     fun celularTemTrava(contexto: Context): Boolean =
-        when (BiometricManager.from(contexto).canAuthenticate(AUTENTICADORES)) {
+        temTravaPelaResposta(BiometricManager.from(contexto).canAuthenticate(AUTENTICADORES))
+
+    fun temTravaPelaResposta(codigo: Int): Boolean =
+        when (codigo) {
             BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED,
             BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE,
             BiometricManager.BIOMETRIC_ERROR_UNSUPPORTED,
