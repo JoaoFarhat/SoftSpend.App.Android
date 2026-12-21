@@ -51,7 +51,7 @@ import kotlinx.coroutines.withContext
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class PainelHojeAtualizador(
     private val usuario: Flow<String?>,
-    private val viagemDoInicio: (String) -> Flow<Viagem?>,
+    private val viagensDoPainel: (String) -> Flow<ViagensDoPainel>,
     private val hoje: Flow<LocalDate>,
     private val arquivo: File,
     private val avisador: AvisadorDoWidget,
@@ -70,7 +70,7 @@ class PainelHojeAtualizador(
 ) {
     private sealed interface Pedido {
         data object Apagar : Pedido
-        class Gravar(val userId: String, val viagem: Viagem?, val hoje: LocalDate) : Pedido
+        class Gravar(val userId: String, val viagens: ViagensDoPainel, val hoje: LocalDate) : Pedido
     }
 
     /** Começa a coleta no [escopo] (o do app); cancelar o `Job` para. */
@@ -98,9 +98,9 @@ class PainelHojeAtualizador(
                     }
 
                     combine(
-                        flow<Viagem?> { emitAll(viagemDoInicio(id)) }.debounce(espera),
+                        flow<ViagensDoPainel> { emitAll(viagensDoPainel(id)) }.debounce(espera),
                         hoje.distinctUntilChanged(),
-                    ) { viagem, dia -> Pedido.Gravar(id, viagem, dia) }
+                    ) { viagens, dia -> Pedido.Gravar(id, viagens, dia) }
                         .onStart {
                             assinaturaComecouMs = agoraMs()
                             viagemChegouNestaAssinatura = false
@@ -133,10 +133,11 @@ class PainelHojeAtualizador(
                 when (pedido) {
                     Pedido.Apagar -> PainelHoje.apagar(arquivo)
                     is Pedido.Gravar -> PainelHojeApp.atualizar(
-                        viagem = pedido.viagem,
+                        viagem = pedido.viagens.atual,
                         userId = pedido.userId,
                         hoje = pedido.hoje,
                         arquivo = arquivo,
+                        proxima = pedido.viagens.proxima,
                         aindaVale = { usuarioAtual() == pedido.userId },
                     )
                 }
@@ -166,7 +167,7 @@ class PainelHojeAtualizador(
                 when (pedido) {
                     Pedido.Apagar -> aoLer(null, null)
                     is Pedido.Gravar ->
-                        if (usuarioAtual() == pedido.userId) aoLer(pedido.userId, pedido.viagem) else aoLer(null, null)
+                        if (usuarioAtual() == pedido.userId) aoLer(pedido.userId, pedido.viagens.atual) else aoLer(null, null)
                 }
             }
         } catch (e: CancellationException) {

@@ -194,6 +194,38 @@ fun cicloIdDoInicio(intervalos: List<IntervaloDeViagem>, hoje: LocalDate): UUID?
     return comIntervalo.maxByOrNull { it.third }?.first?.id
 }
 
+const val DIAS_PROXIMA_DO_PAINEL = 2
+
+/**
+ * A viagem que o painel também guarda para a virada: a primeira que passa do
+ * fim da [cicloAtualId] e começa até [DIAS_PROXIMA_DO_PAINEL] dias depois
+ * desse fim. Uma sobreposta também vale — sem ela o widget ficaria preso na
+ * viagem que acabou.
+ */
+fun cicloIdProximoDoPainel(intervalos: List<IntervaloDeViagem>, cicloAtualId: UUID?): UUID? {
+    if (cicloAtualId == null) return null
+    val comIntervalo = intervalos.mapNotNull { v -> v.intervalo?.let { Triple(v, it.first, it.second) } }
+    val atual = comIntervalo.firstOrNull { it.first.id == cicloAtualId } ?: return null
+    val fimAtual = atual.third
+    val limite = fimAtual.plusDays(DIAS_PROXIMA_DO_PAINEL.toLong())
+    val ordem = compareBy<Triple<IntervaloDeViagem, LocalDate, LocalDate>> { it.second }
+        .thenBy { it.first.criadoEm }
+        .thenBy { it.first.id }
+    return comIntervalo
+        .filter { it.first.id != cicloAtualId && it.third > fimAtual && it.second <= limite }
+        .minWithOrNull(ordem)
+        ?.first?.id
+}
+
+/** A [cicloIdProximoDoPainel] sobre viagens inteiras, para quem já tem a lista. */
+fun proximaViagemDoPainel(viagens: List<Viagem>, atual: Viagem?, fuso: ZoneId): Viagem? {
+    val id = cicloIdProximoDoPainel(
+        viagens.map { IntervaloDeViagem(it.id, it.criadoEm, intervaloViagem(it, fuso)) },
+        atual?.id,
+    )
+    return viagens.firstOrNull { it.id == id }
+}
+
 /**
  * A viagem que o início mostra: a que contém hoje (em sobreposição, a que
  * começou primeiro); senão a próxima; senão a última encerrada.

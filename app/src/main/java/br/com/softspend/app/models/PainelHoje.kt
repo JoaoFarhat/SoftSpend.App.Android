@@ -66,15 +66,8 @@ sealed interface SituacaoHoje {
     data object Encerrada : SituacaoHoje
 }
 
-/**
- * O resumo gravado (`PainelHoje` do iOS), com os mesmos campos e o `total`
- * opcional do Android. A igualdade compara o dinheiro por `compareTo` — é o
- * que decide se o [gravar] mudou alguma coisa.
- */
-data class PainelHoje(
-    /** Versão do formato guardado: o widget ignora o que não entende. */
-    val versao: Int = VERSAO,
-    val userId: String,
+/** Uma viagem no painel, sem o `userId` do arquivo — usada na vaga da próxima. */
+data class ViagemDoPainel(
     val cicloId: UUID,
     val cidade: String,
     val diaria: BigDecimal,
@@ -82,25 +75,22 @@ data class PainelHoje(
     val dias: List<DiaPainel>,
 ) {
     override fun equals(other: Any?): Boolean =
-        other is PainelHoje && versao == other.versao && userId == other.userId && cicloId == other.cicloId &&
-            cidade == other.cidade && diaria.compareTo(other.diaria) == 0 && mesmoDinheiro(total, other.total) && dias == other.dias
+        other is ViagemDoPainel && cicloId == other.cicloId && cidade == other.cidade &&
+            diaria.compareTo(other.diaria) == 0 && mesmoDinheiro(total, other.total) && dias == other.dias
 
     override fun hashCode(): Int =
-        listOf(versao, userId, cicloId, cidade, diaria.stripTrailingZeros(), total?.stripTrailingZeros() ?: 0, dias).hashCode()
+        listOf(cicloId, cidade, diaria.stripTrailingZeros(), total?.stripTrailingZeros() ?: 0, dias).hashCode()
 
-    // Nada de valor no log (regra do AGENTS.md).
-    override fun toString(): String = "PainelHoje(versao=$versao, cicloId=$cicloId, dias=${dias.size})"
+    override fun toString(): String = "ViagemDoPainel(cicloId=$cicloId, dias=${dias.size})"
 
-    /**
-     * Situação de [agora] na viagem do resumo. O dia de hoje é a data de
-     * calendário de [agora] no [fuso] (nunca o `Instant` comparado direto), a
-     * mesma regra do `DiaDoCalendario`: sem dia = sem viagem; antes do
-     * primeiro = faltam N dias; depois do último = encerrada; dia achado =
-     * `diaria - gasto`; buraco no meio = dia sem gasto, na posição de quantos
-     * dias vêm antes de hoje + 1.
-     */
-    fun situacao(agora: Instant, fuso: ZoneId): SituacaoHoje {
-        val hoje = DiaDoCalendario.diaDoInstante(agora, fuso)
+    val intervalo: Pair<LocalDate, LocalDate>?
+        get() {
+            val datas = dias.map { it.data }
+            val primeiro = datas.minOrNull() ?: return null
+            return primeiro to (datas.maxOrNull() ?: primeiro)
+        }
+
+    fun situacaoNoDia(hoje: LocalDate): SituacaoHoje {
         val ordenados = dias.sortedBy { it.data }
         val primeiro = ordenados.firstOrNull() ?: return SituacaoHoje.SemViagem
         val ultimo = ordenados.last()
@@ -121,6 +111,83 @@ data class PainelHoje(
         // Buraco no meio (dia fora da lista): hoje conta como dia sem gasto.
         val posicao = ordenados.count { it.data < hoje } + 1
         return SituacaoHoje.Durante(diaria, BigDecimal.ZERO, posicao, ordenados.size, saldoPrevisto)
+    }
+}
+
+/**
+ * O resumo gravado (`PainelHoje` do iOS), com os mesmos campos e o `total`
+ * opcional do Android. A igualdade compara o dinheiro por `compareTo` — é o
+ * que decide se o [gravar] mudou alguma coisa.
+ */
+data class PainelHoje(
+    /** Versão do formato guardado: o widget ignora o que não entende. */
+    val versao: Int = VERSAO,
+    val userId: String,
+    val cicloId: UUID,
+    val cidade: String,
+    val diaria: BigDecimal,
+    val total: BigDecimal? = null,
+    val dias: List<DiaPainel>,
+    val proxima: ViagemDoPainel? = null,
+) {
+    override fun equals(other: Any?): Boolean =
+        other is PainelHoje && versao == other.versao && userId == other.userId && cicloId == other.cicloId &&
+            cidade == other.cidade && diaria.compareTo(other.diaria) == 0 && mesmoDinheiro(total, other.total) &&
+            dias == other.dias && proxima == other.proxima
+
+    override fun hashCode(): Int =
+        listOf(
+            versao, userId, cicloId, cidade, diaria.stripTrailingZeros(),
+            total?.stripTrailingZeros() ?: 0, dias, proxima,
+        ).hashCode()
+
+    // Nada de valor no log (regra do AGENTS.md).
+    override fun toString(): String = "PainelHoje(versao=$versao, cicloId=$cicloId, dias=${dias.size})"
+
+    val atual: ViagemDoPainel
+        get() = ViagemDoPainel(cicloId, cidade, diaria, total, dias)
+
+    fun viagemDoDia(hoje: LocalDate): ViagemDoPainel {
+        val viagemAtual = atual
+        val proxima = proxima ?: return viagemAtual
+        val intervaloAtual = viagemAtual.intervalo
+        val intervaloProxima = proxima.intervalo
+
+        fun contem(intervalo: Pair<LocalDate, LocalDate>?): Boolean =
+            intervalo != null && hoje >= intervalo.first && hoje <= intervalo.second
+
+        val antesDeAtual = intervaloAtual != null && hoje < intervaloAtual.first
+        val antesDeProxima = intervaloProxima != null && hoje < intervaloProxima.first
+
+        return when {
+            contem(intervaloAtual) -> viagemAtual
+            contem(intervaloProxima) -> proxima
+            // Antes das duas, a que começa primeiro — o que o `cicloDoInicio` mostraria.
+            antesDeAtual && antesDeProxima ->
+                if (intervaloProxima!!.first < intervaloAtual!!.first) proxima else viagemAtual
+            antesDeAtual -> viagemAtual
+            antesDeProxima -> proxima
+            // Depois das duas, a próxima é sempre a última a encerrar.
+            intervaloProxima != null &&
+                (intervaloAtual == null || intervaloProxima.second >= intervaloAtual.second) -> proxima
+            else -> viagemAtual
+        }
+    }
+
+    fun viagemDoDia(agora: Instant, fuso: ZoneId): ViagemDoPainel =
+        viagemDoDia(DiaDoCalendario.diaDoInstante(agora, fuso))
+
+    /**
+     * Situação de [agora] na viagem escolhida para o dia dele. O dia de hoje
+     * é a data de calendário de [agora] no [fuso] (nunca o `Instant`
+     * comparado direto), a mesma regra do `DiaDoCalendario`: sem dia = sem
+     * viagem; antes do primeiro = faltam N dias; depois do último = encerrada;
+     * dia achado = `diaria - gasto`; buraco no meio = dia sem gasto, na
+     * posição de quantos dias vêm antes de hoje + 1.
+     */
+    fun situacao(agora: Instant, fuso: ZoneId): SituacaoHoje {
+        val hoje = DiaDoCalendario.diaDoInstante(agora, fuso)
+        return viagemDoDia(hoje).situacaoNoDia(hoje)
     }
 
     companion object {
@@ -208,6 +275,7 @@ private data class PainelHojeJson(
     val diaria: String,
     val total: String? = null,
     val dias: List<DiaPainelJson>,
+    val proxima: ViagemDoPainelJson? = null,
 ) {
     /** `null` quando a versão não é a que este app entende. Lança com campo malformado. */
     fun paraPainel(): PainelHoje? {
@@ -220,6 +288,7 @@ private data class PainelHojeJson(
             diaria = BigDecimal(diaria),
             total = total?.let { BigDecimal(it) },
             dias = dias.map { DiaPainel(LocalDate.parse(it.data), BigDecimal(it.gasto)) },
+            proxima = proxima?.paraViagem(),
         )
     }
 
@@ -232,6 +301,34 @@ private data class PainelHojeJson(
             diaria = painel.diaria.toPlainString(),
             total = painel.total?.toPlainString(),
             dias = painel.dias.map { DiaPainelJson(it.data.toString(), it.gasto.toPlainString()) },
+            proxima = painel.proxima?.let { ViagemDoPainelJson.de(it) },
+        )
+    }
+}
+
+@Serializable
+private data class ViagemDoPainelJson(
+    val cicloId: String,
+    val cidade: String,
+    val diaria: String,
+    val total: String? = null,
+    val dias: List<DiaPainelJson>,
+) {
+    fun paraViagem() = ViagemDoPainel(
+        cicloId = UUID.fromString(cicloId),
+        cidade = cidade,
+        diaria = BigDecimal(diaria),
+        total = total?.let { BigDecimal(it) },
+        dias = dias.map { DiaPainel(LocalDate.parse(it.data), BigDecimal(it.gasto)) },
+    )
+
+    companion object {
+        fun de(viagem: ViagemDoPainel) = ViagemDoPainelJson(
+            cicloId = viagem.cicloId.toString(),
+            cidade = viagem.cidade,
+            diaria = viagem.diaria.toPlainString(),
+            total = viagem.total?.toPlainString(),
+            dias = viagem.dias.map { DiaPainelJson(it.data.toString(), it.gasto.toPlainString()) },
         )
     }
 }

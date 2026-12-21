@@ -91,11 +91,14 @@ class SoftSpendHojeWidget : GlanceAppWidget() {
     /** O resumo lido, o instante e o fuso do celular na leitura: a situação de "hoje" sai dos três. */
     private class Leitura(val painel: PainelHoje?, val agora: Instant, val fuso: ZoneId, val bloqueioAtivo: Boolean) {
         val textos: TextosDoWidget
-            get() = textosDoWidgetComBloqueio(
-                painel?.situacao(agora, fuso) ?: SituacaoHoje.SemViagem,
-                painel?.cidade,
-                bloqueioAtivo,
-            )
+            get() {
+                val viagem = painel?.viagemDoDia(agora, fuso)
+                return textosDoWidgetComBloqueio(
+                    painel?.situacao(agora, fuso) ?: SituacaoHoje.SemViagem,
+                    viagem?.cidade,
+                    bloqueioAtivo,
+                )
+            }
 
         companion object {
             fun de(arquivo: File, bloqueioAtivo: Boolean) =
