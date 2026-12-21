@@ -23,7 +23,7 @@ private const val MAX_CARACTERES_VALOR = 14
  */
 fun lerValorDigitado(texto: String): BigDecimal? {
     var s = texto.replace("R$", "").filter { !it.isWhitespace() }
-    if (s.isEmpty() || s.length > MAX_CARACTERES_VALOR) return null
+    if (s.isEmpty()) return null
     val pontos = s.count { it == '.' }
     if (s.contains(',')) {
         s = s.replace(".", "").replace(",", ".")
@@ -32,6 +32,7 @@ fun lerValorDigitado(texto: String): BigDecimal? {
     } else {
         s = s.replace(".", "")
     }
+    if (s.length > MAX_CARACTERES_VALOR) return null
     if (!s.all { it in '0'..'9' || it == '.' }) return null
     if (s.count { it == '.' } > 1) return null
     if (!s.any { it in '0'..'9' }) return null

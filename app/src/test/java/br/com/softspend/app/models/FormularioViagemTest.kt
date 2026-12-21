@@ -295,6 +295,7 @@ class FormularioViagemTest {
         // Teclado decimal de aparelho em inglês usa ponto.
         assertValor("450.50", lerValorDigitado("450.50"))
         assertValor("10.56", lerValorDigitado("10,555"))
+        assertValor("9999999999.99", lerValorDigitado("9.999.999.999,99"))
         assertNull(lerValorDigitado(""))
         assertNull(lerValorDigitado("abc"))
         assertNull(lerValorDigitado("1,2,3"))
