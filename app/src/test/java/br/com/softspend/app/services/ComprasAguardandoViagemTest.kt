@@ -124,10 +124,23 @@ class ComprasAguardandoViagemTest {
         assertTrue(lida.contem(item.id))
     }
 
-    /** Arquivo ausente não é falha: o id simplesmente não está na fila. */
-    @Test fun contemComArquivoAusenteDevolveFalse() {
+    /** Arquivo ausente não é falha: a fila lê como vazia e o id simplesmente não está nela. */
+    @Test fun lerEContemComArquivoAusenteDevolvemVazioEFalse() {
         assertFalse(arquivo.exists())
+        assertTrue(fila.ler(userId).isEmpty())
         assertFalse(fila.contem(UUID.randomUUID()))
+    }
+
+    /** O `ler` também manda o JSON corrompido para a quarentena e devolve vazio. */
+    @Test fun lerComArquivoCorrompidoVaiParaQuarentenaEDevolveVazio() {
+        arquivo.writeText("lixo não-json")
+
+        assertTrue(fila.ler(userId).isEmpty())
+
+        assertFalse(arquivo.exists())
+        val corrompidos = corrompidos()
+        assertEquals(1, corrompidos.size)
+        assertEquals("lixo não-json", corrompidos.single().readText())
     }
 
     /** Passou de 50 no mesmo usuário, a mais antiga (`recebidaEm`) sai. */
@@ -216,19 +229,24 @@ class ComprasAguardandoViagemTest {
         pasta.listFiles()?.filter { it.name.startsWith("${arquivo.name}.corrompido-") } ?: emptyList()
 
     /**
-     * Arquivo que existe mas não lê (I/O): `ler` segue vazio para não derrubar
-     * a folha, `contem` lança para o "Lançar" avisar, e `adicionar`/`remover`
-     * abortam **sem apagar nada** — ler como vazio e regravar apagaria a fila
-     * inteira. Voltou a leitura, a fila continua lá.
+     * Arquivo que existe mas não lê (I/O): `ler` e `contem` lançam para quem
+     * decide avisar, `todas` segue vazio só para a limpeza/testes, e
+     * `adicionar`/`remover` abortam **sem apagar nada** — ler como vazio e
+     * regravar apagaria a fila inteira. Voltou a leitura, a fila continua lá.
      */
     @Test fun arquivoIlegivelNaoEhLidoComoVazioNemSobrescrito() {
+        val registros = mutableListOf<String>()
+        val fila = ComprasAguardandoViagem(arquivo, registrar = { registros += it })
         fila.adicionar(compra(valor = BigDecimal("42")))
         val originais = arquivo.readBytes()
         // Uma pasta no lugar do arquivo: existe, mas não lê.
         check(arquivo.delete())
         check(arquivo.mkdir())
         try {
-            assertTrue(fila.ler(userId).isEmpty())
+            try {
+                fila.ler(userId)
+                fail("ler num arquivo ilegível tinha que lançar")
+            } catch (e: Exception) { /* esperado */ }
             assertTrue(fila.todas().isEmpty())
             try {
                 fila.contem(UUID.randomUUID())
@@ -248,6 +266,10 @@ class ComprasAguardandoViagemTest {
             check(arquivo.delete())
             arquivo.writeBytes(originais)
         }
+        assertTrue(
+            "log com mais que o tipo do erro: ${registros.firstOrNull()}",
+            registros.first().matches(Regex("Não leu a fila: [A-Za-z0-9]+")),
+        )
         assertEquals(listOf(BigDecimal("42")), fila.ler(userId).map { it.valor })
     }
 

@@ -61,7 +61,7 @@ object RegistroRapido {
         valor: String,
         estabelecimento: String,
         usuario: GuardaUsuarioSalvo,
-        fila: ComprasAguardandoViagem,
+        fila: FilaDeComprasAguardandoViagem,
         repositorio: Repositorio,
         semEspaco: () -> Boolean,
         agora: Instant,
@@ -146,7 +146,7 @@ object RegistroRapido {
         valor: BigDecimal,
         userId: String,
         gastos: List<Gasto>,
-        fila: ComprasAguardandoViagem,
+        fila: FilaDeComprasAguardandoViagem,
         limite: Instant,
     ): Boolean {
         val alvo = normalizarTitulo(titulo)
