@@ -26,8 +26,25 @@ class ValorDaCompraTest {
         assertValor("12.34", "12.34")
         assertValor("1234.56", "1.234,56")
         assertValor("1234", "1.234")
+        assertValor("1.5", "1,5")
         assertValor("12.5", "12,5")
         assertValor("1234.56", "1234,56")
+    }
+
+    @Test fun separadorComTresDigitosEhMilhar() {
+        assertValor("1234", "1,234")
+        assertValor("12345", "12,345")
+        assertValor("1234", "1.234")
+        assertValor("12345", "12.345")
+        assertValor("99999", "99,999")
+        assertValor("99999", "99.999")
+    }
+
+    @Test fun zeroAntesDoSeparadorSegueDecimal() {
+        assertValor("0.5", "0,500")
+        assertValor("0.5", "0.500")
+        assertEquals(BigDecimal("0.50"), ValorDaCompra.interpretar("0,500"))
+        assertEquals(BigDecimal("0.50"), ValorDaCompra.interpretar("0.500"))
     }
 
     @Test fun formatoInglesComVirgulaEPonto() {
@@ -93,7 +110,7 @@ class ValorDaCompraTest {
 
     /** Sai sempre com 2 casas (o `NSDecimalRound(..., 2, .plain)` do iOS). */
     @Test fun arredondaEmDuasCasas() {
-        assertEquals(BigDecimal("12.35"), ValorDaCompra.interpretar("12,345"))
+        assertEquals(BigDecimal("12.35"), ValorDaCompra.interpretar("12,3456"))
         assertEquals(BigDecimal("8.00"), ValorDaCompra.interpretar("8"))
         // Menos de meio centavo arredonda para zero: recusado, não vira R$ 0,00.
         assertRecusa("0,001")
