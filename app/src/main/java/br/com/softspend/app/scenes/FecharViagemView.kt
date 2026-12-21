@@ -57,6 +57,7 @@ import androidx.core.content.FileProvider
 import br.com.softspend.app.componentes.BarraDeNavegacao
 import br.com.softspend.app.componentes.BotaoPrincipalCarregando
 import br.com.softspend.app.componentes.DialogoDeErro
+import br.com.softspend.app.componentes.FalhaDeLeitura
 import br.com.softspend.app.componentes.larguraLegivel
 import br.com.softspend.app.models.FormatoExportacao
 import br.com.softspend.app.models.textoGastosComComprovante
@@ -99,27 +100,33 @@ fun FecharViagemView(
 
     Column(Modifier.fillMaxSize().background(coresTema.fundo)) {
         BarraDeNavegacao(titulo = "Fechar viagem", aoVoltar = aoVoltar)
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = Espaco.g + 2.dp)
-                .padding(bottom = Espaco.g)
-                .larguraLegivel(),
-        ) {
-            CartaoResumo(estado)
-            Titulo("Antes de gerar")
-            Checklist(
-                estado = estado,
-                aoResolver = {
-                    estado.viagem?.let { irPara("todos_gastos?filtro=sem_comprovante&cicloId=${it.id}") }
-                },
-            )
-            Titulo("Formato")
-            EscolhaFormato(estado.formato, aoEscolher = vm::escolherFormato)
+        if (estado.leituraFalhou) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                FalhaDeLeitura(aoTentarDeNovo = { vm.tentarLerDeNovo() })
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = Espaco.g + 2.dp)
+                    .padding(bottom = Espaco.g)
+                    .larguraLegivel(),
+            ) {
+                CartaoResumo(estado)
+                Titulo("Antes de gerar")
+                Checklist(
+                    estado = estado,
+                    aoResolver = {
+                        estado.viagem?.let { irPara("todos_gastos?filtro=sem_comprovante&cicloId=${it.id}") }
+                    },
+                )
+                Titulo("Formato")
+                EscolhaFormato(estado.formato, aoEscolher = vm::escolherFormato)
+            }
+            Rodape(estado, aoGerar = { vm.exportar() })
         }
-        Rodape(estado, aoGerar = { vm.exportar() })
     }
 
     estado.pendencias?.let { n ->

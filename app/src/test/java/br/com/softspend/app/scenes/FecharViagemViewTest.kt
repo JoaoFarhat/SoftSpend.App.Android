@@ -1,5 +1,6 @@
 package br.com.softspend.app.scenes
 
+import android.database.sqlite.SQLiteException
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -25,6 +26,7 @@ import br.com.softspend.app.models.FormatoExportacao
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.network.ExportarAPI
 import br.com.softspend.app.services.FakeRepositorioViagens
+import br.com.softspend.app.services.Repositorio
 import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
 import br.com.softspend.app.tema.SoftSpendTema
@@ -36,9 +38,12 @@ import java.io.InputStream
 import java.math.BigDecimal
 import java.net.UnknownHostException
 import java.time.LocalDate
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -90,16 +95,36 @@ class FecharViagemViewTest {
     }
 
     private val ehCabecalho = SemanticsMatcher("é cabeçalho") { it.config.getOrNull(SemanticsProperties.Heading) != null }
+    private val ehRodinha = SemanticsMatcher("é indicador de progresso") {
+        it.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) != null
+    }
+
+    /** Emite a viagem uma vez e quebra como o SQLite; a releitura volta ao repositório bom. */
+    private class RepositorioComViagemQuebrada(
+        private val base: Repositorio,
+        private val viagem: Viagem,
+    ) : Repositorio by base {
+        private var chamadas = 0
+
+        override fun observarViagem(cicloId: UUID): Flow<Viagem?> {
+            chamadas++
+            if (chamadas > 1) return base.observarViagem(cicloId)
+            return flow {
+                emit(viagem)
+                throw SQLiteException("página corrompida")
+            }
+        }
+    }
 
     private fun desenhar(
-        repo: FakeRepositorioViagens,
+        repo: Repositorio,
         v: Viagem,
         api: ExportarFalso = ExportarFalso(),
         fontScale: Float = 1f,
         irPara: (String) -> Unit = {},
         compartilhados: MutableList<ArquivoRelatorio> = mutableListOf(),
     ): FecharViagemViewModel {
-        repo.viagens.value = listOf(v)
+        if (repo is FakeRepositorioViagens) repo.viagens.value = listOf(v)
         val vm = FecharViagemViewModel(
             repositorio = repo,
             hoje = MutableStateFlow(d(30)),
@@ -153,6 +178,35 @@ class FecharViagemViewTest {
             regra.onAllNodesWithText("Dá para gerar mesmo com pendências; elas aparecem marcadas.")
                 .fetchSemanticsNodes().isEmpty(),
         )
+    }
+
+    @Test fun falhaDeLeituraMostraTentarDeNovoSemRodinhaNemResumoZerado() {
+        val repo = FakeRepositorioViagens()
+        val v = viagem()
+        repo.viagens.value = listOf(v)
+        val vm = desenhar(RepositorioComViagemQuebrada(repo, v), v)
+
+        assertTrue(vm.estado.value.leituraFalhou)
+        regra.onNodeWithText("Não foi possível ler suas viagens agora.").assertIsDisplayed()
+        regra.onNodeWithText("Tentar de novo").assertIsDisplayed()
+        regra.onNodeWithText("Viagem").assertDoesNotExist()
+        regra.onNodeWithText("R$ 0,00").assertDoesNotExist()
+        regra.onNodeWithText("R$ 0").assertDoesNotExist()
+        regra.onNodeWithText("0 gastos").assertDoesNotExist()
+        regra.onNodeWithText("Nenhum gasto lançado").assertDoesNotExist()
+        regra.onNodeWithText("1 gasto com comprovante").assertDoesNotExist()
+        regra.onNodeWithText("Gerar e compartilhar").assertDoesNotExist()
+        assertTrue(regra.onAllNodes(ehRodinha).fetchSemanticsNodes().isEmpty())
+
+        regra.onNodeWithText("OK").performClick()
+        regra.onNodeWithText("Tentar de novo").performClick()
+        regra.waitForIdle()
+
+        regra.onNodeWithText("Cuiabá, 1 a 3 de julho").assertIsDisplayed()
+        regra.onNodeWithText("1 gasto com comprovante").performScrollTo().assertIsDisplayed()
+        regra.onNodeWithText("Gerar e compartilhar").assertIsDisplayed()
+        regra.onNodeWithText("Tentar de novo").assertDoesNotExist()
+        regra.onNodeWithText("Não foi possível ler suas viagens agora.").assertDoesNotExist()
     }
 
     @Test fun resolverAbreOsGastosSemFotoDaViagem() {

@@ -19,6 +19,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,6 +43,8 @@ data class EstadoNovaViagem(
     val gastosEmRisco: Int = 0,
     /** Salvou: a tela fecha. */
     val concluido: Boolean = false,
+    /** A leitura contínua do banco quebrou; a tela troca o conteúdo pelo "Tentar de novo". */
+    val leituraFalhou: Boolean = false,
     /** Falha ao ler a viagem no banco: o diálogo de erro comum. */
     val erro: MensagemDeErro? = null,
 )
@@ -79,28 +82,50 @@ class NovaViagemViewModel(
     private var viagem: Viagem? = null
     private var pediuDias = false
 
+    /** A coleta da viagem em andamento: recomeçada pelo "Tentar de novo". */
+    private var leitura: Job? = null
+
     init {
         val id = cicloId
         if (id != null) {
-            viewModelScope.launch {
-                repositorio.observarViagem(id)
-                    .capturarErroDeLeitura { _estado.update { it.copy(erro = ERRO_LER_DADOS) } }
-                    .collect { atual ->
-                        viagem = atual
-                        if (atual == null) return@collect
-                        if (_estado.value.formulario == null) {
-                            mudarFormulario(formularioDaViagem(atual), limparErro = false)
-                        }
-                        // Viagem sincronizada sem dias locais: pede os dias ao servidor,
-                        // que salvar exige para editar sem corromper a viagem.
-                        if (!pediuDias && atual.backendId != null && atual.dias.isEmpty()) {
-                            pediuDias = true
-                            pedirDias(id)
-                        }
-                    }
-            }
+            coletarViagem(id)
         } else {
             carregarSugestao()
+        }
+    }
+
+    /** Depois de uma falha de leitura do banco, abandona a coleta antiga e tenta de novo. */
+    fun tentarLerDeNovo() {
+        val id = cicloId ?: return
+        coletarViagem(id)
+    }
+
+    /**
+     * A coleta contínua fica num [Job]: quando o fluxo do Room quebra, ele
+     * termina; o "Tentar de novo" cancela o que sobrou e cria outra coleta.
+     * O [pediuDias] não volta a `false`: o pedido dos dias já feito continua valendo.
+     */
+    private fun coletarViagem(id: UUID) {
+        leitura?.cancel()
+        _estado.update { it.copy(leituraFalhou = false) }
+        leitura = viewModelScope.launch {
+            repositorio.observarViagem(id)
+                .capturarErroDeLeitura {
+                    _estado.update { it.copy(leituraFalhou = true, erro = ERRO_LER_DADOS) }
+                }
+                .collect { atual ->
+                    viagem = atual
+                    if (atual == null) return@collect
+                    if (_estado.value.formulario == null) {
+                        mudarFormulario(formularioDaViagem(atual), limparErro = false)
+                    }
+                    // Viagem sincronizada sem dias locais: pede os dias ao servidor,
+                    // que salvar exige para editar sem corromper a viagem.
+                    if (!pediuDias && atual.backendId != null && atual.dias.isEmpty()) {
+                        pediuDias = true
+                        pedirDias(id)
+                    }
+                }
         }
     }
 
