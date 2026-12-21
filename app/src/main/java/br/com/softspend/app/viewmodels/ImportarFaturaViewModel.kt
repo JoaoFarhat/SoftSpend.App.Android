@@ -283,7 +283,9 @@ class ImportarFaturaViewModel(
      * duplicado depois de [EtapaFatura.Conferindo] não lê de novo). Antes, o
      * `sync(forcar = true)` esperado no máximo [tetoSync], para a conciliação
      * ver os gastos do dia; o `backendId` da viagem é lido depois (a viagem
-     * criada sem internet pode ter acabado de subir).
+     * criada sem internet pode ter acabado de subir). Sem ele depois da espera,
+     * a leitura não sai: sem `ciclo_id` a prévia viria sem os vínculos e o
+     * "Importar" duplicaria os gastos já lançados.
      */
     suspend fun ler() {
         val arquivo = this.arquivo ?: return
@@ -300,7 +302,12 @@ class ImportarFaturaViewModel(
         currentCoroutineContext().ensureActive()
         try {
             val viagem = cicloId?.let { repositorio.observarViagem(it).first() }
-            val lida = api.lerFatura(arquivo.dados, arquivo.nome, arquivo.tipo, senhaEnviada, viagem?.backendId)
+            val backendId = viagem?.backendId
+            if (backendId == null) {
+                _estado.update { it.copy(etapa = EtapaFatura.Erro(VIAGEM_NAO_ENVIADA)) }
+                return
+            }
+            val lida = api.lerFatura(arquivo.dados, arquivo.nome, arquivo.tipo, senhaEnviada, backendId)
             currentCoroutineContext().ensureActive()
             // A viagem do app casa o dia pela data local da compra (`diasValidos`
             // já desempata duplicatas antigas ficando com o dia sincronizado).
@@ -557,6 +564,8 @@ class ImportarFaturaViewModel(
             "Leitura por IA indisponível no momento. Tente de novo mais tarde — OFX e CSV não passam pela IA e podem funcionar."
         const val MUITAS_LEITURAS = "Muitas leituras seguidas. Espere um minuto e tente de novo."
         const val SEM_CONEXAO = "Sem conexão com o servidor. Confira a internet e tente de novo."
+        const val VIAGEM_NAO_ENVIADA =
+            "Esta viagem ainda não foi enviada ao servidor. Confira a internet e tente de novo em instantes."
 
         /** O título do gasto criado: a descrição formatada ([TituloDoGasto]) com a parcela no fim. */
         fun tituloDoGasto(compra: CompraLida): String {

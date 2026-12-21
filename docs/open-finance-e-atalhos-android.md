@@ -135,19 +135,25 @@ do registro rápido (D6). Não dispara ao sincronizar, ao abrir o app, ao lança
 | Canal | Nome | Quando sai | Tela travada | Agendamento |
 |---|---|---|---|---|
 | `avisos_diaria` | Avisos de diária | ao salvar um gasto de hoje (80% e passou da diária) | "Aviso de diária" | nenhum: sai na hora |
-| `lembrete_fim_do_dia` | Lembrete de fim do dia | às 20h, se o dia da viagem `Durante` ficou sem gasto | "Lembrete de gasto" (sem a cidade) | **um** alarme inexato |
+| `lembrete_fim_do_dia` | Lembrete de fim do dia | às 20h, se o dia da viagem `Durante` ficou sem gasto | "Você não lançou nada hoje" (sem a cidade) | **um** alarme inexato |
 
 O lembrete de fim do dia (`services/LembreteFimDoDiaApp.kt`, regra em `LembreteFimDoDia.planejar`):
 
 - **Um alarme só**, inexato: `AlarmManager.set` com `RTC` (sem `_WAKEUP`), como a virada do widget. `PendingIntent` imutável e
-  explícito, `requestCode` próprio, para o `LembreteFimDoDiaReceiver` (`exported="false"`, sem filtro). **Nenhuma permissão nova**:
+  explícito, `requestCode` próprio, para o `LembreteFimDoDiaReceiver` (`exported="false"`). **Nenhuma permissão nova**:
   nada de `SCHEDULE_EXACT_ALARM`, `USE_EXACT_ALARM`, serviço em primeiro plano, WorkManager ou `RECEIVE_BOOT_COMPLETED` (ManifestTest).
-- **Replanejar** num ponto só: o `PainelHojeAtualizador` (gravar, sincronizar, trocar de conta, virar o dia), mais a abertura do app
-  e a chave do Perfil. Lê do repositório do usuário logado (a viagem do início). Chave desligada, sem usuário ou sem permissão: só
-  cancela. Banco ilegível (erro na leitura) ou sem espaço (banco só em memória): não mexe em nada.
-- **Disparo:** o receiver relê o banco e só notifica se ainda há usuário, a viagem segue `Durante`, o dia continua sem gasto (vale o
-  gasto lido na sincronização) e ainda é o mesmo dia local; depois agenda o próximo. Atrasado depois da meia-noite: não notifica.
-- **Bloqueio do app ligado:** o título sai "Lembrete de gasto", sem a cidade (como o aviso de diária esconde o valor). A chave é lida
+  O receiver também escuta `TIMEZONE_CHANGED` e `TIME_SET` no manifesto — as duas são transmissões do sistema, que chegam mesmo
+  ao receiver não exportado — para replanejar o alarme quando a hora civil muda.
+- **Replanejar** num ponto só: o `PainelHojeAtualizador` (gravar, sincronizar, trocar de conta, virar o dia), mais a abertura do app,
+  a chave do Perfil e a troca de fuso/hora (com o app fechado, pelo receiver do manifesto; com o app aberto, também pelo aviso do
+  `RelogioDoDia` — trocar de fuso sem virar a data não emite no `hoje`). Lê do repositório do usuário logado (a viagem do início).
+  Chave desligada, sem usuário ou sem permissão: só cancela. Banco ilegível (erro na leitura) ou sem espaço (banco só em memória):
+  não mexe em nada.
+- **Disparo:** o receiver relê o banco e refaz a conta no fuso de agora. Se as 20h de hoje nesse fuso ainda não chegaram (o alarme
+  tinha sido agendado num fuso mais a leste), reagenda para elas e não notifica. Passadas as 20h locais, só notifica se ainda há
+  usuário, a viagem segue `Durante`, o dia continua sem gasto (vale o gasto lido na sincronização) e ainda é o mesmo dia local;
+  depois agenda o próximo. Atrasado depois da meia-noite: não notifica.
+- **Bloqueio do app ligado:** o título sai "Você não lançou nada hoje", sem a cidade (como o aviso de diária esconde o valor). A chave é lida
   no disparo, não ao agendar.
 - **Reiniciar o celular apaga o alarme**: ele volta quando o app abre (aceito; sem receiver de boot).
 - **Permissão:** a mesma marca `avisosDiariaPermissaoPedida` (o app pergunta uma vez só). Pede ao ligar a chave e depois de salvar um
@@ -226,7 +232,9 @@ Ordem das checagens:
    `InterpretadorComprovante.inferirCategoria([estabelecimento]) ?: OUTROS` (já existe).
 5. **Duplicata** (janela deslizante de **60 s**): existe gasto vivo do usuário **ou item da fila** com o mesmo valor e o mesmo título
    (sem acento, sem maiúsculas, sem espaços repetidos) e `criadoEm`/`recebidaEm` há menos de 60 s. `Duplicado`, nada grava.
-   Gasto apagado (`deletadoEm`) e gasto de outro usuário **não contam**. Efeito aceito, como no iOS: dois cafés iguais em menos de 1 minuto viram um.
+   Gasto apagado (`deletadoEm`) e gasto de outro usuário **não contam**. Se a fila existe mas não lê, a conferência lança e o registro
+   falha antes de gravar (a tela diz "Não consegui gravar a compra. Lance no app.") — nunca deixa a mesma compra entrar repetida.
+   Efeito aceito, como no iOS: dois cafés iguais em menos de 1 minuto viram um.
 6. **Onde grava**: `ViagemDoDia.viagemEDia(hoje, viagens)` (a 5e já criou): viagem do usuário, viva, cujo intervalo contém hoje (em
    sobreposição, a que começou primeiro) e o dia vivo de hoje. Achou: `Repositorio.criarGasto(diaId, título, valor, categoria, criadoEm = agora)`
    (soma no total da viagem, `pending`, pede sync) → `Gravado`.
@@ -287,7 +295,7 @@ Porta dos casos de `RegistroApplePayTests` e `UsuarioSalvoTests` **menos** os de
 
 - o extra do `Intent` é ignorado e nada grava antes do toque (§4.6);
 - **sem viagem, a compra aparece no aviso do Início e na folha "Compras sem viagem"** (teste de tela com a fila real e o `InicioViewModel` da 5e),
-  e "Lançar em …" a leva para o dia da compra, tirando-a da fila só depois de gravar;
+  e "Lançar em …" a leva para o dia da compra, tirando-a da fila antes de gravar;
 - toque duplo em "Registrar" grava uma vez só;
 - `TileService`: `onClick` chama `unlockAndRun` e abre a `Activity` (teste com `TileService` falso) nas APIs 33 e 34 (`@Config(sdk = ...)` do Robolectric);
 - o atalho estático do manifesto aponta para a `Activity` certa, com `exported="false"`; o manifesto não ganha outra permissão;

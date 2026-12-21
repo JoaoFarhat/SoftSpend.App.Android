@@ -5,8 +5,10 @@ import br.com.softspend.app.models.CicloSoftex
 import br.com.softspend.app.models.DiaSoftex
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.UserDTO
+import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.network.FakeListasAPI
 import java.io.File
+import java.io.IOException
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
@@ -14,6 +16,7 @@ import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -74,7 +77,7 @@ class RegistroRapidoTest {
         valor: String = "12,34",
         estabelecimento: String = "Padaria",
         semEspaco: Boolean = false,
-        filaUsada: ComprasAguardandoViagem = fila,
+        filaUsada: FilaDeComprasAguardandoViagem = fila,
         avisos: AvisosDeDiaria? = null,
     ): ResultadoRegistro = RegistroRapido.registrar(
         valor = valor,
@@ -89,6 +92,18 @@ class RegistroRapidoTest {
     )
 
     private fun dec(texto: String) = BigDecimal(texto)
+
+    /** Conta qualquer chamada ao caminho antigo, que montaria o histórico inteiro. */
+    private class RepositorioContandoViagens(
+        private val base: Repositorio,
+    ) : Repositorio by base {
+        var chamadasObservarViagens = 0
+
+        override fun observarViagens(): Flow<List<Viagem>> {
+            chamadasObservarViagens++
+            return base.observarViagens()
+        }
+    }
 
     // endregion
 
@@ -139,6 +154,44 @@ class RegistroRapidoTest {
         assertEquals(1, s.gastos().size)
         registrar("50,00", "Outro lugar")
         assertEquals(2, s.gastos().size)
+    }
+
+    /**
+     * Histórico grande, registro frio: a compra cai no dia de hoje e a segunda
+     * igual é recusada sem passar pelo `observarViagens` — as 50 viagens não
+     * são montadas e a duplicata não percorre os 2.000 gastos em memória. Os
+     * 5 s são de relógio de parede e medem só os dois registros (a semente fica fora).
+     */
+    @Test fun com50ViagensE2000GastosGravaNoDiaCertoEBarraDuplicataSemObservarViagens() = runTest {
+        val atual = s.inserirCiclo(titulo = "Atual")
+        val diaAtual = s.inserirDia(atual.id, data = hoje)
+        val diasDas50 = mutableListOf(diaAtual)
+        for (i in 1 until 50) {
+            val antiga = s.inserirCiclo(titulo = "Antiga $i")
+            diasDas50 += s.inserirDia(antiga.id, data = hoje.minusDays((i + 1).toLong()))
+        }
+        for (dia in diasDas50) repeat(40) { s.inserirGasto(dia.id) }
+        assertEquals(2_000, s.gastos().size)
+
+        val contado = RepositorioContandoViagens(repo)
+        val inicio = System.nanoTime()
+        val primeiro = RegistroRapido.registrar(
+            valor = "12,34", estabelecimento = "Padaria", usuario = usuario, fila = fila,
+            repositorio = contado, semEspaco = { false }, agora = agora, fuso = fuso,
+        )
+        val segundo = RegistroRapido.registrar(
+            valor = "12,34", estabelecimento = "Padaria", usuario = usuario, fila = fila,
+            repositorio = contado, semEspaco = { false }, agora = agora, fuso = fuso,
+        )
+        val milissegundos = (System.nanoTime() - inicio) / 1_000_000
+
+        assertTrue(primeiro is ResultadoRegistro.Gravado)
+        assertEquals(ResultadoRegistro.Duplicado, segundo)
+        assertEquals(0, contado.chamadasObservarViagens)
+        val gastosDoDia = s.banco.gastoDao().listarDoDia(diaAtual.id, userId).filter { it.deletadoEm == null }
+        assertEquals(41, gastosDoDia.size)
+        assertTrue(gastosDoDia.any { it.titulo == "Padaria" && it.criadoEm == agora })
+        assertTrue("dois registros levaram ${milissegundos}ms", milissegundos < 5_000)
     }
 
     @Test fun categoriaSugerida() = runTest {
@@ -278,6 +331,57 @@ class RegistroRapidoTest {
         agora = agora.plusSeconds(10)
         assertEquals(ResultadoRegistro.Duplicado, registrar("12,34", "Padaria"))
         assertEquals(1, fila.ler(userId).size)
+    }
+
+    /**
+     * A mesma compra está na fila, mas o arquivo não lê na conferência. Mesmo
+     * se a leitura voltar antes do `adicionar`, o registro falha antes de
+     * gravar — a compra não entra repetida (a tela responde `TEXTO_FALHA`).
+     */
+    @Test fun filaIlegivelNaDuplicataNaoGravaNemDeixaRepetir() = runTest {
+        val original = CompraAguardandoViagem(
+            id = UUID.randomUUID(), userId = userId, valor = dec("12.34"), estabelecimento = "Padaria",
+            cartao = null, categoria = Categoria.ALIMENTACAO, recebidaEm = agora.minusSeconds(10),
+        )
+        fila.adicionar(original)
+        val arquivo = File(pasta.root, ComprasAguardandoViagem.NOME_ARQUIVO)
+        val conteudoOriginal = arquivo.readBytes()
+        // Uma pasta no lugar do arquivo: existe, mas não lê.
+        check(arquivo.delete())
+        check(arquivo.mkdir())
+        var chamadasAdicionar = 0
+        val filaQueVoltaNoMeio = object : FilaDeComprasAguardandoViagem {
+            override fun ler(userId: String): List<CompraAguardandoViagem> = fila.ler(userId)
+
+            override fun contem(id: UUID): Boolean = fila.contem(id)
+
+            override fun adicionar(compra: CompraAguardandoViagem) {
+                chamadasAdicionar++
+                if (arquivo.isDirectory) {
+                    check(arquivo.delete())
+                    arquivo.writeBytes(conteudoOriginal)
+                }
+                fila.adicionar(compra)
+            }
+
+            override fun remover(id: UUID): Boolean = fila.remover(id)
+        }
+
+        try {
+            registrar("12,34", "Padaria", filaUsada = filaQueVoltaNoMeio)
+            fail("com a fila ilegível o registro tinha que falhar antes de gravar")
+        } catch (e: IOException) {
+            // Esperado: quem chamou transforma a exceção em RegistroRapido.TEXTO_FALHA.
+        } finally {
+            if (arquivo.isDirectory) {
+                check(arquivo.delete())
+                arquivo.writeBytes(conteudoOriginal)
+            }
+        }
+
+        assertEquals(0, chamadasAdicionar)
+        assertTrue(s.gastos().isEmpty())
+        assertEquals(listOf(original.id), fila.ler(userId).map { it.id })
     }
 
     @Test fun gastoApagadoNaoContaParaDuplicata() = runTest {

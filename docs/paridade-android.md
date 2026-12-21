@@ -84,8 +84,19 @@ data class PainelHoje(
     val diaria: BigDecimal,
     val total: BigDecimal? = null,
     val dias: List<DiaPainel>,
+    val proxima: ViagemDoPainel? = null,
 )
 ```
+
+**A próxima viagem no resumo (a virada com o app fechado):** o painel também grava a **próxima viagem** (`proxima`, os mesmos
+campos da atual, sem o `userId`) quando ela passa do fim da escolhida e começa até 2 dias depois desse fim — sobreposta também
+vale. Sem isso o widget mostrava "Encerrada" (da viagem que acabou) depois da meia-noite até o app abrir de novo, porque o
+alarme da virada só recalcula a situação dentro da viagem gravada. Ao recalcular, o widget escolhe a viagem que contém o dia
+novo (`viagemDoDia`); antes do início das duas, a que está mais perto de começar; depois do fim das duas, a próxima (que é a
+última a encerrar, como o `cicloDoInicio`). O campo entra na versão 1 mesmo: arquivo antigo lê sem ele (`proxima = null`) e o
+`ignoreUnknownKeys` já protege o app velho que ler um arquivo novo. A escolha da próxima é o `cicloIdProximoDoPainel` sobre os
+mesmos intervalos do `cicloIdDoInicio`, e o atualizador passou a observar as duas viagens juntas
+(`observarViagensDoPainel`): um lançamento fora das duas não regrava o resumo.
 
 - `situacao(agora: Instant, fuso: ZoneId = ZoneId.systemDefault()): SituacaoHoje` com a regra exata do iOS: ordena os dias; sem dia
   = `SemViagem`; hoje antes do primeiro = `Antes(dias de calendário)`; depois do último = `Encerrada`; dia achado =

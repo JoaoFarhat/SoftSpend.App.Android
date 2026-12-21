@@ -121,8 +121,8 @@ class ContainerDoApp(
         painelHoje = PainelHojeAtualizador(
             usuario = authService.estado.map { it.usuarioAtual?.id },
             // O repositório lê o mesmo `usuarioAtual`; até ele ficar pronto, nada é gravado.
-            viagemDoInicio = { _ ->
-                repositorio.filterNotNull().flatMapLatest { it.observarViagemDoInicio(relogio.hoje) }
+            viagensDoPainel = { _ ->
+                repositorio.filterNotNull().flatMapLatest { it.observarViagensDoPainel(relogio.hoje) }
             },
             hoje = relogio.hoje,
             arquivo = PainelHoje.arquivo(contexto),

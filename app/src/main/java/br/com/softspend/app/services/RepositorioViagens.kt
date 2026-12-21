@@ -26,8 +26,11 @@ import br.com.softspend.app.models.ValoresViagem
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.agoraNoBanco
 import br.com.softspend.app.models.cicloIdDoInicio
+import br.com.softspend.app.models.cicloIdProximoDoPainel
+import br.com.softspend.app.models.comecouAntes
 import br.com.softspend.app.models.copiarMoeda
 import br.com.softspend.app.models.copiarOpenFinance
+import br.com.softspend.app.models.diasValidos
 import br.com.softspend.app.models.intervaloDoPeriodo
 import br.com.softspend.app.models.temAlteracaoLocal
 import br.com.softspend.app.models.temComprovanteValido
@@ -37,6 +40,7 @@ import java.math.BigDecimal
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
@@ -60,6 +64,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+/** A escolhida do início e a guardada para atravessar a virada no widget. */
+data class ViagensDoPainel(val atual: Viagem?, val proxima: Viagem?)
+
 /**
  * O que as telas precisam do repositório (docs/telas-android.md §9 — nos
  * testes é o `FakeRepositorioViagens` em memória). A implementação real é
@@ -76,7 +83,30 @@ interface Repositorio {
      * só ela, não as outras. `null` quando não há viagem.
      */
     fun observarViagemDoInicio(hoje: Flow<LocalDate>): Flow<Viagem?>
+
+    /**
+     * A viagem do início e a próxima que o widget guarda para a virada,
+     * observadas juntas pela mesma escolha de intervalos. Sem gastos das
+     * outras viagens: um lançamento fora das duas não remonta este fluxo.
+     */
+    fun observarViagensDoPainel(hoje: Flow<LocalDate>): Flow<ViagensDoPainel>
     fun observarGasto(gastoId: UUID): Flow<GastoComViagem?>
+
+    /**
+     * O destino de um gasto na [data] (a viagem que contém a data e o dia
+     * válido dela), lido uma vez só. A escolha usa os intervalos leves e só
+     * carrega a viagem escolhida — nunca a lista inteira do `observarViagens`.
+     * [fuso] só entra no ano do `periodo` de viagem sem dias.
+     */
+    suspend fun destinoNoDia(data: LocalDate, fuso: ZoneId): ViagemDoDia.Destino?
+
+    /**
+     * Gastos vivos do usuário criados depois de [limite] (exclusivo), sem os
+     * de dia ou viagem apagados. Serve à janela curta de duplicata: o filtro
+     * acontece no SQLite, não num histórico montado em memória.
+     */
+    suspend fun gastosCriadosDepois(limite: Instant): List<Gasto>
+
     /**
      * Lê o resumo do servidor. Na primeira vez da sessão sempre lê; depois só
      * relê com [forcar] (o puxar-para-atualizar).
@@ -307,6 +337,32 @@ class RepositorioViagens(
             .flatMapLatest { id -> if (id == null) flowOf<Viagem?>(null) else observarViagem(id) }
             .flowOn(Dispatchers.Default)
 
+    private data class IdsDoPainel(val atual: UUID?, val proxima: UUID?)
+
+    override fun observarViagensDoPainel(hoje: Flow<LocalDate>): Flow<ViagensDoPainel> =
+        combine(observarIntervalos(), hoje) { intervalos, h ->
+            intervalos?.let {
+                val atual = cicloIdDoInicio(it, h)
+                IdsDoPainel(atual, cicloIdProximoDoPainel(it, atual))
+            }
+        }
+            .distinctUntilChanged()
+            .flatMapLatest { ids ->
+                if (ids == null) {
+                    flowOf(ViagensDoPainel(null, null))
+                } else {
+                    combine(
+                        viagemObservadaOuNula(ids.atual),
+                        viagemObservadaOuNula(ids.proxima),
+                    ) { atual, proxima -> ViagensDoPainel(atual, proxima) }
+                }
+            }
+            .distinctUntilChanged()
+            .flowOn(Dispatchers.Default)
+
+    private fun viagemObservadaOuNula(id: UUID?): Flow<Viagem?> =
+        if (id == null) flowOf(null) else observarViagem(id)
+
     /** Intervalos das viagens vivas para o `cicloIdDoInicio`; `null` sem usuário. */
     private fun observarIntervalos(): Flow<List<IntervaloDeViagem>?> = fluxoDoUsuario { userId ->
         cicloDao.observarIntervalos(userId)
@@ -333,6 +389,41 @@ class RepositorioViagens(
     }
 
     /**
+     * A viagem que contém [data] e o dia válido dela, sem montar o histórico:
+     * a peneira SQL traz só os intervalos possíveis (viagem sem dia vivo vem
+     * para o `periodo` ser lido em Kotlin) e só a escolhida é carregada com
+     * dias. Em sobreposição vale o mesmo `comecouAntes` do [ViagemDoDia].
+     */
+    override suspend fun destinoNoDia(data: LocalDate, fuso: ZoneId): ViagemDoDia.Destino? =
+        withContext(Dispatchers.Default) {
+            val userId = usuarioAtual() ?: return@withContext null
+            val candidatos = cicloDao.intervalosContendo(userId, data)
+                .map { it.paraIntervaloDeViagem(fuso) }
+                .mapNotNull { intervaloViagem ->
+                    val intervalo = intervaloViagem.intervalo ?: return@mapNotNull null
+                    if (data < intervalo.first || data > intervalo.second) return@mapNotNull null
+                    Triple(intervaloViagem, intervalo.first, intervalo.second)
+                }
+            val escolhido = candidatos.minWithOrNull { a, b ->
+                if (comecouAntes(a.first.criadoEm, a.second, b.first.criadoEm, b.second)) -1 else 1
+            }?.first ?: return@withContext null
+            val viagem = cicloDao.buscarComDias(escolhido.id, userId)
+                ?.takeIf { it.ciclo.deletadoEm == null }
+                ?.paraViagem() ?: return@withContext null
+            val dia = diasValidos(viagem).firstOrNull { it.data == data } ?: return@withContext null
+            ViagemDoDia.Destino(viagem, dia)
+        }
+
+    /** A janela curta da duplicata, filtrada no SQLite. */
+    override suspend fun gastosCriadosDepois(limite: Instant): List<Gasto> =
+        withContext(Dispatchers.Default) {
+            val userId = usuarioAtual() ?: return@withContext emptyList()
+            gastoDao.listarCriadosDepois(userId, limite).map { item ->
+                item.gasto.paraGasto(item.syncErrorDaViagem, item.gasto.diaId)
+            }
+        }
+
+    /**
      * O invólucro de usuário dos fluxos de leitura. O [flowOn] joga a coleta —
      * consulta do Room e o `paraViagem` de cada item — fora da thread
      * principal: sem ele, o mapeamento rodava onde a tela coleta.
@@ -345,13 +436,13 @@ class RepositorioViagens(
     /**
      * O `intervaloViagem` sem dias: primeiro ao último dia vivo (datas de
      * calendário, sem fuso); sem eles, o `periodo` com o ano escolhido a
-     * partir do `criadoEm` (um instante de verdade) lido no fuso do celular agora.
+     * partir do `criadoEm` (um instante de verdade) lido no [fuso].
      */
-    private fun CicloComIntervalo.paraIntervaloDeViagem(): IntervaloDeViagem {
+    private fun CicloComIntervalo.paraIntervaloDeViagem(fuso: ZoneId = fusoDoCelular()): IntervaloDeViagem {
         val intervalo = if (primeiroDia != null && ultimoDia != null) {
             primeiroDia to ultimoDia
         } else {
-            intervaloDoPeriodo(ciclo.periodo, ciclo.criadoEm, fusoDoCelular())
+            intervaloDoPeriodo(ciclo.periodo, ciclo.criadoEm, fuso)
         }
         return IntervaloDeViagem(id = ciclo.id, criadoEm = ciclo.criadoEm, intervalo = intervalo)
     }
@@ -427,17 +518,22 @@ class RepositorioViagens(
             _estadoDaLeitura.value = _estadoDaLeitura.value.copy(carregando = true)
             val antesDe = if (append) proximoAntesDe else null
             try {
-                if (!append) {
+                // Antes das listas: viagem nascida entre elas e o `GET` conta como "mudou".
+                val inicioDaLeitura = agoraNoBanco()
+                val ciclosAntes = if (!append) {
                     proximoAntesDe = null
                     banco.withTransaction {
                         deduplicarCiclosLocais(userId)
                         iniciarLeituraDeCiclos(userId)
                     }
+                } else {
+                    cicloDao.listar(userId)
                 }
+                val foto = FotoDaLeitura(inicioDaLeitura, ciclos = ciclosAntes)
                 val pagina = api.getCiclosResumo(antesDe = antesDe, skip = 0, limit = LIMITE_VIAGENS)
                 _estadoDaLeitura.value = _estadoDaLeitura.value.copy(temMaisPaginas = pagina.size == LIMITE_VIAGENS)
                 pagina.mapNotNull { it.id }.minOrNull()?.let { proximoAntesDe = it }
-                banco.withTransaction { registrarPaginaDeCiclos(pagina, antesDe, userId) }
+                banco.withTransaction { registrarPaginaDeCiclos(pagina, antesDe, userId, foto) }
                 hasLoadedOnce = true
             } catch (e: CancellationException) {
                 throw e
@@ -469,9 +565,12 @@ class RepositorioViagens(
             return
         }
         val cicloBackendId = ciclo.backendId ?: return
+        // Antes das listas: linha nascida entre elas e o `GET` conta como "mudou".
+        val inicioDaLeitura = agoraNoBanco()
         val diasAntes = diaDao.listarDaViagem(cicloId, userId)
+        val gastosAntes = gastoDao.listarDaViagem(cicloId, userId)
         val diasSincronizadosAntes = diasAntes.filter { it.syncStatus == SyncStatus.SYNCED }.mapNotNull { it.backendId }.toSet()
-        val gastosSincronizadosAntes = gastoDao.listarDaViagem(cicloId, userId)
+        val gastosSincronizadosAntes = gastosAntes
             .filter { it.syncStatus == SyncStatus.SYNCED && it.deletadoEm == null }
             .mapNotNull { it.backendId }.toSet()
 
@@ -482,6 +581,17 @@ class RepositorioViagens(
         try {
             // Teto de páginas: protege contra um servidor que ignore o `skip`.
             for (paginas in 0 until 100) {
+                // A foto de antes de cada `GET`: a primeira reaproveita as
+                // listas de cima (nada roda entre elas e o pedido).
+                val foto = if (paginas == 0) {
+                    FotoDaLeitura(inicioDaLeitura, dias = diasAntes, gastos = gastosAntes)
+                } else {
+                    FotoDaLeitura(
+                        agoraNoBanco(),
+                        dias = diaDao.listarDaViagem(cicloId, userId),
+                        gastos = gastoDao.listarDaViagem(cicloId, userId),
+                    )
+                }
                 val pagina = api.getDias(cicloBackendId, skip = skip, limit = LIMITE_DIAS)
                 if (pagina.isNotEmpty()) {
                     val gravou = banco.withTransaction {
@@ -489,7 +599,7 @@ class RepositorioViagens(
                         // tirado a viagem enquanto esta página vinha: sem gravar
                         // nada, para não deixar dia órfão.
                         if (!viagemViva(cicloId, userId)) return@withTransaction false
-                        val contexto = carregarContextoDaViagem(ciclo, userId, pagina)
+                        val contexto = carregarContextoDaViagem(ciclo, userId, pagina, foto)
                         for (resp in pagina) {
                             resp.id?.let { diasNoServidor.add(it) }
                             resp.gastos?.mapNotNull { it.id }?.let { gastosNoServidor.addAll(it) }
@@ -551,7 +661,44 @@ class RepositorioViagens(
         for (d in diasSumidos) diaDao.apagar(d.id, userId)
     }
 
-    private class ContextoReconciliacao(dias: List<DiaSoftex>, gastos: List<GastosDia>) {
+    /**
+     * Como as linhas estavam quando a leitura do servidor começou (antes do
+     * `GET`). A resposta pode chegar depois de uma edição que já subiu e
+     * voltou a `synced`: aí ela é mais velha que o aparelho e não pode
+     * regravar a linha. Regra: a linha só recebe o que veio da rede se segue
+     * igual à foto; a que mudou no meio fica como está. Linha fora da foto
+     * (de outra viagem, casada por `backendId`/`clientId`) vale como antes,
+     * a não ser que tenha nascido durante a leitura (`criadoEm` >= [inicio]).
+     * O que a própria reconciliação grava entra na foto ([registrar]), para
+     * a mesma resposta poder mexer de novo na linha.
+     */
+    private class FotoDaLeitura(
+        private val inicio: Instant,
+        ciclos: List<CicloSoftex> = emptyList(),
+        dias: List<DiaSoftex> = emptyList(),
+        gastos: List<GastosDia> = emptyList(),
+    ) {
+        private val ciclos = ciclos.associateBy { it.id }.toMutableMap()
+        private val dias = dias.associateBy { it.id }.toMutableMap()
+        private val gastos = gastos.associateBy { it.id }.toMutableMap()
+
+        fun mudou(ciclo: CicloSoftex): Boolean = mudou(ciclos[ciclo.id], ciclo, ciclo.criadoEm)
+        fun mudou(dia: DiaSoftex): Boolean = mudou(dias[dia.id], dia, dia.criadoEm)
+        fun mudou(gasto: GastosDia): Boolean = mudou(gastos[gasto.id], gasto, gasto.criadoEm)
+
+        fun registrar(ciclo: CicloSoftex) { ciclos[ciclo.id] = ciclo }
+        fun registrar(dia: DiaSoftex) { dias[dia.id] = dia }
+        fun registrar(gasto: GastosDia) { gastos[gasto.id] = gasto }
+
+        private fun <T> mudou(naFoto: T?, agora: T, criadoEm: Instant): Boolean =
+            if (naFoto != null) naFoto != agora else !criadoEm.isBefore(inicio)
+    }
+
+    private class ContextoReconciliacao(
+        dias: List<DiaSoftex>,
+        gastos: List<GastosDia>,
+        private val foto: FotoDaLeitura,
+    ) {
         private val diasPorId = dias.associateBy { it.id }.toMutableMap()
         private val gastosPorId = gastos.associateBy { it.id }.toMutableMap()
         private val idsDiaPorBackendId = HashMap<Long, MutableSet<UUID>>()
@@ -587,9 +734,14 @@ class RepositorioViagens(
                 .filter { it.diaId == diaId }
                 .sortedWith(compareBy({ it.deletadoEm != null }, { it.criadoEm }, { it.id }))
 
+        /** A linha mudou desde o começo da leitura: a resposta da rede é mais velha que ela. */
+        fun mudouNaLeitura(dia: DiaSoftex): Boolean = foto.mudou(dia)
+        fun mudouNaLeitura(gasto: GastosDia): Boolean = foto.mudou(gasto)
+
         fun gravarDia(dia: DiaSoftex) {
             diasPorId.put(dia.id, dia)?.let(::desindexarDia)
             indexarDia(dia)
+            foto.registrar(dia)
         }
 
         fun removerDia(id: UUID) {
@@ -601,6 +753,7 @@ class RepositorioViagens(
         fun gravarGasto(gasto: GastosDia) {
             gastosPorId.put(gasto.id, gasto)?.let(::desindexarGasto)
             indexarGasto(gasto)
+            foto.registrar(gasto)
         }
 
         fun removerGasto(id: UUID) {
@@ -645,6 +798,7 @@ class RepositorioViagens(
         ciclo: CicloSoftex,
         userId: String,
         pagina: List<DiaSoftexResponse>,
+        foto: FotoDaLeitura,
     ): ContextoReconciliacao {
         val diasDaViagem = diaDao.listarDaViagem(ciclo.id, userId)
         val diasPorBackend = diaDao.listarPorBackendIds(pagina.mapNotNull { it.id }, userId)
@@ -662,24 +816,27 @@ class RepositorioViagens(
             userId,
         ) + gastoDao.listarPorClientIds(respostasGastos.mapNotNull { it.clientId }, userId)
         val gastos = (gastosBase + gastosCasados).distinctBy { it.id }
-        return ContextoReconciliacao(dias, gastos)
+        return ContextoReconciliacao(dias, gastos, foto)
     }
 
     // MARK: Leitura de páginas e exclusão no servidor (T5)
 
-    private suspend fun iniciarLeituraDeCiclos(userId: String) {
-        val candidatos = cicloDao.listar(userId)
+    /** Começa a leitura do zero; devolve as viagens do aparelho agora (a foto de antes do `GET`). */
+    private suspend fun iniciarLeituraDeCiclos(userId: String): List<CicloSoftex> {
+        val ciclos = cicloDao.listar(userId)
+        val candidatos = ciclos
             .filter { it.deletadoEm == null && it.syncStatus == SyncStatus.SYNCED }
             .mapNotNull { it.backendId }.toSet()
         leituraDeCiclos = LeituraDeCiclos(candidatos)
+        return ciclos
     }
 
     /** Grava uma página e, se foi a última de uma leitura sem buraco, apaga os sumidos. */
-    private suspend fun registrarPaginaDeCiclos(pagina: List<CicloResponse>, antesDe: Long?, userId: String) {
+    private suspend fun registrarPaginaDeCiclos(pagina: List<CicloResponse>, antesDe: Long?, userId: String, foto: FotoDaLeitura) {
         val ids = pagina.mapNotNull { it.id }
         for (resp in pagina) {
-            val ciclo = salvarOuAtualizarCiclo(resp, userId)
-            gravarDiasDoResumo(resp, ciclo, userId)
+            val ciclo = salvarOuAtualizarCiclo(resp, userId, foto)
+            gravarDiasDoResumo(resp, ciclo, userId, foto)
         }
         val leitura = leituraDeCiclos
         if (leitura == null || leitura.antesDe != antesDe) { leituraDeCiclos = null; return }
@@ -699,12 +856,12 @@ class RepositorioViagens(
      * alteração local; a que já tem dias segue com o `abrirViagem`
      * reconciliando. Nada é apagado aqui.
      */
-    private suspend fun gravarDiasDoResumo(resp: CicloResponse, ciclo: CicloSoftex, userId: String) {
+    private suspend fun gravarDiasDoResumo(resp: CicloResponse, ciclo: CicloSoftex, userId: String, foto: FotoDaLeitura) {
         val dias = resp.dias
         if (dias.isNullOrEmpty()) return
         if (temAlteracaoLocal(ciclo.syncStatus, ciclo.deletadoEm)) return
         if (diaDao.listarDaViagem(ciclo.id, userId).isNotEmpty()) return
-        val contexto = carregarContextoDaViagem(ciclo, userId, dias)
+        val contexto = carregarContextoDaViagem(ciclo, userId, dias, foto)
         for (dia in dias) salvarOuAtualizarDia(dia, ciclo, userId, contexto)
     }
 
@@ -771,31 +928,32 @@ class RepositorioViagens(
 
     // MARK: Upserts do servidor
 
-    private suspend fun salvarOuAtualizarCiclo(resp: CicloResponse, userId: String): CicloSoftex {
+    private suspend fun salvarOuAtualizarCiclo(resp: CicloResponse, userId: String, foto: FotoDaLeitura): CicloSoftex {
         val existente = resp.id?.let { cicloDao.buscarPorBackendId(it, userId) }
             ?: resp.clientId?.let { cicloDao.buscarPorClientId(it, userId) }
         if (existente != null) {
-            if (temAlteracaoLocal(existente.syncStatus, existente.deletadoEm)) {
-                // Alteração local ainda não enviada vence a versão do servidor; só completa o backendId.
+            // Alteração local ainda não enviada vence a versão do servidor; a
+            // que mudou durante o `GET` (e talvez já subiu) também: a resposta
+            // é mais velha que ela. Nos dois casos só completa o backendId.
+            if (temAlteracaoLocal(existente.syncStatus, existente.deletadoEm) || foto.mudou(existente)) {
                 if (existente.backendId == null && resp.id != null) {
-                    cicloDao.atualizar(existente.copy(backendId = resp.id), userId)
+                    val comId = existente.copy(backendId = resp.id)
+                    if (cicloDao.atualizar(comId, userId)) foto.registrar(comId)
                 }
                 return existente
             }
             val comAlteracaoNaViagem = cicloDao.contarAlteracoesNaViagem(existente.id, userId) > 0
-            cicloDao.atualizar(
-                existente.copy(
-                    titulo = resp.titulo, valorTotal = resp.valorTotal,
-                    // Gasto/dia local ainda não enviado: o total do servidor não o conta.
-                    gastoTotal = if (comAlteracaoNaViagem) existente.gastoTotal else resp.gastoTotal,
-                    periodo = resp.periodo, diaria = resp.diaria,
-                    // Sem o campo na resposta, "BRL" (como o iOS).
-                    moeda = resp.moedaOuPadrao,
-                    backendId = resp.id ?: existente.backendId,
-                    syncStatusRaw = SyncStatus.SYNCED.valor, syncError = null,
-                ),
-                userId,
+            val atualizado = existente.copy(
+                titulo = resp.titulo, valorTotal = resp.valorTotal,
+                // Gasto/dia local ainda não enviado: o total do servidor não o conta.
+                gastoTotal = if (comAlteracaoNaViagem) existente.gastoTotal else resp.gastoTotal,
+                periodo = resp.periodo, diaria = resp.diaria,
+                // Sem o campo na resposta, "BRL" (como o iOS).
+                moeda = resp.moedaOuPadrao,
+                backendId = resp.id ?: existente.backendId,
+                syncStatusRaw = SyncStatus.SYNCED.valor, syncError = null,
             )
+            if (cicloDao.atualizar(atualizado, userId)) foto.registrar(atualizado)
             return existente
         }
         val novo = CicloSoftex(
@@ -804,7 +962,7 @@ class RepositorioViagens(
             gastoTotal = resp.gastoTotal, diaria = resp.diaria, periodo = resp.periodo,
             titulo = resp.titulo, moeda = resp.moedaOuPadrao, syncStatusRaw = SyncStatus.SYNCED.valor,
         )
-        cicloDao.inserir(novo, userId)
+        if (cicloDao.inserir(novo, userId)) foto.registrar(novo)
         return novo
     }
 
@@ -817,7 +975,10 @@ class RepositorioViagens(
         val existente = resp.id?.let { contexto.diaPorBackendId(it) }
             ?: resp.clientId?.let { contexto.diasPorClientId(it).firstOrNull() }
         if (existente != null) {
-            if (temAlteracaoLocal(existente.syncStatus, existente.deletadoEm)) {
+            // Mudou durante o `GET` (edição que já subiu): fica como está, como
+            // a alteração pendente; os gastos da resposta passam um a um pela
+            // mesma conferência.
+            if (temAlteracaoLocal(existente.syncStatus, existente.deletadoEm) || contexto.mudouNaLeitura(existente)) {
                 val atualizado = if (existente.backendId == null && resp.id != null) {
                     atualizarDiaSeMudou(existente, existente.copy(backendId = resp.id), userId, contexto)
                 } else {
@@ -923,7 +1084,9 @@ class RepositorioViagens(
         val existente = resp.id?.let { contexto.gastoPorBackendId(it) }
             ?: resp.clientId?.let { contexto.gastosPorClientIdNoDia(it, dia.id).firstOrNull() }
         if (existente != null) {
-            if (temAlteracaoLocal(existente.syncStatus, existente.deletadoEm)) {
+            // Pendente ou mudou durante o `GET` (edição que já subiu e voltou a
+            // `synced`): a resposta é mais velha; só completa o backendId.
+            if (temAlteracaoLocal(existente.syncStatus, existente.deletadoEm) || contexto.mudouNaLeitura(existente)) {
                 if (existente.backendId == null && resp.id != null) {
                     atualizarGastoSeMudou(existente, existente.copy(backendId = resp.id), userId, contexto)
                 }
@@ -1230,8 +1393,8 @@ class RepositorioViagens(
         garantirGravavel()
         val userId = usuarioAtual() ?: throw APIError.ServerError("Usuario nao esta logado", "-", 401)
         banco.withTransaction {
-            val gasto = gastoDao.buscar(gastoId, userId)
-                ?: throw APIError.ServerError("Gasto não encontrado", "-", 404)
+            val gasto = gastoDao.buscar(gastoId, userId)?.takeIf { it.deletadoEm == null }
+                ?: return@withTransaction
             val diaAntigo = diaDao.buscar(gasto.diaId, userId)
             val diaNovo = diaDao.buscar(diaId, userId)
                 ?: throw APIError.ServerError("Dia de destino não encontrado", "-", 404)
@@ -1260,7 +1423,8 @@ class RepositorioViagens(
     override suspend fun apagarGasto(gastoId: UUID) {
         val userId = usuarioAtual() ?: return
         banco.withTransaction {
-            val gasto = gastoDao.buscar(gastoId, userId) ?: return@withTransaction
+            val gasto = gastoDao.buscar(gastoId, userId)?.takeIf { it.deletadoEm == null }
+                ?: return@withTransaction
             val dia = diaDao.buscar(gasto.diaId, userId)
             val ciclo = dia?.let { cicloDao.buscar(it.cicloId, userId) }
             if (ciclo != null) cicloDao.atualizar(ciclo.copy(gastoTotal = ciclo.gastoTotal.subtract(gasto.valor)), userId)

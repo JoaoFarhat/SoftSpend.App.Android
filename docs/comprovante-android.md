@@ -457,7 +457,10 @@ Porta de `ImportarFaturaViewModel.swift`, com o mesmo `Etapa`: `Escolhendo`, `Co
 - **Ler:** só a partir de `Escolhendo`/`Consentindo`/`PedindoSenha`/`Erro` (um disparo duplicado depois de `Conferindo` não
   lê de novo); `acesso.exigirAcesso()`; `Lendo`; **antes**, `sync(forcar = true)` esperado no máximo **20 s** (`EsperaComTeto`,
   que a fase 4 já tem; o sync **não** é cancelado ao estourar o teto); só depois lê o `backendId` da viagem (a viagem criada sem
-  internet pode ter acabado de subir). 422 com "senha" na mensagem → `PedindoSenha` (`senhaIncorreta` se tem "incorreta");
+  internet pode ter acabado de subir). Se depois da espera a viagem ainda não tiver `backendId`, a leitura **não** é chamada
+  (sem `ciclo_id` a prévia viria sem os vínculos e o "Importar" duplicaria gastos já lançados) e a etapa vira `Erro` com
+  "Esta viagem ainda não foi enviada ao servidor. Confira a internet e tente de novo em instantes.";
+  422 com "senha" na mensagem → `PedindoSenha` (`senhaIncorreta` se tem "incorreta");
   403 de assinatura → volta ao `Escolhendo` com o aviso de assinatura; `limiteDiarioIA` → "Você chegou ao limite de leituras
   de fatura por hoje. Amanhã volta; OFX e CSV não passam pela IA e funcionam agora."; 503 → "Leitura por IA indisponível no
   momento. Tente de novo mais tarde — OFX e CSV não passam pela IA e podem funcionar."; 429 → "Muitas leituras seguidas. Espere
@@ -525,11 +528,12 @@ estabelecimento: String, cartao: String?, categoria: Categoria, recebidaEm: Inst
 - toda leitura e gravação sob **uma trava** (`Mutex`/`synchronized`): `adicionar` e `remover` leem e regravam o arquivo inteiro;
 - escrita atômica (`gravarArquivoAtomico` do cofre); arquivo ausente = lista vazia; **corrompido** (JSON que não decodifica)
   é movido para `<nome>.corrompido-<yyyyMMdd-HHmmss UTC>-<uuid>` (mesma `QuarentenaArquivo` do banco da fase 3a, poda nas 5 mais
-  novas) e lê como vazio; arquivo que **existe mas não lê** (I/O) faz `adicionar`/`remover` abortarem (ler como vazio e
-  regravar apagaria a fila inteira);
+  novas) e lê como vazio; arquivo que **existe mas não lê** (I/O) faz `ler`/`contem` lançarem e `adicionar`/`remover` abortarem
+  (ler como vazio esconderia a fila ou faria a regravação apagar a fila inteira); só o `todas()` da limpeza e dos testes tolera a falha;
 - teto de **50 por usuário** (passou, sai a mais antiga); nunca sai por tempo; tudo filtra por `userId` (itens de outro usuário
   ficam intocados e escondidos); `contem(id)`, `remover(id)` e `removerTodos(userId)` (usado pelo `apagarDadosLocais`) — os
-  dois últimos devolvem se a remoção gravou de verdade (`false` na falha de leitura/gravação);
+  dois últimos devolvem se a remoção gravou de verdade (`false` na falha de leitura/gravação; `remover` também devolve
+  `false` quando o id já não está na fila);
 - `adicionar` **lança** quando não consegue gravar (quem chama, a fase 6, responde "lance no app" em vez de "guardado").
 
 ### 10.2 `TituloDoGasto` e a viagem do dia (`services/TituloDoGasto.kt`, `services/ViagemDoDia.kt`)
@@ -546,7 +550,8 @@ estabelecimento: String, cartao: String?, categoria: Categoria, recebidaEm: Inst
 
 - **Aviso no Início** (padrão `AlertaPendencia`, abaixo do resumo, nos estados em andamento e encerrada): **"1 compra esperando
   uma viagem"** / **"N compras esperando uma viagem"** + botão **"Ver"** (dica "Ver as compras"). Relê a fila ao abrir o Início e
-  ao voltar para ele; sem usuário logado, vazia.
+  ao voltar para ele; sem usuário logado, vazia. Se o arquivo existe mas não lê, o lugar do aviso mostra a `FalhaDeLeitura` com
+  **"Tentar de novo"** e as compras já lidas não somem do estado — nunca uma fila vazia falsa.
 - **Folha "Compras sem viagem"** (`ModalBottomSheet`, altura média/cheia; botão "Fechar"): um cartão por compra, a mais recente
   primeiro: ícone da categoria, estabelecimento (1 linha), "{cartão} · dd/MM, HH:mm" (sem o cartão: só "dd/MM, HH:mm"), valor sem "R$".
   Com viagem possível: **"Lançar em {Cidade} · dd/MM"**; sem: **"Crie a viagem desta data para lançar"**. Sempre **"Descartar"**
@@ -554,12 +559,12 @@ estabelecimento: String, cartao: String?, categoria: Categoria, recebidaEm: Inst
   A folha fecha sozinha quando a última sai.
 - **"Lançar"** (`lancar(compra, dia)`): recusa **antes de gravar e sem tirar da fila** se o banco abriu só em memória por
   falta de espaço (`Abertura.semEspacoNoDisco`: "Sem espaço no celular; libere espaço e lance de novo."); confere que o `id`
-  **ainda está na fila** (a lista da folha é uma cópia: um toque duplo não lança duas vezes; vira no-op); grava o gasto pelo
-  `RepositorioViagens` com `criadoEm = recebidaEm` (a data em que a compra aconteceu, não a de hoje), título
-  `TituloDoGasto.formatar`, soma no total da viagem, `pending`; **só depois de gravar** tira da fila (se a gravação falha, o
-  item fica); um "Lançar" em voo na mesma compra faz o 2º toque virar no-op silencioso; a fila não gravando a remoção, avisa
-  "O gasto foi lançado, mas a compra continua na lista; descarte-a." (`CompraPresaNaFila`) e um "Lançar" depois dessa falha
-  repete o aviso sem criar outro gasto (o `id` fica marcado só nesse caso); pede `sync(forcar = true)`.
+  **ainda está na fila** (a lista da folha é uma cópia: um toque depois de lançado vira no-op); tira a compra da fila
+  **antes de gravar** — não regravando a remoção, nenhum gasto nasce e a tela avisa "Não foi possível lançar esta compra
+  agora. Tente de novo." (`FilaNaoGravou`); grava o gasto pelo `RepositorioViagens` com `criadoEm = recebidaEm` (a data em
+  que a compra aconteceu, não a de hoje), título `TituloDoGasto.formatar`, soma no total da viagem, `pending`; se essa
+  gravação falha, a compra volta à fila; um "Lançar" em voo na mesma compra faz o 2º toque virar no-op silencioso; pede
+  `sync(forcar = true)`.
 - A fase 5 **não** cria a fila de produção sozinha: nenhum caminho da fase 5 chama `adicionar`. Os testes e uma tela de
   teste de UI povoam a fila direto.
 
@@ -703,8 +708,8 @@ certas pelo `gasto_id`; vencimento ausente exige a data e a envia; `limiteDiario
 datas "2026-07-21" decodificam como `LocalDate` e voltam iguais.
 
 ### 12.6 Fila "sem viagem" (`ComprasAguardandoViagemTests`, 12 casos)
-Todos os 12 do iOS: ausente lê como vazia; corrompido vai para a quarentena e lê como vazio; ilegível por I/O aborta `adicionar`
-e `remover` sem apagar nada; teto de 50 por usuário tira a mais antiga; itens de outro usuário ficam intocados e escondidos;
+Todos os 12 do iOS: ausente lê como vazia; corrompido vai para a quarentena e lê como vazio; ilegível por I/O faz `ler`/`contem`
+lançarem e aborta `adicionar`/`remover` sem apagar nada; teto de 50 por usuário tira a mais antiga; itens de outro usuário ficam intocados e escondidos;
 `adicionar` lança quando não grava; duas threads juntas não perdem item; `removerTodos(userId)`. Mais: `lancar` sem espaço não
 grava nem tira da fila; toque duplo lança uma vez só; falha ao gravar mantém o item; `criadoEm` é o `recebidaEm`; data sem
 viagem = só "Descartar"; viagem apagada não conta; sobreposição escolhe a que começou primeiro; valor volta sem perder casas.

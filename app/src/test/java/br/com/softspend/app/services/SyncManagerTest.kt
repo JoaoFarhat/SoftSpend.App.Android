@@ -1,5 +1,6 @@
 package br.com.softspend.app.services
 
+import android.database.sqlite.SQLiteException
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.network.FakeSyncApi.Endpoint.POST_CICLO
 import br.com.softspend.app.network.FakeSyncApi.Endpoint.POST_DIAS_LOTE
@@ -8,6 +9,7 @@ import br.com.softspend.app.network.FakeSyncApi.Endpoint.PUT_GASTO
 import java.math.BigDecimal
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -259,9 +261,13 @@ class SyncManagerTest {
         override suspend fun contarPendentes(userId: String): Int = 0
     }
 
-    private fun managerComMotor(escopo: CoroutineScope, motor: MotorDeSync): SyncManager = SyncManager(
+    private fun managerComMotor(
+        escopo: CoroutineScope,
+        motor: MotorDeSync,
+        conectado: () -> Boolean = { true },
+    ): SyncManager = SyncManager(
         escopo = escopo,
-        estaConectado = { true },
+        estaConectado = conectado,
         usuarioAtual = { cenario.usuario.id },
         registrar = { cenario.registros.add(it) },
     ).also { it.injetarMotor(motor) }
@@ -344,4 +350,100 @@ class SyncManagerTest {
     }
 
     // endregion
+
+    private class MotorComFalha(
+        private val falhaSync: () -> Exception? = { null },
+        private val falhaContagem: () -> Exception? = { null },
+    ) : MotorDeSync {
+        val sincronizacoes = AtomicInteger()
+        val contagens = AtomicInteger()
+        val forcados: MutableList<Boolean> = Collections.synchronizedList(mutableListOf())
+
+        override suspend fun sync(userId: String, forcar: Boolean): Int {
+            sincronizacoes.incrementAndGet()
+            forcados.add(forcar)
+            falhaSync()?.let { throw it }
+            return 0
+        }
+
+        override suspend fun contarPendentes(userId: String): Int {
+            contagens.incrementAndGet()
+            falhaContagem()?.let { throw it }
+            return 0
+        }
+    }
+
+    @Test fun sqliteNoEnvioNaoPropagaENovoPedidoRoda() = runTest {
+        var falha: Exception? = SQLiteException("disco cheio")
+        val motor = MotorComFalha(falhaSync = { falha })
+        val manager = managerComMotor(this, motor)
+        manager._pendentesRestantes.value = 7
+
+        manager.pedirSync().join()
+
+        assertEquals(1, motor.sincronizacoes.get())
+        assertFalse(manager.isSyncing.value)
+        assertEquals(7, manager.pendentesRestantes.value)
+        assertTrue(cenario.registros.any { it.contains("SQLiteException") })
+        assertFalse(cenario.registros.any { it.contains("disco cheio") })
+
+        falha = null
+        manager.pedirSync(forcar = true).join()
+
+        assertEquals(2, motor.sincronizacoes.get())
+        assertEquals(listOf(false, true), motor.forcados)
+        assertEquals(0, manager.pendentesRestantes.value)
+        assertFalse(manager.isSyncing.value)
+    }
+
+    @Test fun sqliteNaContagemOfflineNaoPropagaEMantemAFaixa() = runTest {
+        var falha: Exception? = SQLiteException("erro de E/S")
+        val motor = MotorComFalha(falhaContagem = { falha })
+        val manager = managerComMotor(this, motor, conectado = { false })
+        manager._pendentesRestantes.value = 7
+
+        manager.pedirSync().join()
+
+        assertEquals(7, manager.pendentesRestantes.value)
+        assertEquals(1, motor.contagens.get())
+        assertTrue(cenario.registros.any { it.contains("SQLiteException") })
+        assertFalse(cenario.registros.any { it.contains("erro de E/S") })
+
+        falha = null
+        manager.pedirSync().join()
+
+        assertEquals(0, manager.pendentesRestantes.value)
+        assertEquals(2, motor.contagens.get())
+    }
+
+    @Test fun cancellationExceptionDoEnvioContinuaCancelando() = runTest {
+        val motor = MotorComFalha(falhaSync = { CancellationException("cancelou") })
+        val manager = managerComMotor(this, motor)
+
+        val job = manager.pedirSync()
+        job.join()
+
+        assertTrue(job.isCancelled)
+        assertFalse(manager.isSyncing.value)
+    }
+
+    @Test fun pedidoDuranteAFalhaELimpoSemRodarOutraVez() = runTest {
+        var manager: SyncManager? = null
+        val sincronizacoes = AtomicInteger()
+        val motor = object : MotorDeSync {
+            override suspend fun sync(userId: String, forcar: Boolean): Int {
+                if (sincronizacoes.incrementAndGet() == 1) manager?.pedirSync(forcar = true)?.join()
+                throw SQLiteException("disco cheio")
+            }
+
+            override suspend fun contarPendentes(userId: String): Int = 0
+        }
+        val managerCriado = managerComMotor(this, motor)
+        manager = managerCriado
+
+        managerCriado.pedirSync().join()
+
+        assertEquals(1, sincronizacoes.get())
+        assertFalse(managerCriado.isSyncing.value)
+    }
 }

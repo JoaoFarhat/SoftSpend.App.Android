@@ -29,6 +29,7 @@ import br.com.softspend.app.tema.SoftSpendTema
 import br.com.softspend.app.viewmodels.InicioViewModel
 import br.com.softspend.app.viewmodels.UsuarioMenu
 import java.io.File
+import java.io.IOException
 import java.math.BigDecimal
 import java.nio.file.Files
 import java.time.Clock
@@ -105,7 +106,32 @@ class InicioViewTest {
 
         override fun contem(id: UUID): Boolean = synchronized(trava) { compras.any { it.id == id } }
 
+        override fun adicionar(compra: CompraAguardandoViagem) {
+            synchronized(trava) { compras += compra }
+        }
+
         override fun remover(id: UUID): Boolean = false
+    }
+
+    /** Fila em memória cuja leitura falha como um arquivo ilegível até o teste liberar. */
+    private class FilaComLeituraQuebrada(comprasIniciais: List<CompraAguardandoViagem>) : FilaDeComprasAguardandoViagem {
+        private val compras = comprasIniciais.toMutableList()
+        private val trava = Any()
+
+        @Volatile var erroAoLer: Exception? = IOException("falha de leitura")
+
+        override fun ler(userId: String): List<CompraAguardandoViagem> {
+            erroAoLer?.let { throw it }
+            return synchronized(trava) { compras.filter { it.userId == userId } }
+        }
+
+        override fun contem(id: UUID): Boolean = synchronized(trava) { compras.any { it.id == id } }
+
+        override fun adicionar(compra: CompraAguardandoViagem) {
+            synchronized(trava) { compras += compra }
+        }
+
+        override fun remover(id: UUID): Boolean = synchronized(trava) { compras.removeAll { it.id == id } }
     }
 
     /** Emite a viagem uma vez e quebra como o SQLite; a releitura volta ao repositório bom. */
@@ -315,6 +341,25 @@ class InicioViewTest {
         regra.onNodeWithText("Ver").assertIsDisplayed()
     }
 
+    /** Arquivo ilegível: a falha com "Tentar de novo" ocupa o lugar do aviso até a leitura voltar. */
+    @Test fun filaIlegivelMostraTentarDeNovoNoLugarDoAviso() {
+        val repo = FakeRepositorioViagens()
+        val fila = FilaComLeituraQuebrada(listOf(compra()))
+        desenhar(vm(repo, 5, fila = fila, usuarioId = { "u1" }))
+
+        esperarTexto("Tentar de novo")
+        regra.onNodeWithText("Não foi possível ler suas viagens agora.").assertIsDisplayed()
+        regra.onNodeWithText("Tentar de novo").assertIsDisplayed()
+        regra.onNodeWithText("1 compra esperando uma viagem").assertDoesNotExist()
+
+        fila.erroAoLer = null
+        regra.onNodeWithText("Tentar de novo").performClick()
+
+        esperarTexto("1 compra esperando uma viagem")
+        regra.onNodeWithText("1 compra esperando uma viagem").assertIsDisplayed()
+        regra.onNodeWithText("Tentar de novo").assertDoesNotExist()
+    }
+
     /** §12.7: o aviso da fila "sem viagem" com N compras, numa viagem em andamento. */
     @Test fun avisoFilaComNCompras() {
         val repo = FakeRepositorioViagens()
@@ -353,6 +398,25 @@ class InicioViewTest {
         // Sem viagem naquela data (a repo falso não tem viagem em 14/11).
         regra.onNodeWithText("Crie a viagem desta data para lançar").performScrollTo().assertIsDisplayed()
         regra.onNodeWithText("Descartar").assertIsDisplayed()
+    }
+
+    @Test fun lancarSemConseguirTirarDaFilaMostraErroSemGasto() {
+        val repo = FakeRepositorioViagens()
+        repo.viagens.value = listOf(
+            viagemDeTeste(ida = LocalDate.of(2026, 11, 13), volta = LocalDate.of(2026, 11, 15)),
+        )
+        val fila = FilaRecusandoRemocao(listOf(compra()))
+        desenhar(vm(repo, 5, fila = fila, usuarioId = { "u1" }))
+
+        esperarTexto("1 compra esperando uma viagem")
+        regra.onNodeWithText("Ver").performClick()
+        esperarTexto("Lançar em Cuiabá, MT · 14/11")
+        regra.onNodeWithText("Lançar em Cuiabá, MT · 14/11").performScrollTo().performClick()
+
+        esperarTexto("Não foi possível lançar esta compra agora. Tente de novo.")
+        regra.onNodeWithText("Não foi possível lançar esta compra agora. Tente de novo.").assertIsDisplayed()
+        regra.onNodeWithText("Compras sem viagem").assertIsDisplayed()
+        assertTrue(repo.gastosGravados.isEmpty())
     }
 
     @Test fun descartarSemConseguirRemoverMostraErroComAFolhaAberta() {

@@ -1,5 +1,6 @@
 package br.com.softspend.app.models
 
+import br.com.softspend.app.services.LimiteValor
 import java.math.BigDecimal
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
@@ -168,6 +169,13 @@ class FormularioViagemTest {
         assertNull(f.erro)
     }
 
+    @Test fun diariaNoTetoEmOnzeDiasAvisaOTetoDoTotal() {
+        val f = FormularioViagem.novo(ida = d(20), volta = d(30), hoje = hoje)
+            .editarDiaria("99999999,99")
+        assertEquals("1.099.999.999,89", f.totalTexto)
+        assertEquals(LimiteValor.MENSAGEM, f.erro)
+    }
+
     // endregion
 
     // region Janela de datas (servidor: hoje ± 5 anos)
@@ -295,15 +303,17 @@ class FormularioViagemTest {
         // Teclado decimal de aparelho em inglês usa ponto.
         assertValor("450.50", lerValorDigitado("450.50"))
         assertValor("10.56", lerValorDigitado("10,555"))
+        assertValor("9999999999.99", lerValorDigitado("9.999.999.999,99"))
         assertNull(lerValorDigitado(""))
         assertNull(lerValorDigitado("abc"))
         assertNull(lerValorDigitado("1,2,3"))
-        assertNull(lerValorDigitado("9".repeat(15)))
+        assertValor("999999999999999", lerValorDigitado("9".repeat(15)))
+        assertNull(lerValorDigitado("9".repeat(25)))
     }
 
-    @Test fun campoDeValorCortaTextoColadoEm14Caracteres() {
-        assertEquals(14, formulario().editarTotal("1".repeat(100)).totalTexto.length)
-        assertEquals(14, formulario().editarDiaria("1".repeat(100)).diariaTexto.length)
+    @Test fun campoDeValorCortaTextoColadoEm24Caracteres() {
+        assertEquals(24, formulario().editarTotal("1".repeat(100)).totalTexto.length)
+        assertEquals(24, formulario().editarDiaria("1".repeat(100)).diariaTexto.length)
     }
 
     // endregion

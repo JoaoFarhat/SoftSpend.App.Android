@@ -135,7 +135,12 @@ fun InicioView(
                             }
                         }
                         estado.viagem == null || resumo == null -> {
-                            AvisoFila(quantidade = estado.comprasFila.size, aoVer = { vm.abrirFila() })
+                            AvisoOuFalhaDaFila(
+                                quantidade = estado.comprasFila.size,
+                                falhou = estado.leituraDaFilaFalhou,
+                                aoVer = { vm.abrirFila() },
+                                aoTentarDeNovo = { vm.recarregarFila() },
+                            )
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier.fillMaxWidth().padding(vertical = Espaco.g),
@@ -176,7 +181,12 @@ fun InicioView(
                                 )
                             }
 
-                            AvisoFila(quantidade = estado.comprasFila.size, aoVer = { vm.abrirFila() })
+                            AvisoOuFalhaDaFila(
+                                quantidade = estado.comprasFila.size,
+                                falhou = estado.leituraDaFilaFalhou,
+                                aoVer = { vm.abrirFila() },
+                                aoTentarDeNovo = { vm.recarregarFila() },
+                            )
 
                             when (val e = resumo.estado) {
                                 is EstadoViagem.Antes -> {
@@ -316,6 +326,29 @@ private fun RodapeInicio(estado: EstadoInicio, irPara: (String) -> Unit) {
                 }
             }
         }
+    }
+}
+
+/**
+ * O lugar da fila no Início: com a leitura boa, o aviso de sempre; com o
+ * arquivo ilegível, a falha com "Tentar de novo" — nunca uma fila vazia falsa.
+ */
+@Composable
+private fun AvisoOuFalhaDaFila(
+    quantidade: Int,
+    falhou: Boolean,
+    aoVer: () -> Unit,
+    aoTentarDeNovo: () -> Unit,
+) {
+    if (falhou) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.fillMaxWidth().padding(top = Espaco.g),
+        ) {
+            FalhaDeLeitura(aoTentarDeNovo = aoTentarDeNovo)
+        }
+    } else {
+        AvisoFila(quantidade = quantidade, aoVer = aoVer)
     }
 }
 

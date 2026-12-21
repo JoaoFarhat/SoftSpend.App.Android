@@ -8,7 +8,7 @@ import java.util.Locale
  * O valor da compra digitado no atalho "Registrar gasto" (porta de
  * `ValorDaCompra.interpretar` do `Services/RegistroApplePay.swift` do iOS;
  * docs/open-finance-e-atalhos-android.md §4.2): "R$ 12,34", "12,34", "12.34",
- * "1.234,56", "1,234.56", "1.234".
+ * "1.234,56", "1,234.56", "1.234", "1,234".
  *
  * Sem a checagem de moeda estrangeira do iOS (D4): o campo só aceita número em
  * reais, e qualquer símbolo que não seja `R$`/`BRL` já é recusado como lixo.
@@ -37,15 +37,14 @@ object ValorDaCompra {
                 t.replace(",", "")
             }
         } else if (t.contains(',')) {
-            // Duas vírgulas ou mais, sem ponto: milhar ("1,234,567"); uma só é decimal.
-            t = if (t.count { it == ',' } > 1) t.replace(",", "") else t.replace(',', '.')
+            // Vírgula em grupos de milhar sai; uma vírgula só fora desse formato é decimal.
+            t = when {
+                ehMilhar(t, ',') -> t.replace(",", "")
+                t.count { it == ',' } == 1 -> t.replace(',', '.')
+                else -> t
+            }
         } else if (t.contains('.')) {
-            // Ponto seguido de exatamente 3 dígitos (e nada mais) é milhar: "1.234", "12.345.678".
-            val partes = t.split('.')
-            val ehMilhar = partes.size > 1 &&
-                partes.drop(1).all { it.length == 3 } &&
-                partes[0].length in 1..3
-            if (ehMilhar) t = t.replace(".", "")
+            if (ehMilhar(t, '.')) t = t.replace(".", "")
         }
 
         // Só dígitos com no máximo um ponto: "1.234.5" e "12." não passam.
@@ -55,6 +54,18 @@ object ValorDaCompra {
         if (arredondado.signum() == 0) return null
         if (arredondado > TETO) return null
         return arredondado
+    }
+
+    /**
+     * Separador único ou repetido seguido de grupos de exatamente 3 dígitos,
+     * com 1 a 3 dígitos antes e sem zero à esquerda ("1,234", "12.345.678").
+     */
+    private fun ehMilhar(t: String, separador: Char): Boolean {
+        val partes = t.split(separador)
+        return partes.size > 1 &&
+            partes.drop(1).all { it.length == 3 } &&
+            partes[0].length in 1..3 &&
+            partes[0].first() != '0'
     }
 
     /**

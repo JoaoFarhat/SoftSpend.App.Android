@@ -13,7 +13,13 @@ import java.time.temporal.ChronoUnit
 // dinheiro em [BigDecimal].
 
 /** Teto do campo digitado, como o da cotação: texto colado enorme não vira conta pesada. */
-private const val MAX_CARACTERES_VALOR = 14
+private const val MAX_CARACTERES_VALOR = 24
+
+private fun textoDeValorLimpo(texto: String): String =
+    texto.replace("R$", "").filter { !it.isWhitespace() }
+
+internal fun textoDeValorPassaDoLimite(texto: String): Boolean =
+    textoDeValorLimpo(texto).length > MAX_CARACTERES_VALOR
 
 /**
  * Lê um valor em reais digitado em pt-BR ("2.700,00", "R$ 1.183", "450"),
@@ -22,7 +28,7 @@ private const val MAX_CARACTERES_VALOR = 14
  * o `.plain` do iOS). `null` se não for número.
  */
 fun lerValorDigitado(texto: String): BigDecimal? {
-    var s = texto.replace("R$", "").filter { !it.isWhitespace() }
+    var s = textoDeValorLimpo(texto)
     if (s.isEmpty() || s.length > MAX_CARACTERES_VALOR) return null
     val pontos = s.count { it == '.' }
     if (s.contains(',')) {
@@ -32,6 +38,7 @@ fun lerValorDigitado(texto: String): BigDecimal? {
     } else {
         s = s.replace(".", "")
     }
+    if (s.length > MAX_CARACTERES_VALOR) return null
     if (!s.all { it in '0'..'9' || it == '.' }) return null
     if (s.count { it == '.' } > 1) return null
     if (!s.any { it in '0'..'9' }) return null
@@ -116,17 +123,20 @@ data class FormularioViagem(
     /** Primeiro problema que impede salvar; `null` quando pode salvar. */
     val erroDeValidacao: ErroDeValidacao?
         get() {
-            if (destino.isBlank()) return ErroDeValidacao(CampoErro.DESTINO, "Informe o destino")
-            if (dias < 1) return ErroDeValidacao(CampoErro.VOLTA, "A volta precisa ser no dia da ida ou depois")
             val total = this.total
-            if (total == null || total.signum() <= 0) {
-                return ErroDeValidacao(CampoErro.TOTAL, "Informe o total ou a diária")
-            }
+            val diaria = this.diaria
             // Acima do teto o servidor devolve 422 e a viagem ficava tentando subir
             // para sempre. A diária digitada vira o total (diária × dias): basta
             // conferir os dois campos como lidos.
-            if (total > LimiteValor.MAXIMO || (diaria ?: BigDecimal.ZERO) > LimiteValor.MAXIMO) {
+            if (textoDeValorPassaDoLimite(totalTexto) || textoDeValorPassaDoLimite(diariaTexto) ||
+                (total != null && total > LimiteValor.MAXIMO) || (diaria != null && diaria > LimiteValor.MAXIMO)
+            ) {
                 return ErroDeValidacao(CampoErro.TOTAL, LimiteValor.MENSAGEM)
+            }
+            if (destino.isBlank()) return ErroDeValidacao(CampoErro.DESTINO, "Informe o destino")
+            if (dias < 1) return ErroDeValidacao(CampoErro.VOLTA, "A volta precisa ser no dia da ida ou depois")
+            if (total == null || total.signum() <= 0) {
+                return ErroDeValidacao(CampoErro.TOTAL, "Informe o total ou a diária")
             }
             // Na edição a janela só barra a data que mudou.
             val janela = intervaloDatas

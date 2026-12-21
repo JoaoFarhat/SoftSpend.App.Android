@@ -92,7 +92,12 @@ private object CategoriaDaFila : KSerializer<Categoria> {
  * fila falsa em memória.
  */
 interface FilaDeComprasAguardandoViagem {
-    /** Itens do usuário, na ordem da fila (quem mostra ordena por `recebidaEm`). */
+    /**
+     * Itens do usuário, na ordem da fila (quem mostra ordena por `recebidaEm`).
+     * Arquivo ausente devolve lista vazia; JSON corrompido vai para a quarentena
+     * e devolve lista vazia. Arquivo que existe mas não lê lança — quem chama
+     * avisa em vez de mostrar uma fila vazia que não é verdade.
+     */
     fun ler(userId: String): List<CompraAguardandoViagem>
 
     /**
@@ -103,7 +108,10 @@ interface FilaDeComprasAguardandoViagem {
      */
     fun contem(id: UUID): Boolean
 
-    /** Tira o item da fila e devolve se saiu de verdade. */
+    /** Guarda a compra e lança quando a gravação falha. */
+    fun adicionar(compra: CompraAguardandoViagem)
+
+    /** Tira o item da fila e devolve se ele existia e saiu de verdade. */
     fun remover(id: UUID): Boolean
 }
 
@@ -116,9 +124,9 @@ interface FilaDeComprasAguardandoViagem {
  *   `<nome>.corrompido-<data>-<uuid>` ([QuarentenaArquivo], poda nas 5 mais
  *   novas) e lê como lista vazia — sobrescrever direto perderia os itens de
  *   todos os usuários.
- * - Arquivo que existe mas não lê (permissão, I/O) faz [contem] lançar e
- *   [adicionar]/[remover] abortarem: ler como vazio deixaria a gravação
- *   apagar a fila inteira.
+ * - Arquivo que existe mas não lê (permissão, I/O) faz [ler] e [contem]
+ *   lançarem e [adicionar]/[remover] abortarem: ler como vazio deixaria a
+ *   tela esconder a fila ou a gravação apagar a fila inteira.
  * - Toda leitura e gravação passa por [trava]: [adicionar]/[remover] leem e
  *   regravam o arquivo inteiro e, sem serializar, duas escritas juntas
  *   perderiam itens.
@@ -136,15 +144,30 @@ class ComprasAguardandoViagem(
     /** Serializa ler+regravar o arquivo inteiro. */
     private val trava = Any()
 
-    /** Itens do usuário, na ordem do arquivo (quem mostra ordena por `recebidaEm`). */
-    override fun ler(userId: String): List<CompraAguardandoViagem> = todas().filter { it.userId == userId }
+    /**
+     * Itens do usuário, na ordem do arquivo (quem mostra ordena por
+     * `recebidaEm`). Arquivo que existe mas não lê **lança** — o Início mostra
+     * a falha com "Tentar de novo" e o registro rápido desiste de gravar.
+     */
+    override fun ler(userId: String): List<CompraAguardandoViagem> = synchronized(trava) {
+        try {
+            todasTrancado().filter { it.userId == userId }
+        } catch (e: Exception) {
+            registrar("Não leu a fila: ${e::class.simpleName}")
+            throw e
+        }
+    }
 
-    /** Todos os itens, de todos os usuários (a limpeza e os testes usam). */
+    /**
+     * Todos os itens, de todos os usuários. Versão tolerante para a limpeza e
+     * os testes: uma falha vira lista vazia no log, nunca exceção. Quem decide
+     * pela pessoa (o Início, o registro rápido) usa [ler], que lança.
+     */
     fun todas(): List<CompraAguardandoViagem> = synchronized(trava) {
         try {
             todasTrancado()
         } catch (e: Exception) {
-            registrar("Não leu a fila: ${e.message}")
+            registrar("Não leu a fila: ${e::class.simpleName}")
             emptyList()
         }
     }
@@ -164,7 +187,7 @@ class ComprasAguardandoViagem(
     /** Guarda a compra e **lança** quando a gravação falha — quem chama (a
      *  fase 6) responde "lance no app" em vez de "guardado" com a compra
      *  perdida. */
-    fun adicionar(compra: CompraAguardandoViagem) {
+    override fun adicionar(compra: CompraAguardandoViagem) {
         synchronized(trava) {
             val lista = todasTrancado().toMutableList()
             lista.add(compra)
@@ -181,26 +204,28 @@ class ComprasAguardandoViagem(
     }
 
     /**
-     * Tira o item da fila e devolve se saiu de verdade do arquivo. Falha na
-     * leitura ou na gravação devolve `false` (e sai no log) e deixa o item —
-     * o usuário pode tentar de novo; nunca some compra sem querer (nem grava
-     * uma lista "vazia" por cima de um arquivo ilegível). Quem precisa saber
-     * se a compra ficou para trás (o `lancar`, o `apagarDadosLocais`) olha o
-     * retorno; quem só descarta ignora.
+     * Tira o item da fila e devolve se ele existia e saiu de verdade do
+     * arquivo. Id ausente, falha na leitura ou na gravação devolvem `false`
+     * (a falha sai no log) e nada é regravado — o usuário pode tentar de
+     * novo; nunca some compra sem querer (nem grava uma lista "vazia" por
+     * cima de um arquivo ilegível). Quem precisa saber se a compra ficou
+     * para trás (o `lancar`, o `apagarDadosLocais`) olha o retorno; quem só
+     * descarta ignora.
      */
     override fun remover(id: UUID): Boolean = synchronized(trava) {
         val lista = try {
             todasTrancado()
         } catch (e: Exception) {
-            registrar("Não leu a fila para remover: ${e.message}")
+            registrar("Não leu a fila para remover: ${e::class.simpleName}")
             return@synchronized false
         }
         val restantes = lista.filterNot { it.id == id }
+        if (restantes.size == lista.size) return@synchronized false
         try {
             gravar(restantes)
             true
         } catch (e: Exception) {
-            registrar("Não gravou a fila depois de remover: ${e.message}")
+            registrar("Não gravou a fila depois de remover: ${e::class.simpleName}")
             false
         }
     }
@@ -215,7 +240,7 @@ class ComprasAguardandoViagem(
         val lista = try {
             todasTrancado()
         } catch (e: Exception) {
-            registrar("Não leu a fila para remover todos: ${e.message}")
+            registrar("Não leu a fila para remover todos: ${e::class.simpleName}")
             return@synchronized false
         }
         val restantes = lista.filter { it.userId != userId }
@@ -224,7 +249,7 @@ class ComprasAguardandoViagem(
             gravar(restantes)
             true
         } catch (e: Exception) {
-            registrar("Não gravou a fila depois de remover todos: ${e.message}")
+            registrar("Não gravou a fila depois de remover todos: ${e::class.simpleName}")
             false
         }
     }
@@ -263,7 +288,7 @@ class ComprasAguardandoViagem(
             Files.move(arquivo.toPath(), copia.toPath())
             registrar("Fila corrompida movida para ${copia.name}")
         } catch (e: Exception) {
-            registrar("Fila corrompida; não deu para mover: ${e.message}")
+            registrar("Fila corrompida; não deu para mover: ${e::class.simpleName}")
             throw e
         }
         QuarentenaArquivo.podar(de = arquivo)

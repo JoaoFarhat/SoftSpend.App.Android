@@ -24,14 +24,21 @@ object LimiteTexto {
 }
 
 /**
- * Teto de valor que o servidor impõe (`max_digits=10, decimal_places=2` nos
- * DTOs), o `LimiteValor` do `LimiteTexto.swift`. Sem ele, um zero a mais no
- * gasto ou no total/diária da viagem voltava 422 e o sync retentava para sempre.
+ * Tetos de valor que o servidor impõe (`max_digits=10` nos valores em reais e
+ * `max_digits=12` no valor original em outra moeda, ambos com `decimal_places=2`),
+ * o `LimiteValor` do `LimiteTexto.swift`. Sem eles, um zero a mais no gasto ou no
+ * total/diária da viagem voltava 422 e o sync retentava para sempre.
  */
 object LimiteValor {
     /** R$ 99.999.999,99. */
     val MAXIMO: java.math.BigDecimal = java.math.BigDecimal("99999999.99")
 
+    /** 9.999.999.999,99 na moeda original. */
+    val MAXIMO_ORIGINAL: java.math.BigDecimal = java.math.BigDecimal("9999999999.99")
+
     /** Frase única do teto, no formulário da viagem e no do gasto. */
     const val MENSAGEM = "O valor máximo é R$ 99.999.999,99"
+
+    /** Frase do teto do valor digitado em outra moeda. */
+    const val MENSAGEM_ORIGINAL = "O valor máximo é 9.999.999.999,99"
 }

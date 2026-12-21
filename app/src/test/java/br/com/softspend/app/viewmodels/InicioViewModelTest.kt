@@ -13,6 +13,7 @@ import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.FilaDeComprasAguardandoViagem
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.Repositorio
+import br.com.softspend.app.services.ViagemDoDia
 import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
 import java.io.File
@@ -112,6 +113,7 @@ class InicioViewModelTest {
         private val chamadas = Collections.synchronizedList(mutableListOf<ChamadaDaFila>())
 
         @Volatile var resultadoDaRemocao = true
+        @Volatile var erroAoLer: Exception? = null
         @Volatile var erroAoRemover: Exception? = null
         @Volatile var erroAoContem: Exception? = null
 
@@ -121,6 +123,7 @@ class InicioViewModelTest {
 
         override fun ler(userId: String): List<CompraAguardandoViagem> {
             registrar("ler")
+            erroAoLer?.let { throw it }
             return synchronized(trava) { compras.filter { it.userId == userId } }
         }
 
@@ -130,12 +133,16 @@ class InicioViewModelTest {
             return synchronized(trava) { compras.any { it.id == id } }
         }
 
+        override fun adicionar(compra: CompraAguardandoViagem) {
+            registrar("adicionar")
+            synchronized(trava) { compras += compra }
+        }
+
         override fun remover(id: UUID): Boolean {
             registrar("remover")
             erroAoRemover?.let { throw it }
             if (!resultadoDaRemocao) return false
-            synchronized(trava) { compras.removeAll { item -> item.id == id } }
-            return true
+            return synchronized(trava) { compras.removeAll { item -> item.id == id } }
         }
 
         fun quantas(metodo: String): Int = synchronized(chamadas) { chamadas.count { it.metodo == metodo } }
@@ -145,12 +152,12 @@ class InicioViewModelTest {
         fun quantidade(): Int = synchronized(trava) { compras.size }
     }
 
-    /** Repassa tudo ao fake, menos o `observarViagens` — que o teste controla. */
-    private class RepositorioComViagensControladas(
+    /** Repassa tudo ao fake, menos o `destinoNoDia` — que o teste controla. */
+    private class RepositorioComDestinosControlados(
         base: Repositorio,
-        private val leitura: () -> Flow<List<Viagem>>,
+        private val leitura: suspend (LocalDate, ZoneId) -> ViagemDoDia.Destino?,
     ) : Repositorio by base {
-        override fun observarViagens(): Flow<List<Viagem>> = leitura()
+        override suspend fun destinoNoDia(data: LocalDate, fuso: ZoneId): ViagemDoDia.Destino? = leitura(data, fuso)
     }
 
     /** A primeira leitura do Início quebra como o SQLite; na seguinte o repositório volta ao normal. */
@@ -204,19 +211,25 @@ class InicioViewModelTest {
         assertTrue(descricao, condicao())
     }
 
+    private fun montarVmComFilaFalsa(
+        fila: FilaFalsa,
+        io: CoroutineDispatcher,
+        repositorio: Repositorio = repo,
+    ): InicioViewModel = InicioViewModel(
+        repositorio,
+        relogio,
+        fila = fila,
+        usuarioId = { "u1" },
+        despachanteIO = io,
+        sincronizar = {},
+    )
+
     private fun vmComFilaFalsa(
         fila: FilaFalsa,
         io: CoroutineDispatcher,
         repositorio: Repositorio = repo,
     ): InicioViewModel {
-        val vm = InicioViewModel(
-            repositorio,
-            relogio,
-            fila = fila,
-            usuarioId = { "u1" },
-            despachanteIO = io,
-            sincronizar = {},
-        )
+        val vm = montarVmComFilaFalsa(fila, io, repositorio)
         esperarAte("a leitura inicial da fila não terminou") { vm.estado.value.comprasFila.isNotEmpty() }
         return vm
     }
@@ -529,7 +542,7 @@ class InicioViewModelTest {
     /** A leitura das viagens falhou: a folha não abre com destinos errados; o diálogo avisa para tentar de novo. */
     @Test fun abrirFilaSemConseguirLerViagensNaoAbreEMostraErro() {
         val fila = FilaFalsa(listOf(compraDaFila()))
-        val repositorioQuebrado = RepositorioComViagensControladas(repo) { throw IOException("falha no banco") }
+        val repositorioQuebrado = RepositorioComDestinosControlados(repo) { _, _ -> throw IOException("falha no banco") }
         val vm = vmComFilaFalsa(fila, dispatcher, repositorioQuebrado)
 
         vm.abrirFila()
@@ -546,8 +559,8 @@ class InicioViewModelTest {
     /** Cancelar a leitura (sair da tela, por exemplo) não é falha do banco: não abre a folha nem vira diálogo. */
     @Test fun cancelamentoAoLerViagensNaoAbreNemViraErro() {
         val fila = FilaFalsa(listOf(compraDaFila()))
-        val repositorioCancelado = RepositorioComViagensControladas(repo) {
-            flow<List<Viagem>> { throw CancellationException("saiu da tela") }
+        val repositorioCancelado = RepositorioComDestinosControlados(repo) { _, _ ->
+            throw CancellationException("saiu da tela")
         }
         val vm = vmComFilaFalsa(fila, dispatcher, repositorioCancelado)
 
@@ -558,6 +571,49 @@ class InicioViewModelTest {
         assertFalse(estado.filaAberta)
         assertTrue(estado.destinosCompras.isEmpty())
         assertNull(estado.erro)
+    }
+
+    /** Arquivo ilegível já na abertura: estado de falha (não fila vazia) e o "Tentar de novo" relê. */
+    @Test fun erroNaLeituraInicialDaFilaViraFalhaERecarregaNoTentarDeNovo() {
+        semExcecaoEscapada {
+            val compra = compraDaFila()
+            val fila = FilaFalsa(listOf(compra)).apply { erroAoLer = IOException("falha de leitura") }
+            val vm = montarVmComFilaFalsa(fila, dispatcher)
+            scheduler.advanceUntilIdle()
+
+            val estado = vm.estado.value
+            assertTrue(estado.leituraDaFilaFalhou)
+            // Nunca houve leitura boa para mostrar, mas a falha deixa claro que isto não é uma fila vazia.
+            assertTrue(estado.comprasFila.isEmpty())
+            assertNull(estado.erro)
+
+            fila.erroAoLer = null
+            vm.recarregarFila()
+            scheduler.advanceUntilIdle()
+
+            val recuperado = vm.estado.value
+            assertFalse(recuperado.leituraDaFilaFalhou)
+            assertEquals(listOf(compra), recuperado.comprasFila)
+        }
+    }
+
+    /** A releitura falhou depois de uma leitura boa: as compras já mostradas não somem do estado. */
+    @Test fun erroAoRelerFilaNaoApagaComprasJaMostradas() {
+        semExcecaoEscapada {
+            val compra = compraDaFila()
+            val fila = FilaFalsa(listOf(compra))
+            val vm = vmComFilaFalsa(fila, dispatcher)
+            assertEquals(listOf(compra), vm.estado.value.comprasFila)
+
+            fila.erroAoLer = IOException("falha de leitura")
+            vm.recarregarFila()
+            scheduler.advanceUntilIdle()
+
+            val estado = vm.estado.value
+            assertTrue(estado.leituraDaFilaFalhou)
+            assertEquals(listOf(compra), estado.comprasFila)
+            assertNull(estado.erro)
+        }
     }
 
     /** `recarregarFila` lê no IO injetado e segue da mais recente para a mais antiga. */
@@ -706,6 +762,48 @@ class InicioViewModelTest {
         assertEquals(gastosAntes, repo.gastosGravados.size)
         assertEquals(0, fila.quantas("remover"))
         assertEquals(listOf(compra), estado.comprasFila)
+    }
+
+    /** A fila não regravou a remoção: o gasto não nasce e a tela avisa. */
+    @Test fun lancarSemConseguirTirarDaFilaMostraErroSemGravar() {
+        val compra = compraDaFila()
+        val viagem = viagemDeTeste(ida = dia(1), volta = dia(10))
+        repo.viagens.value = listOf(viagem)
+        val gastosAntes = repo.gastosGravados.size
+        val fila = FilaFalsa(listOf(compra)).apply { resultadoDaRemocao = false }
+        val vm = vmComFilaFalsa(fila, dispatcher)
+        vm.abrirFila()
+        scheduler.advanceUntilIdle()
+        assertTrue(compra.id in vm.estado.value.destinosCompras)
+
+        vm.lancar(compra)
+        scheduler.advanceUntilIdle()
+
+        val estado = vm.estado.value
+        assertEquals("Não foi possível lançar esta compra agora. Tente de novo.", estado.erro?.mensagem)
+        assertEquals(gastosAntes, repo.gastosGravados.size)
+        assertEquals(1, fila.quantas("remover"))
+        assertEquals(listOf(compra), estado.comprasFila)
+    }
+
+    /** A gravação falhou depois da remoção: a compra volta à fila que a tela relê. */
+    @Test fun lancarComGravacaoFalhandoDevolveACompraParaAFila() {
+        val compra = compraDaFila()
+        val viagem = viagemDeTeste(ida = dia(1), volta = dia(10))
+        repo.viagens.value = listOf(viagem)
+        repo.erroNaProximaEscrita = IOException("falha ao gravar")
+        val fila = FilaFalsa(listOf(compra))
+        val vm = vmComFilaFalsa(fila, dispatcher)
+        vm.abrirFila()
+        scheduler.advanceUntilIdle()
+        assertTrue(compra.id in vm.estado.value.destinosCompras)
+
+        vm.lancar(compra)
+        scheduler.advanceUntilIdle()
+
+        assertEquals(0, repo.gastosGravados.size)
+        assertEquals(1, fila.quantas("adicionar"))
+        assertEquals(listOf(compra), vm.estado.value.comprasFila)
     }
 
     @Test fun tocarNaMesmaBarraEsconde() {

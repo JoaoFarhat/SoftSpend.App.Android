@@ -2,13 +2,16 @@ package br.com.softspend.app.services
 
 import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.EstadoDaLeitura
+import br.com.softspend.app.models.Gasto
 import br.com.softspend.app.models.GastoComViagem
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.cicloDoInicio
+import br.com.softspend.app.models.proximaViagemDoPainel
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,12 +48,27 @@ internal class FakeRepositorioViagens : Repositorio {
     override fun observarViagemDoInicio(hoje: Flow<LocalDate>): Flow<Viagem?> =
         // O fuso só entra no ano do `periodo` de viagem sem dias; o do teste é o da máquina.
         combine(viagens, hoje) { lista, h -> cicloDoInicio(lista, h, fusoDoCelular()) }
+    override fun observarViagensDoPainel(hoje: Flow<LocalDate>): Flow<ViagensDoPainel> =
+        combine(viagens, hoje) { lista, h ->
+            val atual = cicloDoInicio(lista, h, fusoDoCelular())
+            ViagensDoPainel(atual, proximaViagemDoPainel(lista, atual, fusoDoCelular()))
+        }
     override fun observarGasto(gastoId: UUID): Flow<GastoComViagem?> =
         viagens.map { lista ->
             lista.firstNotNullOfOrNull { v ->
                 v.dias.firstNotNullOfOrNull { d -> d.gastos.firstOrNull { it.id == gastoId }?.let { GastoComViagem(it, d, v) } }
             }
         }
+
+    var chamadasDestinoNoDia = 0
+    override suspend fun destinoNoDia(data: LocalDate, fuso: ZoneId): ViagemDoDia.Destino? {
+        chamadasDestinoNoDia++
+        erroNaLeitura?.let { erroNaLeitura = null; throw it }
+        return ViagemDoDia.viagemEDia(data, viagens.value, fuso)
+    }
+
+    override suspend fun gastosCriadosDepois(limite: Instant): List<Gasto> =
+        viagens.value.flatMap { it.dias }.flatMap { it.gastos }.filter { it.criadoEm.isAfter(limite) }
 
     var erroNaProximaAtualizacao: Exception? = null
 

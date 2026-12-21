@@ -38,7 +38,7 @@ import org.robolectric.annotation.Config
  * Teste novo da fase 6b (docs/open-finance-e-atalhos-android.md §4.7): a
  * compra registrada pelo atalho **sem viagem aberta** aparece no aviso do
  * Início e na folha "Compras sem viagem" da 5e, e "Lançar em …" a leva para o
- * dia da compra, tirando-a da fila só depois de gravar. Tudo de verdade: o
+ * dia da compra, tirando-a da fila antes de gravar. Tudo de verdade: o
  * `RegistroRapido`, a fila num arquivo, o Room em memória e o `InicioViewModel`.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -129,9 +129,11 @@ class RegistroRapidoNoInicioTest {
         regra.onNodeWithText("Lançar em Cuiabá, MT", substring = true).performScrollTo().performClick()
         // O Room responde fora da thread da tela e a volta para o ViewModel é
         // postada na fila principal: cada volta da espera a esvazia (`waitForIdle`).
+        // Como a compra sai da fila antes de gravar, fila vazia sozinha não
+        // prova que o gasto já existe — espera as duas coisas.
         regra.waitUntil(30_000) {
             regra.waitForIdle()
-            fila.ler(userId).isEmpty()
+            fila.ler(userId).isEmpty() && runBlocking { s.gastos().size == 1 }
         }
 
         // Gravou no dia da compra (hoje, o primeiro dia da viagem), com o `criadoEm` da compra.
@@ -144,7 +146,7 @@ class RegistroRapidoNoInicioTest {
         assertValor("43.10", runBlocking { s.ciclo() }.gastoTotal)
     }
 
-    /** O item só sai da fila depois de gravar: a gravação recusada deixa a compra lá. */
+    /** A recusa por falta de espaço nem tira a compra da fila. */
     @Test fun lancarQueNaoGravaDeixaACompraNaFila() {
         registrarPeloAtalho()
         runBlocking { s.criarViagem(qtdDias = 3, titulo = "Cuiabá, MT") }

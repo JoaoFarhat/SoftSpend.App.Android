@@ -124,10 +124,23 @@ class ComprasAguardandoViagemTest {
         assertTrue(lida.contem(item.id))
     }
 
-    /** Arquivo ausente não é falha: o id simplesmente não está na fila. */
-    @Test fun contemComArquivoAusenteDevolveFalse() {
+    /** Arquivo ausente não é falha: a fila lê como vazia e o id simplesmente não está nela. */
+    @Test fun lerEContemComArquivoAusenteDevolvemVazioEFalse() {
         assertFalse(arquivo.exists())
+        assertTrue(fila.ler(userId).isEmpty())
         assertFalse(fila.contem(UUID.randomUUID()))
+    }
+
+    /** O `ler` também manda o JSON corrompido para a quarentena e devolve vazio. */
+    @Test fun lerComArquivoCorrompidoVaiParaQuarentenaEDevolveVazio() {
+        arquivo.writeText("lixo não-json")
+
+        assertTrue(fila.ler(userId).isEmpty())
+
+        assertFalse(arquivo.exists())
+        val corrompidos = corrompidos()
+        assertEquals(1, corrompidos.size)
+        assertEquals("lixo não-json", corrompidos.single().readText())
     }
 
     /** Passou de 50 no mesmo usuário, a mais antiga (`recebidaEm`) sai. */
@@ -216,19 +229,24 @@ class ComprasAguardandoViagemTest {
         pasta.listFiles()?.filter { it.name.startsWith("${arquivo.name}.corrompido-") } ?: emptyList()
 
     /**
-     * Arquivo que existe mas não lê (I/O): `ler` segue vazio para não derrubar
-     * a folha, `contem` lança para o "Lançar" avisar, e `adicionar`/`remover`
-     * abortam **sem apagar nada** — ler como vazio e regravar apagaria a fila
-     * inteira. Voltou a leitura, a fila continua lá.
+     * Arquivo que existe mas não lê (I/O): `ler` e `contem` lançam para quem
+     * decide avisar, `todas` segue vazio só para a limpeza/testes, e
+     * `adicionar`/`remover` abortam **sem apagar nada** — ler como vazio e
+     * regravar apagaria a fila inteira. Voltou a leitura, a fila continua lá.
      */
     @Test fun arquivoIlegivelNaoEhLidoComoVazioNemSobrescrito() {
+        val registros = mutableListOf<String>()
+        val fila = ComprasAguardandoViagem(arquivo, registrar = { registros += it })
         fila.adicionar(compra(valor = BigDecimal("42")))
         val originais = arquivo.readBytes()
         // Uma pasta no lugar do arquivo: existe, mas não lê.
         check(arquivo.delete())
         check(arquivo.mkdir())
         try {
-            assertTrue(fila.ler(userId).isEmpty())
+            try {
+                fila.ler(userId)
+                fail("ler num arquivo ilegível tinha que lançar")
+            } catch (e: Exception) { /* esperado */ }
             assertTrue(fila.todas().isEmpty())
             try {
                 fila.contem(UUID.randomUUID())
@@ -248,6 +266,10 @@ class ComprasAguardandoViagemTest {
             check(arquivo.delete())
             arquivo.writeBytes(originais)
         }
+        assertTrue(
+            "log com mais que o tipo do erro: ${registros.firstOrNull()}",
+            registros.first().matches(Regex("Não leu a fila: [A-Za-z0-9]+")),
+        )
         assertEquals(listOf(BigDecimal("42")), fila.ler(userId).map { it.valor })
     }
 
@@ -299,6 +321,15 @@ class ComprasAguardandoViagemTest {
         assertTrue(fila.ler("u1").isEmpty())
         assertEquals(listOf(c), fila.ler("u2"))
         assertEquals(1, fila.todas().size)
+    }
+
+    /** Id que não está na fila não conta como removido: o "Lançar" não pode seguir por engano. */
+    @Test fun removerComIdForaDaFilaDevolveFalse() {
+        val item = compra()
+        fila.adicionar(item)
+
+        assertFalse(fila.remover(UUID.randomUUID()))
+        assertEquals(listOf(item), fila.ler(userId))
     }
 
     /** `remover`/`removerTodos` devolvem `false` quando a fila não grava — e nada se perde. */
@@ -421,18 +452,39 @@ class ComprasAguardandoViagemTest {
         assertEquals(0, banco().gastoDao().listarDoDia(destino.dia.id, userId).size)
     }
 
-    /** "Lançar" grava o gasto e tira o item da fila **depois** do save; `criadoEm` é o `recebidaEm`. */
-    @Test fun lancarRemoveODepoisDoSave() = runTest {
+    /** "Lançar" tira o item da fila **antes** de gravar; `criadoEm` é o `recebidaEm`. */
+    @Test fun lancarRemoveAntesDoSave() = runTest {
         val ciclo = viagemNoBanco()
         val recebida = Instant.parse("2026-11-14T14:32:00Z")
         val item = compra(valor = BigDecimal("30"), recebidaEm = recebida)
         fila.adicionar(item)
-        val repo = repositorio()
-        val viagens = repo.observarViagens().first()
+        val repoReal = repositorio()
+        val viagens = repoReal.observarViagens().first()
         val destino = ViagemDoDia.viagemEDia(recebida.comoLocalDate(fuso), viagens, fuso)!!
+        var estavaForaDaFilaAoGravar = false
+        val repo = object : Repositorio by repoReal {
+            override suspend fun criarGasto(
+                diaId: UUID,
+                titulo: String,
+                valor: BigDecimal,
+                categoria: Categoria,
+                comprovante: ComprovanteParaGravar?,
+                criadoEm: Instant?,
+                moedaOriginal: String?,
+                valorOriginal: BigDecimal?,
+                cotacao: BigDecimal?,
+            ) {
+                estavaForaDaFilaAoGravar = !fila.contem(item.id)
+                repoReal.criarGasto(
+                    diaId, titulo, valor, categoria, comprovante, criadoEm,
+                    moedaOriginal, valorOriginal, cotacao,
+                )
+            }
+        }
 
         ViagemDoDia.lancar(item, destino.dia, repo, fila) { false }
 
+        assertTrue(estavaForaDaFilaAoGravar)
         assertTrue(fila.ler(userId).isEmpty())
         val gastos = banco().gastoDao().listarDoDia(destino.dia.id, userId)
         assertEquals(1, gastos.size)
@@ -446,8 +498,8 @@ class ComprasAguardandoViagemTest {
         )
     }
 
-    /** Falhou a gravação (dia que não existe no banco): o item fica na fila. */
-    @Test fun lancarQueFalhaMantemOItem() = runTest {
+    /** Falhou a gravação depois da remoção (dia que não existe no banco): a compra volta à fila. */
+    @Test fun lancarQueFalhaDevolveACompraParaAFila() = runTest {
         val item = compra()
         fila.adicionar(item)
         val diaInexistente = Dia(
@@ -460,7 +512,7 @@ class ComprasAguardandoViagemTest {
             fail("lancar num dia inexistente tinha que falhar")
         } catch (e: Exception) { /* esperado */ }
 
-        assertEquals(1, fila.ler(userId).size)
+        assertEquals(listOf(item), fila.ler(userId))
         assertEquals(0, banco().contar("gasto"))
     }
 
@@ -499,10 +551,12 @@ class ComprasAguardandoViagemTest {
                 return estavaNaFila
             }
 
-            override fun remover(id: UUID): Boolean {
-                itens.removeAll { it.id == id }
-                return true
+            override fun adicionar(compra: CompraAguardandoViagem) {
+                itens += compra
             }
+
+            override fun remover(id: UUID): Boolean =
+                itens.removeAll { it.id == id }
         }.also { it.elaMesma = it }
 
         ViagemDoDia.lancar(item, dia, repo, filaReentrante) { false }
@@ -529,10 +583,12 @@ class ComprasAguardandoViagemTest {
                 return itens.any { it.id == id }
             }
 
-            override fun remover(id: UUID): Boolean {
-                itens.removeAll { it.id == id }
-                return true
+            override fun adicionar(compra: CompraAguardandoViagem) {
+                itens += compra
             }
+
+            override fun remover(id: UUID): Boolean =
+                itens.removeAll { it.id == id }
         }
         var gastosCriados = 0
         val repo = object : Repositorio by FakeRepositorioViagens() {
@@ -571,11 +627,11 @@ class ComprasAguardandoViagemTest {
     }
 
     /**
-     * A fila lê mas não grava (o `.tmp` é uma pasta): o gasto é criado **uma
-     * vez só**, a pessoa é avisada para descartar a compra e um segundo
-     * "Lançar em …" dela repete o aviso sem criar outro gasto.
+     * A fila lê mas não regrava (o `.tmp` é uma pasta): a compra não sai dela,
+     * então **nenhum** gasto nasce. A pessoa é avisada e um segundo toque
+     * repete o aviso, ainda sem gasto.
      */
-    @Test fun lancarComFilaQueNaoGravaCriaUmaVezEAvisa() = runTest {
+    @Test fun lancarComFilaQueNaoGravaNaoCriaEAvisa() = runTest {
         viagemNoBanco()
         val item = compra()
         fila.adicionar(item)
@@ -594,18 +650,17 @@ class ComprasAguardandoViagemTest {
         try {
             ViagemDoDia.lancar(item, destino.dia, repo, fila) { false }
             fail("lancar com a fila sem gravar tinha que avisar")
-        } catch (e: ErroCompraSemViagem.CompraPresaNaFila) {
-            assertEquals("O gasto foi lançado, mas a compra continua na lista; descarte-a.", e.message)
+        } catch (e: ErroCompraSemViagem.FilaNaoGravou) {
+            assertEquals("Não foi possível lançar esta compra agora. Tente de novo.", e.message)
         }
-        // O gasto existe; a compra continua na fila para a pessoa descartar.
-        assertEquals(1, banco().contar("gasto"))
-        assertEquals(1, fila.ler(userId).size)
+        assertEquals(0, banco().contar("gasto"))
+        assertEquals(listOf(item), fila.ler(userId))
 
         try {
             ViagemDoDia.lancar(item, destino.dia, repo, fila) { false }
-            fail("segundo lancar da compra presa tinha que avisar")
-        } catch (e: ErroCompraSemViagem.CompraPresaNaFila) { /* esperado */ }
-        assertEquals(1, banco().contar("gasto"))
+            fail("segundo lancar sem a fila gravar tinha que avisar")
+        } catch (e: ErroCompraSemViagem.FilaNaoGravou) { /* esperado */ }
+        assertEquals(0, banco().contar("gasto"))
     }
 
     /**

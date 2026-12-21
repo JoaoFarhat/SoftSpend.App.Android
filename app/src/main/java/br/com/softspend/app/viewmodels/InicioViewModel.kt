@@ -31,7 +31,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -55,6 +54,8 @@ data class EstadoInicio(
     val erro: MensagemDeErro? = null,
     /** A fila "sem viagem" do usuário (§10.3), da mais recente à mais antiga. */
     val comprasFila: List<CompraAguardandoViagem> = emptyList(),
+    /** O arquivo da fila existe mas não leu; a tela troca o aviso da fila pelo "Tentar de novo". */
+    val leituraDaFilaFalhou: Boolean = false,
     /** A folha "Compras sem viagem" está aberta. */
     val filaAberta: Boolean = false,
     /** O destino do "Lançar em …" de cada compra, resolvido ao abrir a folha. */
@@ -214,28 +215,41 @@ class InicioViewModel(
         }
     }
 
-    /** Relê e publica numa trava: uma leitura antiga não pisa no resultado de uma mais nova. */
+    /**
+     * Relê e publica numa trava: uma leitura antiga não pisa no resultado de
+     * uma mais nova. Arquivo ilegível **não** apaga as compras já mostradas —
+     * a tela troca o aviso da fila pelo "Tentar de novo" até uma leitura dar certo.
+     */
     private suspend fun relerEPublicarFila() {
         travaDaFila.withLock {
-            val compras = lerComprasDaFila()
-            _estado.update { it.copy(comprasFila = compras) }
+            try {
+                val compras = lerComprasDaFila()
+                _estado.update { it.copy(comprasFila = compras, leituraDaFilaFalhou = false) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _estado.update { it.copy(leituraDaFilaFalhou = true) }
+            }
         }
     }
 
     /**
      * O "Ver" do aviso: abre a folha já com o destino de cada compra — o
-     * `viagemEDia` lê as viagens do **banco** (§10.2), não do estado da tela,
-     * que pode ainda não ter carregado.
+     * `destinoNoDia` lê o **banco** (§10.2), não o estado da tela, que pode
+     * ainda não ter carregado.
      */
     fun abrirFila() {
         viewModelScope.launch {
             try {
-                val viagens = repositorio.observarViagens().first()
                 // A data de cada compra no fuso do celular no momento de lançar (§3, item 6).
                 val fusoAgora = fuso()
-                val destinos = _estado.value.comprasFila.mapNotNull { compra ->
-                    ViagemDoDia.viagemEDia(compra.recebidaEm.comoLocalDate(fusoAgora), viagens, fusoAgora)
-                        ?.let { compra.id to it }
+                val compras = _estado.value.comprasFila
+                val datas = compras.map { it.recebidaEm.comoLocalDate(fusoAgora) }.distinct()
+                val destinosPorData = datas.mapNotNull { data ->
+                    repositorio.destinoNoDia(data, fusoAgora)?.let { data to it }
+                }.toMap()
+                val destinos = compras.mapNotNull { compra ->
+                    destinosPorData[compra.recebidaEm.comoLocalDate(fusoAgora)]?.let { compra.id to it }
                 }.toMap()
                 _estado.update { it.copy(destinosCompras = destinos, filaAberta = true) }
             } catch (e: CancellationException) {
@@ -276,8 +290,9 @@ class InicioViewModel(
     }
 
     /**
-     * "Lançar em …" (§10.3): o item sai da fila só depois de o gasto gravar;
-     * falha → diálogo de erro e o item fica. Depois pede o envio, como o iOS.
+     * "Lançar em …" (§10.3): o item sai da fila antes de gravar; falha da
+     * remoção → diálogo de erro sem gasto, falha da gravação → a compra volta.
+     * Depois pede o envio, como o iOS.
      */
     fun lancar(compra: CompraAguardandoViagem) {
         val f = fila ?: return

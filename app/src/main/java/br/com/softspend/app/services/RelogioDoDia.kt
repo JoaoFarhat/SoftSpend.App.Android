@@ -37,6 +37,21 @@ class RelogioDoDia(
     private val relogio: Clock = Clock.systemUTC(),
     private val fuso: () -> ZoneId,
 ) {
+    private var aoTrocarFuso: () -> Unit = {}
+
+    /**
+     * Com aviso de troca de fuso (o lembrete de fim do dia): a data pode
+     * continuar a mesma e o [hoje] não emitir. Construtor separado para o
+     * lambda final dos usos antigos continuar sendo o [fuso].
+     */
+    constructor(
+        relogio: Clock = Clock.systemUTC(),
+        fuso: () -> ZoneId,
+        aoTrocarFuso: () -> Unit,
+    ) : this(relogio, fuso) {
+        this.aoTrocarFuso = aoTrocarFuso
+    }
+
     private val _hoje = MutableStateFlow(lerHoje())
     val hoje: StateFlow<LocalDate> = _hoje.asStateFlow()
 
@@ -55,7 +70,8 @@ class RelogioDoDia(
     fun registrar(contexto: Context): BroadcastReceiver {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                if (intent.action == Intent.ACTION_TIMEZONE_CHANGED) {
+                val trocouFuso = intent.action == Intent.ACTION_TIMEZONE_CHANGED
+                if (trocouFuso) {
                     // O java.util.TimeZone guarda o fuso padrão em cache no processo; sem
                     // limpar, o ZoneId.systemDefault() pode devolver o fuso antigo até o
                     // app reiniciar. Com null, a próxima leitura busca o fuso do sistema.
@@ -64,6 +80,9 @@ class RelogioDoDia(
                     TimeZone.setDefault(null)
                 }
                 atualizar()
+                // O StateFlow não emite quando a data continua a mesma; o lembrete,
+                // que depende da hora local, é avisado mesmo assim.
+                if (trocouFuso) aoTrocarFuso()
             }
         }
         contexto.registerReceiver(

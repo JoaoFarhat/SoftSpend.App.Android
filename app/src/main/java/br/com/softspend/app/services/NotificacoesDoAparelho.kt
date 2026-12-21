@@ -167,7 +167,7 @@ class NotificacoesDoAparelho(contexto: Context) : NotificadorDeAvisos, Permissao
         const val NOME_CANAL_LEMBRETE = "Lembrete de fim do dia"
 
         /** A tela travada mostra só isto (sem a cidade). */
-        const val TITULO_PUBLICO_LEMBRETE = "Lembrete de gasto"
+        const val TITULO_PUBLICO_LEMBRETE = "Você não lançou nada hoje"
 
         /** A etiqueta das notificações do lembrete (o id é o `hashCode` do id do lembrete). */
         const val ETIQUETA_LEMBRETE = "lembrete_fim_do_dia"

@@ -131,17 +131,24 @@ data class RascunhoGasto(
             return MoedaDoGasto.Definir(moeda, valorDigitado, cotacao)
         }
 
-    /** Descrição não vazia + cotação (em outra moeda) + valor em reais > 0 e ≤ teto + dia escolhido + não salvando. */
+    /** Descrição não vazia + cotação (em outra moeda) + valor original e valor em reais nos tetos + dia escolhido + não salvando. */
     val podeSalvar: Boolean
         get() = titulo.isNotBlank() &&
             !faltaCotacao &&
             valor > BigDecimal.ZERO &&
+            valorDigitado <= LimiteValor.MAXIMO_ORIGINAL &&
             valor <= LimiteValor.MAXIMO &&
             diaId != null &&
             !salvando
 
-    /** Motivo de o Salvar estar desligado quando o valor passa do teto do servidor. */
-    val erroValor: String? get() = if (valor > LimiteValor.MAXIMO) LimiteValor.MENSAGEM else null
+    /** Motivo de o Salvar estar desligado quando o valor passa de um teto do servidor. */
+    val erroValor: String?
+        get() = when {
+            textoDeValorPassaDoLimite(valorTexto) -> LimiteValor.MENSAGEM
+            valorDigitado > LimiteValor.MAXIMO_ORIGINAL -> LimiteValor.MENSAGEM_ORIGINAL
+            valor > LimiteValor.MAXIMO -> LimiteValor.MENSAGEM
+            else -> null
+        }
 
     /** Edição feita pela pessoa (`marcarEditado` do iOS). */
     fun marcarEditado(campo: Campo): RascunhoGasto = copy(camposEditados = camposEditados + campo)
