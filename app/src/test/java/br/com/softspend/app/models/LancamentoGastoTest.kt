@@ -1,5 +1,6 @@
 package br.com.softspend.app.models
 
+import br.com.softspend.app.services.LimiteValor
 import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
 import java.math.BigDecimal
@@ -65,6 +66,16 @@ class LancamentoGastoTest {
         val r = valido().copy(valorTexto = "100.000.000,00")
         assertFalse(r.podeSalvar)
         assertEquals("O valor máximo é R$ 99.999.999,99", r.erroValor)
+    }
+
+    @Test fun valorDe16CaracteresAcimaDoTetoAvisa() {
+        val r = RascunhoGasto().comValor("1.000.000.000,00")
+        assertEquals(LimiteValor.MENSAGEM, r.erroValor)
+    }
+
+    @Test fun textoDeValorComMaisDe24CaracteresAvisaOTeto() {
+        val r = RascunhoGasto().comValor("9".repeat(25))
+        assertEquals(LimiteValor.MENSAGEM, r.erroValor)
     }
 
     // endregion
