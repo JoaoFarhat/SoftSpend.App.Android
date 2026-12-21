@@ -628,6 +628,48 @@ class ImportarFaturaViewModelTest {
     @Test fun cicloIdVaiNaLeitura() = runTest {
         val vm = viewModel()
         conferindo(vm)
+        assertEquals(listOf("ler"), api.chamadas)
+        assertEquals(listOf<Long?>(100L), api.cicloIds.toList())
+    }
+
+    /** Viagem criada sem internet: se o sync não trouxe o `backendId` no teto, a leitura não sai sem os vínculos. */
+    @Test fun semBackendIdDepoisDaEsperaMostraErroENaoChamaLerFatura() = runTest {
+        var syncChamou = false
+        val vm = viewModel(
+            v = viagem().copy(backendId = null),
+            sincronizar = {
+                syncChamou = true
+                delay(60.seconds)
+            },
+            tetoSync = 50.milliseconds,
+        )
+        assertTrue(vm.preparar(byteArrayOf(1, 2, 3), ArquivoFatura.Tipo.OFX, "fatura.ofx"))
+        val inicio = testScheduler.currentTime
+
+        vm.ler()
+
+        assertEquals(50L, testScheduler.currentTime - inicio)
+        assertTrue(syncChamou)
+        assertEquals(
+            "Esta viagem ainda não foi enviada ao servidor. Confira a internet e tente de novo em instantes.",
+            mensagemDoErro(vm),
+        )
+        assertFalse(api.chamadas.contains("ler"))
+        assertTrue(api.cicloIds.isEmpty())
+    }
+
+    /** O `backendId` que chega no sync esperado é o que vai na leitura. */
+    @Test fun backendIdQueChegaNoSyncVaiNaLeitura() = runTest {
+        val v = viagem().copy(backendId = null)
+        val vm = viewModel(
+            v = v,
+            sincronizar = { repo.viagens.value = listOf(v.copy(backendId = 100)) },
+            tetoSync = 50.milliseconds,
+        )
+
+        conferindo(vm)
+
+        assertEquals(listOf("ler"), api.chamadas)
         assertEquals(listOf<Long?>(100L), api.cicloIds.toList())
     }
 

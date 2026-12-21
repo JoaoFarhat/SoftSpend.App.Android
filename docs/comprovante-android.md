@@ -457,7 +457,10 @@ Porta de `ImportarFaturaViewModel.swift`, com o mesmo `Etapa`: `Escolhendo`, `Co
 - **Ler:** só a partir de `Escolhendo`/`Consentindo`/`PedindoSenha`/`Erro` (um disparo duplicado depois de `Conferindo` não
   lê de novo); `acesso.exigirAcesso()`; `Lendo`; **antes**, `sync(forcar = true)` esperado no máximo **20 s** (`EsperaComTeto`,
   que a fase 4 já tem; o sync **não** é cancelado ao estourar o teto); só depois lê o `backendId` da viagem (a viagem criada sem
-  internet pode ter acabado de subir). 422 com "senha" na mensagem → `PedindoSenha` (`senhaIncorreta` se tem "incorreta");
+  internet pode ter acabado de subir). Se depois da espera a viagem ainda não tiver `backendId`, a leitura **não** é chamada
+  (sem `ciclo_id` a prévia viria sem os vínculos e o "Importar" duplicaria gastos já lançados) e a etapa vira `Erro` com
+  "Esta viagem ainda não foi enviada ao servidor. Confira a internet e tente de novo em instantes.";
+  422 com "senha" na mensagem → `PedindoSenha` (`senhaIncorreta` se tem "incorreta");
   403 de assinatura → volta ao `Escolhendo` com o aviso de assinatura; `limiteDiarioIA` → "Você chegou ao limite de leituras
   de fatura por hoje. Amanhã volta; OFX e CSV não passam pela IA e funcionam agora."; 503 → "Leitura por IA indisponível no
   momento. Tente de novo mais tarde — OFX e CSV não passam pela IA e podem funcionar."; 429 → "Muitas leituras seguidas. Espere
