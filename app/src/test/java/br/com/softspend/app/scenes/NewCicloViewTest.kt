@@ -1,5 +1,6 @@
 package br.com.softspend.app.scenes
 
+import android.database.sqlite.SQLiteException
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
@@ -24,6 +25,7 @@ import br.com.softspend.app.models.FormularioViagem
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.RelogioDoDia
+import br.com.softspend.app.services.Repositorio
 import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
 import br.com.softspend.app.tema.SoftSpendTema
@@ -33,6 +35,9 @@ import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.UUID
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -62,8 +67,25 @@ class NewCicloViewTest {
     private fun nova(repo: FakeRepositorioViagens = FakeRepositorioViagens()) =
         NovaViagemViewModel(repo, relogio, SavedStateHandle())
 
-    private fun editar(repo: FakeRepositorioViagens, viagem: Viagem) =
+    private fun editar(repo: Repositorio, viagem: Viagem) =
         NovaViagemViewModel(repo, relogio, SavedStateHandle(mapOf(NovaViagemViewModel.ARG_CICLO_ID to viagem.id.toString())))
+
+    /** Emite a viagem uma vez e quebra como o SQLite; a releitura volta ao repositório bom. */
+    private class RepositorioComViagemQuebrada(
+        private val base: Repositorio,
+        private val viagem: Viagem,
+    ) : Repositorio by base {
+        private var chamadas = 0
+
+        override fun observarViagem(cicloId: UUID): Flow<Viagem?> {
+            chamadas++
+            if (chamadas > 1) return base.observarViagem(cicloId)
+            return flow {
+                emit(viagem)
+                throw SQLiteException("página corrompida")
+            }
+        }
+    }
 
     private fun viagemComGastosNoFim(): Viagem {
         val base = viagemDeTeste(ida = d(1), volta = d(10)).copy(backendId = 10L)
@@ -115,6 +137,9 @@ class NewCicloViewTest {
     }
 
     private val ehCabecalho = SemanticsMatcher("é cabeçalho") { it.config.getOrNull(SemanticsProperties.Heading) != null }
+    private val ehRodinha = SemanticsMatcher("é indicador de progresso") {
+        it.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) != null
+    }
 
     private fun rotuloDeToque(rotulo: String) = SemanticsMatcher("toque \"$rotulo\"") {
         it.config.getOrNull(SemanticsActions.OnClick)?.label == rotulo
@@ -226,6 +251,30 @@ class NewCicloViewTest {
         regra.onNode(hasContentDescription("Ida, 1 de julho")).assertIsDisplayed()
         regra.onNode(hasContentDescription("Volta, 10 de julho")).assertIsDisplayed()
         regra.onNodeWithText("Salvar alterações").assertIsDisplayed()
+    }
+
+    @Test fun falhaDeLeituraNoEditarMostraTentarDeNovoSemRodinhaNemFormulario() {
+        val repo = FakeRepositorioViagens()
+        val viagem = viagemComGastosNoFim()
+        repo.viagens.value = listOf(viagem)
+        val vm = editar(RepositorioComViagemQuebrada(repo, viagem), viagem)
+        desenhar(vm)
+
+        assertTrue(vm.estado.value.leituraFalhou)
+        regra.onNodeWithText("Não foi possível ler suas viagens agora.").assertIsDisplayed()
+        regra.onNodeWithText("Tentar de novo").assertIsDisplayed()
+        regra.onNode(hasContentDescription("Destino")).assertDoesNotExist()
+        regra.onNodeWithText("Salvar alterações").assertDoesNotExist()
+        assertTrue(regra.onAllNodes(ehRodinha).fetchSemanticsNodes().isEmpty())
+
+        regra.onNodeWithText("OK").performClick()
+        regra.onNodeWithText("Tentar de novo").performClick()
+        regra.waitForIdle()
+
+        regra.onNode(hasContentDescription("Ida, 1 de julho")).assertIsDisplayed()
+        regra.onNodeWithText("Salvar alterações").assertIsDisplayed()
+        regra.onNodeWithText("Tentar de novo").assertDoesNotExist()
+        regra.onNodeWithText("Não foi possível ler suas viagens agora.").assertDoesNotExist()
     }
 
     @Test fun encurtarComGastosMostraOAviso() {

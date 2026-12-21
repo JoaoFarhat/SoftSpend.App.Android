@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.sp
 import br.com.softspend.app.componentes.BotaoPrincipalCarregando
 import br.com.softspend.app.componentes.CampoFormulario
 import br.com.softspend.app.componentes.DialogoDeErro
+import br.com.softspend.app.componentes.FalhaDeLeitura
 import br.com.softspend.app.componentes.MenuDeMoedas
 import br.com.softspend.app.componentes.larguraLegivel
 import br.com.softspend.app.models.FormularioViagem
@@ -148,7 +149,11 @@ fun NewCicloView(vm: NovaViagemViewModel, aoVoltar: () -> Unit) {
         )
 
         val form = estado.formulario
-        if (form == null) {
+        if (estado.leituraFalhou) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                FalhaDeLeitura(aoTentarDeNovo = { vm.tentarLerDeNovo() })
+            }
+        } else if (form == null) {
             // Editar: a viagem ainda não chegou do banco.
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = coresTema.marca)
@@ -294,23 +299,25 @@ fun NewCicloView(vm: NovaViagemViewModel, aoVoltar: () -> Unit) {
         }
 
         // Rodapé fixo: acima do teclado (`imePadding` da coluna).
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(coresTema.fundo)
-                .padding(horizontal = Espaco.g + 2.dp, vertical = Espaco.p),
-            contentAlignment = Alignment.Center,
-        ) {
-            BotaoPrincipalCarregando(
-                titulo = if (estado.editando) "Salvar alterações" else "Criar viagem",
-                carregando = estado.salvando,
-                onClick = {
-                    foco.clearFocus()
-                    vm.salvar()
-                },
-                enabled = !estado.salvando && estado.formulario != null,
-                modifier = Modifier.larguraLegivel(),
-            )
+        if (!estado.leituraFalhou) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(coresTema.fundo)
+                    .padding(horizontal = Espaco.g + 2.dp, vertical = Espaco.p),
+                contentAlignment = Alignment.Center,
+            ) {
+                BotaoPrincipalCarregando(
+                    titulo = if (estado.editando) "Salvar alterações" else "Criar viagem",
+                    carregando = estado.salvando,
+                    onClick = {
+                        foco.clearFocus()
+                        vm.salvar()
+                    },
+                    enabled = !estado.salvando && estado.formulario != null,
+                    modifier = Modifier.larguraLegivel(),
+                )
+            }
         }
     }
 
