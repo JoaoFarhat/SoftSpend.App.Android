@@ -570,9 +570,7 @@ class RepositorioViagens(
         val diasAntes = diaDao.listarDaViagem(cicloId, userId)
         val gastosAntes = gastoDao.listarDaViagem(cicloId, userId)
         val diasSincronizadosAntes = diasAntes.filter { it.syncStatus == SyncStatus.SYNCED }.mapNotNull { it.backendId }.toSet()
-        val gastosSincronizadosAntes = gastosAntes
-            .filter { it.syncStatus == SyncStatus.SYNCED && it.deletadoEm == null }
-            .mapNotNull { it.backendId }.toSet()
+        val candidatosGastosAntes = candidatosDeGastos(gastosAntes)
 
         var skip = 0
         var completa = false
@@ -616,7 +614,7 @@ class RepositorioViagens(
             return
         }
         banco.withTransaction {
-            removerSumidos(ciclo, userId, diasSincronizadosAntes, diasNoServidor, gastosSincronizadosAntes, gastosNoServidor)
+            removerSumidos(ciclo, userId, diasSincronizadosAntes, diasNoServidor, candidatosGastosAntes, gastosNoServidor)
         }
     }
 
@@ -624,18 +622,58 @@ class RepositorioViagens(
     private suspend fun semDiaLocal(cicloId: UUID, userId: String): Boolean =
         diaDao.listarDaViagem(cicloId, userId).none { it.deletadoEm == null }
 
-    /** Com a lista completa: o sincronizado antes que não veio foi apagado no servidor (T5). */
+    /** Fotografia dos gastos candidatos à limpeza antes da leitura da viagem. */
+    private class CandidatosDeGastos(
+        private val antes: Set<Long>,
+        private val comFalhaDeNaoEncontrado: Set<Long>,
+    ) {
+        /**
+         * Candidato antes da leitura e ausente da lista completa. Quem entrou
+         * pela falha do 404 do PUT só sai se continuar `failed` com o mesmo
+         * marcador na transação: editar de novo ou conseguir enviar durante a
+         * leitura desautoriza a remoção.
+         */
+        fun sumiu(gasto: GastosDia, noServidor: Set<Long>): Boolean {
+            val backendId = gasto.backendId ?: return false
+            if (backendId !in antes || backendId in noServidor) return false
+            if (backendId in comFalhaDeNaoEncontrado) {
+                return gasto.syncStatus == SyncStatus.FAILED &&
+                    gasto.syncError == SyncEngine.ERRO_GASTO_NAO_ENCONTRADO &&
+                    gasto.deletadoEm == null
+            }
+            return !temAlteracaoLocal(gasto.syncStatus, gasto.deletadoEm)
+        }
+    }
+
+    /** Candidatos da largada: os sincronizados e os `failed` com o marcador do 404 do PUT, sem exclusão local. */
+    private fun candidatosDeGastos(gastos: List<GastosDia>): CandidatosDeGastos {
+        val antes = mutableSetOf<Long>()
+        val comFalha = mutableSetOf<Long>()
+        for (gasto in gastos) {
+            val backendId = gasto.backendId ?: continue
+            if (gasto.deletadoEm != null) continue
+            if (gasto.syncStatus == SyncStatus.SYNCED) {
+                antes += backendId
+            } else if (gasto.syncStatus == SyncStatus.FAILED && gasto.syncError == SyncEngine.ERRO_GASTO_NAO_ENCONTRADO) {
+                antes += backendId
+                comFalha += backendId
+            }
+        }
+        return CandidatosDeGastos(antes, comFalha)
+    }
+
+    /** Com a lista completa: o candidato antes que não veio foi apagado no servidor (T5). */
     private suspend fun removerSumidos(
         ciclo: CicloSoftex, userId: String,
         diasAntes: Set<Long>, diasNoServidor: Set<Long>,
-        gastosAntes: Set<Long>, gastosNoServidor: Set<Long>,
+        candidatosGastos: CandidatosDeGastos, gastosNoServidor: Set<Long>,
     ) {
         val dias = diaDao.listarDaViagem(ciclo.id, userId)
         val todosGastos = gastoDao.listarDaViagem(ciclo.id, userId)
         fun sumiu(backendId: Long?, antes: Set<Long>, noServidor: Set<Long>, status: SyncStatus, deletadoEm: Instant?) =
             backendId != null && backendId in antes && backendId !in noServidor && !temAlteracaoLocal(status, deletadoEm)
 
-        val gastosSumidos = todosGastos.filter { sumiu(it.backendId, gastosAntes, gastosNoServidor, it.syncStatus, it.deletadoEm) }
+        val gastosSumidos = todosGastos.filter { candidatosGastos.sumiu(it, gastosNoServidor) }
         val idsGastosSumidos = gastosSumidos.map { it.id }.toSet()
         val gastosPorDia = dias.associate { it.id to todosGastos.filter { g -> g.diaId == it.id } }
         val diasSumidos = dias.filter {
@@ -644,6 +682,23 @@ class RepositorioViagens(
         }
         if (gastosSumidos.isEmpty() && diasSumidos.isEmpty()) return
         val idsDiasSumidos = diasSumidos.map { it.id }.toSet()
+
+        // Como o `descartarGasto` do `SyncEngine`: confirmada a ausência, o
+        // valor do gasto falho sai do total local uma vez (os sincronizados
+        // seguem a regra antiga: o total do servidor entra quando não há
+        // alteração local).
+        val desconto = gastosSumidos
+            .filter {
+                it.deletadoEm == null && it.syncStatus == SyncStatus.FAILED &&
+                    it.syncError == SyncEngine.ERRO_GASTO_NAO_ENCONTRADO
+            }
+            .fold(BigDecimal.ZERO) { total, gasto -> total + gasto.valor }
+        if (desconto.compareTo(BigDecimal.ZERO) != 0) {
+            cicloDao.buscar(ciclo.id, userId)?.let { atual ->
+                cicloDao.atualizar(atual.copy(gastoTotal = atual.gastoTotal - desconto), userId)
+            }
+        }
+
         for (g in gastosSumidos) if (g.diaId !in idsDiasSumidos) gastoDao.apagar(g.id, userId)
         for (d in diasSumidos) diaDao.apagar(d.id, userId)
     }

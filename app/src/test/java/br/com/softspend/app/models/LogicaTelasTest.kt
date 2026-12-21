@@ -200,6 +200,12 @@ class LogicaTelasTest {
         assertEquals(EstadoEnvio.Aguardando, EstadoEnvio.de(SyncStatus.PENDING, null, null))
         assertEquals(EstadoEnvio.Falhou("x"), EstadoEnvio.de(SyncStatus.FAILED, "x", null))
     }
+    @Test fun estadoEnvioDo404DoPutMostraAFraseSimples() {
+        val estado = EstadoEnvio.de(SyncStatus.FAILED, SyncEngine.ERRO_GASTO_NAO_ENCONTRADO, null)
+
+        assertEquals(EstadoEnvio.Falhou("O gasto não foi encontrado no servidor"), estado)
+        assertEquals("O gasto não foi encontrado no servidor", estado.detalhe)
+    }
 
     // Textos de contagem
     @Test fun textosDePendencias() {

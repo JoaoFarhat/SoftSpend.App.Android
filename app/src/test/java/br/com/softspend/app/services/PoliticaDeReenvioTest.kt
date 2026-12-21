@@ -63,6 +63,7 @@ class PoliticaDeReenvioTest {
     @Test fun frasesDeErroSaoAsDoIphone() {
         assertEquals("Sem conexão com o servidor. O app tenta de novo sozinho.", PoliticaDeReenvio.MENSAGEM_SEM_CONEXAO)
         assertEquals("Não foi possível enviar. O app tenta de novo sozinho.", PoliticaDeReenvio.MENSAGEM_GENERICA_DE_ENVIO)
+        assertEquals("O gasto não foi encontrado no servidor", SyncEngine.ERRO_GASTO_NAO_ENCONTRADO)
     }
 
     @Test fun erroDeTransporteViraFraseDeConexao() {
@@ -90,6 +91,7 @@ class PoliticaDeReenvioTest {
         val frases = listOf(PoliticaDeReenvio.MENSAGEM_SEM_CONEXAO, PoliticaDeReenvio.MENSAGEM_GENERICA_DE_ENVIO)
         val marcadores = listOf(
             SyncEngine.ERRO_APAGADO_EM_OUTRO_APARELHO,
+            SyncEngine.ERRO_GASTO_NAO_ENCONTRADO,
             SyncEngine.ERRO_ASSINATURA_NECESSARIA,
             SyncEngine.ERRO_NOTA_NAO_ABRE,
             SyncEngine.ERRO_DIA_AUSENTE,

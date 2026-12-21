@@ -593,6 +593,99 @@ class RepositorioViagensTest {
         assertNotNull(c.s.gasto(gasto.id))
     }
 
+    /** Monta o gasto sincronizado, edita o valor para 40 e o deixa `failed` com o marcador do 404 do PUT. */
+    private suspend fun gastoComFalhaDeNaoEncontrado(
+        backendIdDia: Long = 100,
+        backendIdGasto: Long = 1000,
+    ): Triple<CicloSoftex, DiaSoftex, GastosDia> {
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, backendIdDia)
+        val gasto = gastoServidor(c.s, dia.id, backendIdGasto)
+        c.s.somarAoTotal(ciclo.id, BigDecimal("25"))
+        c.s.alterarGasto(gasto.id) {
+            it.copy(
+                valor = BigDecimal("40"), syncStatusRaw = SyncStatus.FAILED.valor,
+                syncError = SyncEngine.ERRO_GASTO_NAO_ENCONTRADO,
+            )
+        }
+        c.s.somarAoTotal(ciclo.id, BigDecimal("15"))
+        return Triple(checkNotNull(c.s.ciclo(ciclo.id)), checkNotNull(c.s.dia(dia.id)), checkNotNull(c.s.gasto(gasto.id)))
+    }
+
+    private fun umDiaSemGastos(dia: DiaSoftex, backendIdDia: Long = 100) {
+        c.api.diasPorCiclo = mapOf(10L to listOf(listOf(
+            diaResp(backendIdDia, data = dia.data, gastos = emptyList()),
+        )))
+    }
+
+    @Test fun gastoComFalhaDeNaoEncontradoAusenteSaiEDescontaDoTotal() = runTest {
+        c = Cenario()
+        val (ciclo, dia, gasto) = gastoComFalhaDeNaoEncontrado()
+        umDiaSemGastos(dia)
+
+        c.repo.abrirViagem(ciclo.id)
+
+        assertNull(c.s.gasto(gasto.id))
+        assertValor("0", c.s.ciclo(ciclo.id)!!.gastoTotal)
+    }
+
+    @Test fun gastoComFalhaDeNaoEncontradoQueVeioNaListaFica() = runTest {
+        c = Cenario()
+        val (ciclo, dia, gasto) = gastoComFalhaDeNaoEncontrado()
+        c.api.diasPorCiclo = mapOf(10L to listOf(listOf(
+            diaResp(100, data = dia.data, gastos = listOf(gastoResp(1000))),
+        )))
+
+        c.repo.abrirViagem(ciclo.id)
+
+        assertNotNull(c.s.gasto(gasto.id))
+        assertValor("40", c.s.ciclo(ciclo.id)!!.gastoTotal)
+    }
+
+    @Test fun gastoComOutraFalhaAusenteFica() = runTest {
+        c = Cenario()
+        val (ciclo, dia, gasto) = gastoComFalhaDeNaoEncontrado()
+        c.s.alterarGasto(gasto.id) { it.copy(syncError = "Outra falha") }
+        umDiaSemGastos(dia)
+
+        c.repo.abrirViagem(ciclo.id)
+
+        assertNotNull(c.s.gasto(gasto.id))
+        assertValor("40", c.s.ciclo(ciclo.id)!!.gastoTotal)
+    }
+
+    @Test fun gastoEditadoDeNovoDuranteALeituraFica() = runTest {
+        c = Cenario()
+        val (ciclo, dia, gasto) = gastoComFalhaDeNaoEncontrado()
+        umDiaSemGastos(dia)
+        c.api.duranteDias = {
+            c.repo.editarGasto(gasto.id, dia.id, "Editado de novo", BigDecimal("60"), Categoria.ALIMENTACAO)
+        }
+
+        c.repo.abrirViagem(ciclo.id)
+
+        val atual = c.s.gasto(gasto.id)!!
+        assertEquals("Editado de novo", atual.titulo)
+        assertEquals(SyncStatus.PENDING, atual.syncStatus)
+        assertNull(atual.syncError)
+        assertValor("60", c.s.ciclo(ciclo.id)!!.gastoTotal)
+    }
+
+    @Test fun gastoComFalhaDeNaoEncontradoNaoSaiComListaIncompleta() = runTest {
+        c = Cenario()
+        val (ciclo, _, gasto) = gastoComFalhaDeNaoEncontrado()
+        // Página cheia de 100 dias (sem o dia local) e a segunda falha: a lista não chegou inteira.
+        c.api.diasPorCiclo = mapOf(10L to listOf(
+            (0 until 100).map { diaResp(500L + it, data = c.s.hoje(it.toLong())) },
+        ))
+        c.api.erroNaChamadaDias = 2
+
+        c.repo.abrirViagem(ciclo.id)
+
+        assertNotNull(c.s.gasto(gasto.id))
+        assertValor("40", c.s.ciclo(ciclo.id)!!.gastoTotal)
+    }
+
     @Test fun gastoMovidoDeDiaFica() = runTest {
         c = Cenario()
         val ciclo = cicloServidor(c.s, 10)
