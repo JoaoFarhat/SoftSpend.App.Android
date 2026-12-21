@@ -1,11 +1,14 @@
 package br.com.softspend.app.viewmodels
 
+import android.database.sqlite.SQLiteException
 import androidx.lifecycle.SavedStateHandle
+import br.com.softspend.app.models.ERRO_LER_DADOS
 import br.com.softspend.app.models.FormatoExportacao
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.network.APIError
 import br.com.softspend.app.network.ExportarAPI
 import br.com.softspend.app.services.FakeRepositorioViagens
+import br.com.softspend.app.services.Repositorio
 import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
 import java.io.ByteArrayInputStream
@@ -14,6 +17,8 @@ import java.io.InputStream
 import java.math.BigDecimal
 import java.net.UnknownHostException
 import java.time.LocalDate
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -22,7 +27,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -39,12 +46,17 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * Fechar viagem (docs/telas-android.md §9.4): os casos de
  * `ExportarComPendenciasTests` do iOS (sem o "sem acesso", que é da fase 8),
  * mais "sem internet", "sem backendId" e "sair da tela cancela a geração".
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 @OptIn(ExperimentalCoroutinesApi::class)
 class FecharViagemViewModelTest {
 
@@ -93,8 +105,12 @@ class FecharViagemViewModelTest {
 
     private fun abrir(v: Viagem = viagem): FecharViagemViewModel {
         repo.viagens.value = listOf(v)
-        return FecharViagemViewModel(
-            repositorio = repo,
+        return abrirCom(repo, v)
+    }
+
+    private fun abrirCom(repositorio: Repositorio, v: Viagem): FecharViagemViewModel =
+        FecharViagemViewModel(
+            repositorio = repositorio,
             hoje = hoje,
             api = api,
             sincronizar = sincronizar,
@@ -103,6 +119,48 @@ class FecharViagemViewModelTest {
             tetoSync = 20.seconds,
             despachoDeArquivo = StandardTestDispatcher(scheduler),
         ).also { scheduler.advanceUntilIdle() }
+
+    /** A primeira leitura da viagem quebra como o SQLite; na seguinte o repositório volta ao normal. */
+    private class RepositorioComViagemQuebrada(
+        private val base: Repositorio,
+        private val viagem: Viagem,
+        private val emitirAntesDeQuebrar: Boolean,
+    ) : Repositorio by base {
+        var chamadasObservarViagem = 0
+
+        override fun observarViagem(cicloId: UUID): Flow<Viagem?> {
+            chamadasObservarViagem++
+            if (chamadasObservarViagem > 1) return base.observarViagem(cicloId)
+            return flow {
+                if (emitirAntesDeQuebrar) emit(viagem)
+                throw SQLiteException("página corrompida")
+            }
+        }
+    }
+
+    /** Roda o trecho e garante que nenhuma exceção escapou do `viewModelScope`. */
+    private fun semExcecaoEscapada(acao: () -> Unit) {
+        val escapadas = CopyOnWriteArrayList<Throwable>()
+        val anterior = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, erro -> escapadas += erro }
+        try {
+            acao()
+            scheduler.advanceUntilIdle()
+            assertTrue(
+                "exceção escapou do viewModelScope: " + escapadas.joinToString { it::class.simpleName.orEmpty() },
+                escapadas.isEmpty(),
+            )
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(anterior)
+        }
+    }
+
+    /** A viagem do teste com um gasto de R$ 30 no primeiro dia. */
+    private fun viagemComUmGasto(): Viagem {
+        val dia = viagem.dias[0]
+        return viagem.copy(
+            dias = listOf(dia.copy(gastos = listOf(gastoDeTeste(diaId = dia.id)))) + viagem.dias.drop(1),
+        )
     }
 
     // MARK: Resumo e checklist
@@ -144,6 +202,64 @@ class FecharViagemViewModelTest {
         vm.exportar()
         scheduler.advanceUntilIdle()
         assertTrue(api.chamadas.isEmpty())
+    }
+
+    @Test fun erroDoBancoNaPrimeiraLeituraLigaFalhaETentaDeNovo() {
+        semExcecaoEscapada {
+            val v = viagemComUmGasto()
+            repo.viagens.value = listOf(v)
+            val quebrado = RepositorioComViagemQuebrada(repo, v, emitirAntesDeQuebrar = false)
+            val vm = abrirCom(quebrado, v)
+
+            val falha = vm.estado.value
+            assertTrue(falha.leituraFalhou)
+            assertNull(falha.viagem)
+            assertEquals(ERRO_LER_DADOS, falha.erro)
+            assertEquals("Não foi possível ler suas viagens agora. Tente de novo.", falha.erro?.mensagem)
+
+            vm.erroLido()
+            assertNull(vm.estado.value.erro)
+            vm.tentarLerDeNovo()
+            scheduler.advanceUntilIdle()
+
+            val recuperado = vm.estado.value
+            assertFalse(recuperado.leituraFalhou)
+            assertEquals(v.id, recuperado.viagem?.id)
+            assertEquals("Cuiabá, 1 a 3 de julho", recuperado.cidadeEPeriodo)
+            assertEquals(0, BigDecimal("30").compareTo(recuperado.gastoTotal))
+            assertEquals(1, recuperado.totalGastos)
+            assertTrue(recuperado.podeGerar)
+            assertEquals(2, quebrado.chamadasObservarViagem)
+        }
+    }
+
+    @Test fun erroDoBancoDepoisDaPrimeiraEmissaoPreservaResumoETentaDeNovo() {
+        semExcecaoEscapada {
+            val v = viagemComUmGasto()
+            repo.viagens.value = listOf(v)
+            val quebrado = RepositorioComViagemQuebrada(repo, v, emitirAntesDeQuebrar = true)
+            val vm = abrirCom(quebrado, v)
+
+            val falha = vm.estado.value
+            assertTrue(falha.leituraFalhou)
+            assertEquals(v.id, falha.viagem?.id)
+            assertEquals("Cuiabá, 1 a 3 de julho", falha.cidadeEPeriodo)
+            assertEquals(1, falha.totalGastos)
+            assertEquals(ERRO_LER_DADOS, falha.erro)
+
+            vm.erroLido()
+            vm.tentarLerDeNovo()
+            scheduler.advanceUntilIdle()
+
+            val recuperado = vm.estado.value
+            assertFalse(recuperado.leituraFalhou)
+            assertEquals(v.id, recuperado.viagem?.id)
+            assertEquals("Cuiabá, 1 a 3 de julho", recuperado.cidadeEPeriodo)
+            assertEquals(0, BigDecimal("30").compareTo(recuperado.gastoTotal))
+            assertEquals(1, recuperado.totalGastos)
+            assertTrue(recuperado.podeGerar)
+            assertEquals(2, quebrado.chamadasObservarViagem)
+        }
     }
 
     // MARK: ExportarComPendenciasTests

@@ -67,6 +67,8 @@ data class EstadoFecharViagem(
     val arquivoPronto: ArquivoRelatorio? = null,
     /** Com valor, o diálogo "N alterações ainda não foram enviadas…" está aberto. */
     val pendencias: Int? = null,
+    /** A leitura contínua do banco quebrou; a tela troca o conteúdo pelo "Tentar de novo". */
+    val leituraFalhou: Boolean = false,
     val erro: MensagemDeErro? = null,
 ) {
     val podeGerar: Boolean get() = viagem != null && !exportando
@@ -92,7 +94,7 @@ sealed interface ResultadoExportacao {
  */
 class FecharViagemViewModel(
     private val repositorio: Repositorio,
-    hoje: StateFlow<LocalDate>,
+    private val hoje: StateFlow<LocalDate>,
     private val api: ExportarAPI,
     private val sincronizar: () -> Job,
     private val pastaCache: File,
@@ -109,14 +111,33 @@ class FecharViagemViewModel(
     /** A geração em andamento (a `tarefa` do iOS): sair da tela cancela. */
     private var tarefa: Job? = null
 
+    /** A coleta da viagem em andamento: recomeçada pelo "Tentar de novo". */
+    private var leitura: Job? = null
+
     init {
         val id = cicloId
-        if (id != null) {
-            viewModelScope.launch {
-                combine(repositorio.observarViagem(id), hoje) { viagem, dia -> viagem to dia }
-                    .capturarErroDeLeitura { _estado.update { it.copy(erro = ERRO_LER_DADOS) } }
-                    .collect { (viagem, dia) -> _estado.update { it.comViagem(viagem, dia) } }
-            }
+        if (id != null) coletarViagem(id)
+    }
+
+    /** Depois de uma falha de leitura do banco, abandona a coleta antiga e tenta de novo. */
+    fun tentarLerDeNovo() {
+        val id = cicloId ?: return
+        coletarViagem(id)
+    }
+
+    /**
+     * A coleta contínua fica num [Job]: quando o fluxo do Room quebra, ele
+     * termina; o "Tentar de novo" cancela o que sobrou e cria outra coleta.
+     */
+    private fun coletarViagem(id: UUID) {
+        leitura?.cancel()
+        _estado.update { it.copy(leituraFalhou = false) }
+        leitura = viewModelScope.launch {
+            combine(repositorio.observarViagem(id), hoje) { viagem, dia -> viagem to dia }
+                .capturarErroDeLeitura {
+                    _estado.update { it.copy(leituraFalhou = true, erro = ERRO_LER_DADOS) }
+                }
+                .collect { (viagem, dia) -> _estado.update { it.comViagem(viagem, dia) } }
         }
     }
 
