@@ -91,6 +91,16 @@ class LancamentoGastoTest {
         assertNull(r.erroValor)
     }
 
+    @Test fun valorDe16CaracteresAcimaDoTetoAvisa() {
+        val r = RascunhoGasto().comValor("1.000.000.000,00")
+        assertEquals(LimiteValor.MENSAGEM, r.erroValor)
+    }
+
+    @Test fun textoDeValorComMaisDe24CaracteresAvisaOTeto() {
+        val r = RascunhoGasto().comValor("9".repeat(25))
+        assertEquals(LimiteValor.MENSAGEM, r.erroValor)
+    }
+
     // endregion
 
     // region §9.5: podeSalvar em cada combinação

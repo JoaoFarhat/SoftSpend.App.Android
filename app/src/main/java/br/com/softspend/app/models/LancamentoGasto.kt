@@ -144,6 +144,7 @@ data class RascunhoGasto(
     /** Motivo de o Salvar estar desligado quando o valor passa de um teto do servidor. */
     val erroValor: String?
         get() = when {
+            textoDeValorPassaDoLimite(valorTexto) -> LimiteValor.MENSAGEM
             valorDigitado > LimiteValor.MAXIMO_ORIGINAL -> LimiteValor.MENSAGEM_ORIGINAL
             valor > LimiteValor.MAXIMO -> LimiteValor.MENSAGEM
             else -> null
