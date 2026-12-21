@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.softspend.app.componentes.BarraDeNavegacao
 import br.com.softspend.app.componentes.DialogoDeErro
+import br.com.softspend.app.componentes.FalhaDeLeitura
 import br.com.softspend.app.componentes.ValorMonetario
 import br.com.softspend.app.componentes.larguraLegivel
 import br.com.softspend.app.models.EstadoEnvio
@@ -141,6 +142,9 @@ fun DetalheGastoView(
                 }
             }
             when {
+                estado.leituraFalhou -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    FalhaDeLeitura(aoTentarDeNovo = { vm.tentarLerDeNovo() })
+                }
                 estado.carregando -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = coresTema.marca)
                 }

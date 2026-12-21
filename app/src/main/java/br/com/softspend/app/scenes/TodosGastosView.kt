@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.softspend.app.componentes.BarraDeNavegacao
 import br.com.softspend.app.componentes.DialogoDeErro
+import br.com.softspend.app.componentes.FalhaDeLeitura
 import br.com.softspend.app.componentes.IconeCategoria
 import br.com.softspend.app.componentes.IconeEstadoEnvio
 import br.com.softspend.app.componentes.ValorMonetario
@@ -80,7 +81,9 @@ import br.com.softspend.app.viewmodels.TodosGastosViewModel
  * `TodosGastosView.swift` do iOS (docs/telas-android.md §7.7): os gastos da
  * viagem por dia, com busca e filtros. [raiz] = a raiz da aba Gastos (título
  * grande, sem "Voltar"); aberta de outra tela, título pequeno na barra com o
- * subtítulo da viagem e as [acoes] (o menu do Detalhe da viagem).
+ * subtítulo da viagem e as [acoes] (o menu do Detalhe da viagem). No Detalhe,
+ * [leituraFalhouExterna] é a falha da leitura do próprio Detalhe — a lista
+ * mostra o mesmo aviso e [aoTentarDeNovo] recomeça as duas leituras.
  */
 @Composable
 fun TodosGastosView(
@@ -88,10 +91,13 @@ fun TodosGastosView(
     raiz: Boolean,
     irPara: (String) -> Unit = {},
     aoVoltar: () -> Unit = {},
+    leituraFalhouExterna: Boolean = false,
+    aoTentarDeNovo: () -> Unit = { vm.tentarLerDeNovo() },
     acoes: @Composable RowScope.() -> Unit = {},
 ) {
     val estado by vm.estado.collectAsState()
     val foco = LocalFocusManager.current
+    val leituraFalhou = estado.leituraFalhou || leituraFalhouExterna
 
     Column(Modifier.fillMaxSize().background(coresTema.fundo)) {
         if (!raiz) {
@@ -112,30 +118,38 @@ fun TodosGastosView(
                     }
                 }
             }
-            item(key = "busca") {
-                CampoBusca(
-                    texto = estado.busca,
-                    aoMudar = { vm.mudarBusca(it) },
-                    aoLimpar = { vm.limparBusca() },
-                    aoBuscar = { foco.clearFocus() },
-                )
-            }
-            item(key = "filtros") {
-                Filtros(
-                    estado = estado,
-                    aoTodos = { vm.mostrarTodos() },
-                    aoSemFoto = { vm.alternarSemFoto() },
-                    aoCategoria = { vm.escolherCategoria(it) },
-                )
-            }
-            if (estado.secoes.isEmpty()) {
-                if (!estado.carregando) {
-                    item(key = "vazio") { Vazio(estado.textoVazio) }
+            if (leituraFalhou) {
+                item(key = "falha") {
+                    Box(Modifier.fillMaxWidth().heightIn(min = 320.dp), contentAlignment = Alignment.Center) {
+                        FalhaDeLeitura(aoTentarDeNovo = aoTentarDeNovo)
+                    }
                 }
             } else {
-                items(estado.secoes, key = { it.data.toEpochDay() }) { secao ->
-                    Cabecalho(secao)
-                    ListaDoDia(secao, aoAbrir = { irPara("gasto/${it.id}") })
+                item(key = "busca") {
+                    CampoBusca(
+                        texto = estado.busca,
+                        aoMudar = { vm.mudarBusca(it) },
+                        aoLimpar = { vm.limparBusca() },
+                        aoBuscar = { foco.clearFocus() },
+                    )
+                }
+                item(key = "filtros") {
+                    Filtros(
+                        estado = estado,
+                        aoTodos = { vm.mostrarTodos() },
+                        aoSemFoto = { vm.alternarSemFoto() },
+                        aoCategoria = { vm.escolherCategoria(it) },
+                    )
+                }
+                if (estado.secoes.isEmpty()) {
+                    if (!estado.carregando) {
+                        item(key = "vazio") { Vazio(estado.textoVazio) }
+                    }
+                } else {
+                    items(estado.secoes, key = { it.data.toEpochDay() }) { secao ->
+                        Cabecalho(secao)
+                        ListaDoDia(secao, aoAbrir = { irPara("gasto/${it.id}") })
+                    }
                 }
             }
             item(key = "fim") { Spacer(Modifier.height(Espaco.g)) }
