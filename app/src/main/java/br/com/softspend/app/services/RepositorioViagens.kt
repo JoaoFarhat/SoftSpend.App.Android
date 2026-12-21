@@ -484,14 +484,20 @@ class RepositorioViagens(
             for (paginas in 0 until 100) {
                 val pagina = api.getDias(cicloBackendId, skip = skip, limit = LIMITE_DIAS)
                 if (pagina.isNotEmpty()) {
-                    banco.withTransaction {
+                    val gravou = banco.withTransaction {
+                        // A leitura da lista (que roda junto no Início) pode ter
+                        // tirado a viagem enquanto esta página vinha: sem gravar
+                        // nada, para não deixar dia órfão.
+                        if (!viagemViva(cicloId, userId)) return@withTransaction false
                         val contexto = carregarContextoDaViagem(ciclo, userId, pagina)
                         for (resp in pagina) {
                             resp.id?.let { diasNoServidor.add(it) }
                             resp.gastos?.mapNotNull { it.id }?.let { gastosNoServidor.addAll(it) }
                             salvarOuAtualizarDia(resp, ciclo, userId, contexto)
                         }
+                        true
                     }
+                    if (!gravou) return
                 }
                 skip += pagina.size
                 if (pagina.size < LIMITE_DIAS) { completa = true; break }
@@ -506,8 +512,15 @@ class RepositorioViagens(
             return
         }
         banco.withTransaction {
+            if (!viagemViva(cicloId, userId)) return@withTransaction
             removerSumidos(ciclo, userId, diasSincronizadosAntes, diasNoServidor, gastosSincronizadosAntes, gastosNoServidor)
         }
+    }
+
+    /** A viagem ainda está no aparelho e não foi apagada (conferido dentro da transação que grava). */
+    private suspend fun viagemViva(cicloId: UUID, userId: String): Boolean {
+        val ciclo = cicloDao.buscar(cicloId, userId) ?: return false
+        return ciclo.deletadoEm == null
     }
 
     /** Dia com exclusão pendente não aparece na tela: só contam os vivos. */

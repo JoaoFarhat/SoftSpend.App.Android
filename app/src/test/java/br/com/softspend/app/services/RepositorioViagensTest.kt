@@ -22,8 +22,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -643,6 +645,93 @@ class RepositorioViagensTest {
         assertNotNull(c.s.dia(dia.id))
         assertEquals(1, c.s.gastos().size)
     }
+
+    // endregion
+
+    // region Início relê os dias da viagem dele (o `loadCiclos` do iOS, PR #343)
+
+    /** O que o puxar do `InicioViewModel` faz: a viagem do Início já no aparelho e, juntos, a lista e os dias dela. */
+    private suspend fun puxarComoOInicio() = coroutineScope {
+        val viagem = c.repo.observarViagemDoInicio(flowOf(c.s.hoje())).first()
+        val lista = async { c.repo.atualizar(forcar = true) }
+        val dias = async { viagem?.let { c.repo.abrirViagem(it.id) } }
+        lista.await()
+        dias.await()
+    }
+
+    @Test fun gastoLancadoEmOutroAparelhoChegaAoInicioNoPuxar() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        c.api.paginasDeResumo = listOf(listOf(cicloResp(10, clientId = "c-10")))
+        c.api.diasPorCiclo = mapOf(10L to listOf(listOf(
+            diaResp(100, clientId = "d-100", data = dia.data, gastos = listOf(gastoResp(1000, diaId = 100))),
+        )))
+
+        puxarComoOInicio()
+
+        val viagem = c.repo.observarViagemDoInicio(flowOf(c.s.hoje())).first()
+        assertEquals(ciclo.id, viagem?.id)
+        assertEquals(listOf(1000L), viagem!!.dias.flatMap { it.gastos }.mapNotNull { it.backendId })
+        assertEquals(1, c.api.chamadasDias.size)
+    }
+
+    @Test fun gastoApagadoEmOutroAparelhoSaiDoInicioNoPuxar() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        val gasto = gastoServidor(c.s, dia.id, 1000)
+        c.api.paginasDeResumo = listOf(listOf(cicloResp(10, clientId = "c-10")))
+        c.api.diasPorCiclo = mapOf(10L to listOf(listOf(
+            diaResp(100, clientId = "d-100", data = dia.data, gastos = emptyList()),
+        )))
+
+        puxarComoOInicio()
+
+        assertNull(c.s.gasto(gasto.id))
+        val viagem = c.repo.observarViagemDoInicio(flowOf(c.s.hoje())).first()
+        assertTrue(viagem!!.dias.flatMap { it.gastos }.isEmpty())
+    }
+
+    @Test fun viagemTiradaPelaListaDuranteALeituraDosDiasNaoGanhaDiaNemGasto() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        c.api.diasPorCiclo = mapOf(10L to listOf(listOf(
+            diaResp(100, clientId = "d-100", data = dia.data, gastos = listOf(gastoResp(1000, diaId = 100))),
+            diaResp(101, clientId = "d-101", data = c.s.hoje(1)),
+        )))
+        // A página de dias chega; antes de gravar, a leitura da lista tira a viagem.
+        c.api.duranteDias = { c.s.banco.cicloDao().apagar(ciclo.id, c.s.usuario.id) }
+
+        c.repo.abrirViagem(ciclo.id) // sem erro: não há o que mostrar de uma viagem que saiu
+
+        assertNull(c.s.ciclo(ciclo.id))
+        assertNull(c.s.dia(dia.id))
+        assertTrue(c.s.banco.diaDao().listarDaViagem(ciclo.id, c.s.usuario.id).isEmpty())
+        assertTrue(c.s.banco.gastoDao().listarPorBackendIds(listOf(1000L), c.s.usuario.id).isEmpty())
+    }
+
+    @Test fun viagemApagadaNoAparelhoDuranteALeituraDosDiasNaoGanhaDiaNemGasto() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        c.api.diasPorCiclo = mapOf(10L to listOf(listOf(
+            diaResp(100, clientId = "d-100", data = dia.data, gastos = listOf(gastoResp(1000, diaId = 100))),
+            diaResp(101, clientId = "d-101", data = c.s.hoje(1)),
+        )))
+        c.api.duranteDias = { c.repo.apagarViagem(ciclo.id) }
+
+        c.repo.abrirViagem(ciclo.id)
+
+        assertNotNull(c.s.ciclo(ciclo.id)?.deletadoEm)
+        assertEquals(listOf(dia.id), c.s.banco.diaDao().listarDaViagem(ciclo.id, c.s.usuario.id).map { it.id })
+        assertTrue(c.s.banco.gastoDao().listarPorBackendIds(listOf(1000L), c.s.usuario.id).isEmpty())
+    }
+
+    // endregion
+
+    // region §8.12 (continuação): viagens que sumiram da lista
 
     @Test fun viagemApagadaNoServidorSome() = runTest {
         c = Cenario()

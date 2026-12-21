@@ -303,6 +303,12 @@ Conteúdo por estado (`ResumoViagem.estado` da viagem do início):
 **Puxar para atualizar** (`PullToRefreshBox`): `SyncManager.sync(forcar = true)`; o indicador some quando `isSyncing` volta a
 `false`. Sem internet não mostra erro (o `SyncManager` só publica a contagem local).
 
+**Dias da viagem do Início** (o `loadCiclos` do iOS, PR #343): ao abrir o Início e no puxar, a lista de viagens
+(`atualizar`) e os dias e gastos da viagem do Início já guardada no aparelho (`abrirViagem`) são lidos ao mesmo tempo —
+assim o gasto lançado ou apagado em outro aparelho chega sem abrir a viagem. Falha dos dias não abre diálogo (vai ao
+log só com o tipo do erro); a da lista continua avisando. O `abrirViagem` confere, dentro de cada transação, que a
+viagem segue no aparelho e não foi apagada: se a lista a tirou no meio, sai sem gravar.
+
 #### 7.1.1 A passagem (`CartaoPassagem`)
 
 Cartão `superficie`, raio 20 (`Raio.passagem`), com os dois recortes laterais e o picote (desenho, `Canvas`). Sem origem

@@ -30,6 +30,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -282,6 +283,89 @@ class InicioViewModelTest {
         assertEquals(1, repo.chamadasAtualizarForcado)
         assertNull(vm.estado.value.erro)
     }
+
+    // region Os dias da viagem do Início vêm junto com a lista (o `loadCiclos` do iOS, PR #343)
+
+    @Test fun abrirOInicioLeAListaEOsDiasDaViagemDoInicioAoMesmoTempo() {
+        val viagem = viagemDeTeste(ida = dia(1), volta = dia(10))
+        repo.viagens.value = listOf(viagem)
+        val portao = CompletableDeferred<Unit>()
+        repo.portaoDaLeitura = portao
+
+        val vm = vm()
+
+        // As duas começaram e nenhuma terminou: correm juntas, não uma depois da outra.
+        assertEquals(setOf("atualizar", "abrirViagem"), repo.leiturasIniciadas.toSet())
+        assertTrue(repo.leiturasTerminadas.isEmpty())
+
+        portao.complete(Unit)
+        scheduler.advanceUntilIdle()
+        assertEquals(1, repo.chamadasAtualizar)
+        assertEquals(0, repo.chamadasAtualizarForcado)
+        assertEquals(listOf(viagem.id), repo.viagensAbertas)
+        assertNull(vm.estado.value.erro)
+    }
+
+    @Test fun puxarLeAListaEOsDiasDaViagemDoInicioAoMesmoTempo() {
+        val viagem = viagemDeTeste(ida = dia(1), volta = dia(10))
+        repo.viagens.value = listOf(viagem)
+        val vm = vm()
+        repo.leiturasIniciadas.clear()
+        repo.leiturasTerminadas.clear()
+        val portao = CompletableDeferred<Unit>()
+        repo.portaoDaLeitura = portao
+
+        vm.puxarParaAtualizar()
+        scheduler.advanceUntilIdle()
+
+        assertEquals(1, chamadasSync)
+        assertEquals(setOf("atualizar", "abrirViagem"), repo.leiturasIniciadas.toSet())
+        assertTrue(repo.leiturasTerminadas.isEmpty())
+
+        portao.complete(Unit)
+        scheduler.advanceUntilIdle()
+        assertEquals(1, repo.chamadasAtualizarForcado)
+        assertEquals(listOf(viagem.id, viagem.id), repo.viagensAbertas)
+        assertNull(vm.estado.value.erro)
+    }
+
+    @Test fun semViagemDoInicioSoLeALista() {
+        val vm = vm()
+        vm.puxarParaAtualizar()
+        scheduler.advanceUntilIdle()
+        assertEquals(2, repo.chamadasAtualizar)
+        assertEquals(listOf("atualizar", "atualizar"), repo.leiturasIniciadas)
+        assertTrue(repo.viagensAbertas.isEmpty())
+    }
+
+    @Test fun falhaNosDiasDaViagemDoInicioNaoAbreDialogo() {
+        semExcecaoEscapada {
+            val viagem = viagemDeTeste(ida = dia(1), volta = dia(10))
+            repo.viagens.value = listOf(viagem)
+            repo.erroNaAbertura = IOException("sem rede")
+            val vm = vm()
+            assertNull(vm.estado.value.erro)
+            assertEquals(1, repo.chamadasAtualizar)
+
+            repo.erroNaAbertura = APIError.ServerError("Servidor fora", "req-3", 500)
+            vm.puxarParaAtualizar()
+            scheduler.advanceUntilIdle()
+            assertNull(vm.estado.value.erro)
+            assertEquals(1, repo.chamadasAtualizarForcado)
+            assertTrue(repo.viagensAbertas.isEmpty())
+        }
+    }
+
+    @Test fun falhaDaListaAindaAbreDialogoEOsDiasSaoLidos() {
+        val viagem = viagemDeTeste(ida = dia(1), volta = dia(10))
+        repo.viagens.value = listOf(viagem)
+        repo.erroNaProximaAtualizacao = APIError.ServerError("Servidor fora", "req-4", 500)
+        val vm = vm()
+        assertEquals("Servidor fora", vm.estado.value.erro?.mensagem)
+        assertEquals(listOf(viagem.id), repo.viagensAbertas)
+    }
+
+    // endregion
 
     @Test fun erroNaLeituraInicialMostraODialogo() {
         repo.erroNaProximaAtualizacao = APIError.ServerError("Servidor fora", "req-1", 500)

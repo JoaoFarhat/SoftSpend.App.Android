@@ -1,5 +1,6 @@
 package br.com.softspend.app.viewmodels
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import br.com.softspend.app.models.DiaResumo
@@ -23,6 +24,8 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -96,7 +99,7 @@ class InicioViewModel(
     init {
         viewModelScope.launch {
             try {
-                repositorio.atualizar()
+                lerDoServidor(forcar = false)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -105,6 +108,45 @@ class InicioViewModel(
         }
         coletarViagemDoInicio()
         recarregarFila()
+    }
+
+    /**
+     * Relê a lista de viagens e, ao mesmo tempo, os dias e gastos da viagem do
+     * Início já guardada no aparelho (o `loadCiclos` do iOS, PR #343): sem
+     * isso, um gasto lançado ou apagado em outro aparelho só apareceria ao
+     * abrir a viagem pela aba Viagens. Só a falha da lista sobe (o diálogo);
+     * a dos dias fica no log, e uma não interrompe a outra.
+     */
+    private suspend fun lerDoServidor(forcar: Boolean) {
+        val falhaDaLista = coroutineScope {
+            val lista = async {
+                try {
+                    repositorio.atualizar(forcar = forcar)
+                    null
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    e
+                }
+            }
+            val dias = async { lerDiasDaViagemDoInicio() }
+            dias.await()
+            lista.await()
+        }
+        falhaDaLista?.let { throw it }
+    }
+
+    /** Falha aqui não abre diálogo: a lista já avisa erro do servidor e, sem rede, o Início fica calado. */
+    private suspend fun lerDiasDaViagemDoInicio() {
+        try {
+            val viagem = repositorio.observarViagemDoInicio(relogio.hoje).first() ?: return
+            repositorio.abrirViagem(viagem.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Só o tipo do erro: nada de título, valor ou mensagem do servidor.
+            Log.w(TAG, "dias da viagem do Início não foram relidos (${e::class.simpleName})")
+        }
     }
 
     /** Depois de uma falha de leitura do banco, abandona a coleta antiga e tenta de novo. */
@@ -281,7 +323,7 @@ class InicioViewModel(
         viewModelScope.launch {
             try {
                 sincronizar()
-                repositorio.atualizar(forcar = true)
+                lerDoServidor(forcar = true)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -308,6 +350,8 @@ class InicioViewModel(
     }
 
     companion object {
+        private const val TAG = "InicioViewModel"
+
         val ERRO_AO_DESCARTAR = MensagemDeErro(
             titulo = "Não deu certo",
             mensagem = "Não foi possível descartar esta compra. Tente de novo.",
