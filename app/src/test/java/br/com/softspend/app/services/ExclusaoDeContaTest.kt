@@ -114,6 +114,7 @@ class ExclusaoDeContaTest {
             registrar = {},
             escopo = CoroutineScope(pai + Dispatchers.Default),
             exclusoes = exclusoes,
+            comTravaDosTokens = { bloco -> rede.comTravaDosTokens(bloco) },
         )
         this.rede = rede
         return auth
