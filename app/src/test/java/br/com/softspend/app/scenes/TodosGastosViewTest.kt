@@ -1,5 +1,6 @@
 package br.com.softspend.app.scenes
 
+import android.database.sqlite.SQLiteException
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -11,6 +12,8 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -20,6 +23,7 @@ import androidx.lifecycle.SavedStateHandle
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.RelogioDoDia
+import br.com.softspend.app.services.Repositorio
 import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
 import br.com.softspend.app.tema.SoftSpendTema
@@ -30,7 +34,11 @@ import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.UUID
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -70,10 +78,40 @@ class TodosGastosViewTest {
         )
     }
 
-    private fun lista(repo: FakeRepositorioViagens, vararg args: Pair<String, String?>) =
+    /** A leitura do Início emite a viagem e quebra como o SQLite; a releitura volta ao repositório bom. */
+    private class RepositorioComInicioQuebrado(
+        private val base: Repositorio,
+        private val viagem: Viagem,
+    ) : Repositorio by base {
+        private var chamadas = 0
+
+        override fun observarViagemDoInicio(hoje: Flow<LocalDate>): Flow<Viagem?> {
+            chamadas++
+            if (chamadas > 1) return base.observarViagemDoInicio(hoje)
+            return flow {
+                emit(viagem)
+                throw SQLiteException("página corrompida")
+            }
+        }
+    }
+
+    /** As duas primeiras leituras da viagem (Detalhe e lista) quebram; as releituras voltam ao repositório bom. */
+    private class RepositorioComViagemQuebrada(
+        private val base: Repositorio,
+    ) : Repositorio by base {
+        private var chamadas = 0
+
+        override fun observarViagem(cicloId: UUID): Flow<Viagem?> {
+            chamadas++
+            if (chamadas > 2) return base.observarViagem(cicloId)
+            return flow { throw SQLiteException("página corrompida") }
+        }
+    }
+
+    private fun lista(repo: Repositorio, vararg args: Pair<String, String?>) =
         TodosGastosViewModel(repo, relogio, SavedStateHandle(mapOf(*args)))
 
-    private fun desenharRaiz(repo: FakeRepositorioViagens, fontScale: Float = 1f, irPara: (String) -> Unit = {}): TodosGastosViewModel {
+    private fun desenharRaiz(repo: Repositorio, fontScale: Float = 1f, irPara: (String) -> Unit = {}): TodosGastosViewModel {
         val vm = lista(repo)
         regra.setContent {
             SoftSpendTema {
@@ -116,6 +154,25 @@ class TodosGastosViewTest {
         val repo = FakeRepositorioViagens().apply { viagens.value = listOf(viagemDeTeste(ida = d(1), volta = d(10))) }
         desenharRaiz(repo)
         regra.onNodeWithText("Nenhum gasto aqui").assertIsDisplayed()
+    }
+
+    @Test fun falhaDeLeituraMostraTentarDeNovoSemVazioNemGastosVelhos() {
+        val v = viagem()
+        val base = FakeRepositorioViagens().apply { viagens.value = listOf(v) }
+        desenharRaiz(RepositorioComInicioQuebrado(base, v))
+
+        regra.onNodeWithText("Não foi possível ler suas viagens agora.").assertIsDisplayed()
+        regra.onNodeWithText("Tentar de novo").assertIsDisplayed()
+        regra.onNodeWithText("Nenhum gasto aqui").assertDoesNotExist()
+        regra.onNode(hasContentDescription("Almoço, Alimentação, R$ 80,00, falta a foto")).assertDoesNotExist()
+        regra.onNode(hasContentDescription("Buscar gasto ou local")).assertDoesNotExist()
+
+        regra.onNodeWithText("OK").performClick()
+        regra.onNodeWithText("Tentar de novo").performClick()
+        regra.waitForIdle()
+
+        regra.onNode(hasContentDescription("Almoço, Alimentação, R$ 80,00, falta a foto")).assertExists()
+        regra.onNodeWithText("Não foi possível ler suas viagens agora.").assertDoesNotExist()
     }
 
     @Test fun buscaSemResultadoMostraNenhumGastoEncontrado() {
@@ -162,7 +219,12 @@ class TodosGastosViewTest {
 
     // region Detalhe da viagem
 
-    private fun desenharDetalhe(repo: FakeRepositorioViagens, v: Viagem, aoVoltar: () -> Unit = {}, irPara: (String) -> Unit = {}) {
+    private fun desenharDetalhe(
+        repo: Repositorio,
+        v: Viagem,
+        aoVoltar: () -> Unit = {},
+        irPara: (String) -> Unit = {},
+    ): Pair<DetalheViagemViewModel, TodosGastosViewModel> {
         val args = mapOf(DetalheViagemViewModel.ARG_CICLO_ID to v.id.toString())
         val vm = DetalheViagemViewModel(repo, SavedStateHandle(args))
         val lista = TodosGastosViewModel(repo, relogio, SavedStateHandle(args))
@@ -170,6 +232,7 @@ class TodosGastosViewTest {
             SoftSpendTema { DetalheViagemView(vm = vm, lista = lista, aoVoltar = aoVoltar, irPara = irPara) }
         }
         regra.waitForIdle()
+        return vm to lista
     }
 
     @Test fun detalheDaViagemTemTituloSubtituloEMenu() {
@@ -216,6 +279,35 @@ class TodosGastosViewTest {
         regra.onNodeWithText("Excluir viagem").performClick()
         regra.waitUntil(30_000) { voltou }
         assertTrue(repo.viagens.value.isEmpty())
+    }
+
+    @Test fun falhaDeLeituraNoDetalheMostraTentarDeNovoERecomecaAsDuasLeituras() {
+        val v = viagem()
+        val base = FakeRepositorioViagens().apply { viagens.value = listOf(v) }
+        val (vm, lista) = desenharDetalhe(RepositorioComViagemQuebrada(base), v)
+
+        assertTrue(vm.estado.value.leituraFalhou)
+        assertTrue(lista.estado.value.leituraFalhou)
+        regra.onNodeWithText("Não foi possível ler suas viagens agora.").assertIsDisplayed()
+        regra.onNodeWithText("Tentar de novo").assertIsDisplayed()
+        regra.onNode(hasContentDescription("Ações da viagem")).assertDoesNotExist()
+        regra.onNodeWithText("Nenhum gasto aqui").assertDoesNotExist()
+
+        regra.onAllNodesWithText("OK").onFirst().performClick()
+        regra.waitForIdle()
+        if (regra.onAllNodesWithText("OK").fetchSemanticsNodes().isNotEmpty()) {
+            regra.onAllNodesWithText("OK").onFirst().performClick()
+            regra.waitForIdle()
+        }
+        regra.onNodeWithText("Tentar de novo").performClick()
+        regra.waitForIdle()
+
+        assertFalse(vm.estado.value.leituraFalhou)
+        assertFalse(lista.estado.value.leituraFalhou)
+        assertEquals(v.id, vm.estado.value.viagem?.id)
+        regra.onNode(hasContentDescription("Ações da viagem")).assertExists()
+        regra.onNode(hasContentDescription("Almoço, Alimentação, R$ 80,00, falta a foto")).assertExists()
+        regra.onNodeWithText("Não foi possível ler suas viagens agora.").assertDoesNotExist()
     }
 
     // endregion

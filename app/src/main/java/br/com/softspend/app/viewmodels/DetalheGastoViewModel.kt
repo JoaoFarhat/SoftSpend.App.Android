@@ -75,6 +75,8 @@ data class EstadoDetalheGasto(
     val gasto: GastoComViagem? = null,
     /** Antes da primeira leitura do banco (não mostra "Gasto não encontrado" à toa). */
     val carregando: Boolean = true,
+    /** A leitura contínua do banco quebrou; a tela troca o conteúdo pelo "Tentar de novo". */
+    val leituraFalhou: Boolean = false,
     /** A nota/foto do bloco do topo (§8.4). */
     val nota: EstadoNotaDetalhe = EstadoNotaDetalhe.Carregando,
     /** O diálogo "Apagar este gasto?" está aberto. */
@@ -158,29 +160,50 @@ class DetalheGastoViewModel(
     /** Um "Lançar de novo" em andamento: o segundo toque não navega de novo. */
     private var lancandoDeNovo = false
 
+    /** A coleta do gasto em andamento: recomeçada pelo "Tentar de novo". */
+    private var coletaGasto: Job? = null
+
     private val _estado = MutableStateFlow(EstadoDetalheGasto(carregando = gastoId != null))
     val estado: StateFlow<EstadoDetalheGasto> = _estado.asStateFlow()
 
     init {
         val id = gastoId
-        if (id != null) {
-            viewModelScope.launch {
-                repositorio.observarGasto(id)
-                    .capturarErroDeLeitura { _estado.update { it.copy(carregando = false, erro = ERRO_LER_DADOS) } }
-                    .collect { atual ->
-                        val (nota, urlPendente) = if (atual == null) {
-                            limparNotaLida()
-                            EstadoNotaDetalhe.Carregando to null
-                        } else {
-                            if (trocouAChaveDaNota(atual.gasto)) {
-                                _estado.update { it.copy(gasto = atual, carregando = false, nota = EstadoNotaDetalhe.Carregando) }
-                            }
-                            notaPara(atual.gasto)
-                        }
-                        _estado.update { it.copy(gasto = atual, carregando = false, nota = nota) }
-                        urlPendente?.let(::iniciarDownload)
+        if (id != null) iniciarColetaGasto(id)
+    }
+
+    /** Depois de uma falha de leitura do banco, abandona a coleta antiga e tenta de novo. */
+    fun tentarLerDeNovo() {
+        val id = gastoId ?: return
+        iniciarColetaGasto(id)
+    }
+
+    /**
+     * A coleta contínua fica num [Job]: quando o fluxo do Room quebra, ele
+     * termina; o "Tentar de novo" cancela o que sobrou e cria outra coleta.
+     */
+    private fun iniciarColetaGasto(id: UUID) {
+        coletaGasto?.cancel()
+        _estado.update { it.copy(leituraFalhou = false) }
+        coletaGasto = viewModelScope.launch {
+            repositorio.observarGasto(id)
+                .capturarErroDeLeitura {
+                    _estado.update {
+                        it.copy(carregando = false, leituraFalhou = true, erro = ERRO_LER_DADOS)
                     }
-            }
+                }
+                .collect { atual ->
+                    val (nota, urlPendente) = if (atual == null) {
+                        limparNotaLida()
+                        EstadoNotaDetalhe.Carregando to null
+                    } else {
+                        if (trocouAChaveDaNota(atual.gasto)) {
+                            _estado.update { it.copy(gasto = atual, carregando = false, nota = EstadoNotaDetalhe.Carregando) }
+                        }
+                        notaPara(atual.gasto)
+                    }
+                    _estado.update { it.copy(gasto = atual, carregando = false, nota = nota) }
+                    urlPendente?.let(::iniciarDownload)
+                }
         }
     }
 

@@ -17,6 +17,7 @@ import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.Repositorio
 import br.com.softspend.app.services.fusoDoCelular
 import java.util.UUID
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -33,6 +34,8 @@ data class EstadoTodosGastos(
     /** O número do chip "Sem foto (N)": a viagem inteira, sem filtro nem busca. */
     val semFoto: Int = 0,
     val carregando: Boolean = true,
+    /** A leitura contínua do banco quebrou; a tela troca o conteúdo pelo "Tentar de novo". */
+    val leituraFalhou: Boolean = false,
     val erro: MensagemDeErro? = null,
 ) {
     /** "Cuiabá · 20 a 25 de julho"; `null` sem viagem. */
@@ -51,8 +54,8 @@ data class EstadoTodosGastos(
  * para o [SavedStateHandle] (girar a tela não perde).
  */
 class TodosGastosViewModel(
-    repositorio: Repositorio,
-    relogio: RelogioDoDia,
+    private val repositorio: Repositorio,
+    private val relogio: RelogioDoDia,
     private val salvo: SavedStateHandle,
 ) : ViewModel() {
 
@@ -66,19 +69,43 @@ class TodosGastosViewModel(
     )
     val estado: StateFlow<EstadoTodosGastos> = _estado.asStateFlow()
 
+    private var leitura: Job? = null
+
     init {
+        coletarViagem()
+    }
+
+    /** Depois de uma falha de leitura do banco, abandona a coleta antiga e tenta de novo. */
+    fun tentarLerDeNovo() {
+        coletarViagem()
+    }
+
+    /**
+     * A coleta contínua fica num [Job]: quando o fluxo do Room quebra, ele
+     * termina; o "Tentar de novo" cancela o que sobrou e cria outra coleta.
+     */
+    private fun coletarViagem() {
+        leitura?.cancel()
+        _estado.update { it.copy(leituraFalhou = false) }
+        leitura = viewModelScope.launch {
+            fonte()
+                .capturarErroDeLeitura {
+                    _estado.update {
+                        it.copy(carregando = false, leituraFalhou = true, erro = ERRO_LER_DADOS)
+                    }
+                }
+                .collect { viagem -> _estado.update { recalcular(it.copy(viagem = viagem, carregando = false)) } }
+        }
+    }
+
+    private fun fonte(): Flow<Viagem?> {
         val id = cicloId
         // Sem `cicloId` é a viagem do Início — observada sozinha (a escolha
         // entre as viagens lê só os intervalos, sem gastos).
-        val fonte: Flow<Viagem?> = if (id != null) {
+        return if (id != null) {
             repositorio.observarViagem(id)
         } else {
             repositorio.observarViagemDoInicio(relogio.hoje)
-        }
-        viewModelScope.launch {
-            fonte
-                .capturarErroDeLeitura { _estado.update { it.copy(carregando = false, erro = ERRO_LER_DADOS) } }
-                .collect { viagem -> _estado.update { recalcular(it.copy(viagem = viagem, carregando = false)) } }
         }
     }
 

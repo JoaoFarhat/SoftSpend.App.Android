@@ -1,5 +1,6 @@
 package br.com.softspend.app.scenes
 
+import android.database.sqlite.SQLiteException
 import android.graphics.Bitmap
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
@@ -21,11 +22,13 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
+import br.com.softspend.app.models.GastoComViagem
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.ResultadoLeitura
 import br.com.softspend.app.services.RelogioDoDia
+import br.com.softspend.app.services.Repositorio
 import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
 import br.com.softspend.app.tema.SoftSpendTema
@@ -38,6 +41,8 @@ import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -84,8 +89,20 @@ class DetalheGastoViewTest {
         fuso = { ZoneId.of("America/Sao_Paulo") },
     )
 
+    private class RepositorioComGastoQuebrado(
+        private val base: Repositorio,
+    ) : Repositorio by base {
+        private var chamadas = 0
+
+        override fun observarGasto(gastoId: UUID): Flow<GastoComViagem?> {
+            chamadas++
+            if (chamadas > 1) return base.observarGasto(gastoId)
+            return flow { throw SQLiteException("página corrompida") }
+        }
+    }
+
     private fun desenhar(
-        repo: FakeRepositorioViagens,
+        repo: Repositorio,
         gastoId: String,
         fontScale: Float = 1f,
         relogio: RelogioDoDia = relogioDeTeste(),
@@ -382,6 +399,27 @@ class DetalheGastoViewTest {
         regra.waitForIdle()
         regra.onNodeWithText("Gasto não encontrado").assertIsDisplayed()
         assertTrue("sem gasto não há Editar", regra.onAllNodesWithText("Editar").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test fun falhaDeLeituraMostraTentarDeNovoSemNaoEncontrado() {
+        val repo = FakeRepositorioViagens()
+        val v = viagem()
+        repo.viagens.value = listOf(v)
+        val vm = desenhar(RepositorioComGastoQuebrado(repo), v.gasto().id.toString())
+
+        assertTrue(vm.estado.value.leituraFalhou)
+        regra.onNodeWithText("Não foi possível ler suas viagens agora.").assertIsDisplayed()
+        regra.onNodeWithText("Tentar de novo").assertIsDisplayed()
+        regra.onNodeWithText("Gasto não encontrado").assertDoesNotExist()
+        assertTrue(regra.onAllNodesWithText("Editar").fetchSemanticsNodes().isEmpty())
+
+        regra.onNodeWithText("OK").performClick()
+        regra.onNodeWithText("Tentar de novo").performClick()
+        regra.waitForIdle()
+
+        regra.onNode(hasText("Almoço") and ehCabecalho).assertExists()
+        regra.onNodeWithText("Tentar de novo").assertDoesNotExist()
+        regra.onNodeWithText("Não foi possível ler suas viagens agora.").assertDoesNotExist()
     }
 
     @Test fun fonte200PorCentoNaoEncolheToque() {

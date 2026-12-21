@@ -16,6 +16,8 @@ import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -73,6 +75,58 @@ class TodosGastosViewModelTest {
 
     private val outra = viagemDeTeste(titulo = "Recife, PE", ida = d(20), volta = d(22))
 
+    /** A primeira leitura do Início quebra como o SQLite; na seguinte o repositório volta ao normal. */
+    private class RepositorioComInicioQuebrado(
+        private val base: Repositorio,
+        private val viagem: Viagem,
+        private val emitirAntesDeQuebrar: Boolean,
+    ) : Repositorio by base {
+        var chamadasObservarInicio = 0
+
+        override fun observarViagemDoInicio(hoje: Flow<LocalDate>): Flow<Viagem?> {
+            chamadasObservarInicio++
+            if (chamadasObservarInicio > 1) return base.observarViagemDoInicio(hoje)
+            return flow {
+                if (emitirAntesDeQuebrar) emit(viagem)
+                throw SQLiteException("página corrompida")
+            }
+        }
+    }
+
+    /** A primeira leitura da viagem do `cicloId` quebra como o SQLite; na seguinte volta ao normal. */
+    private class RepositorioComViagemQuebrada(
+        private val base: Repositorio,
+        private val viagem: Viagem,
+    ) : Repositorio by base {
+        var chamadasObservarViagem = 0
+
+        override fun observarViagem(cicloId: UUID): Flow<Viagem?> {
+            chamadasObservarViagem++
+            if (chamadasObservarViagem > 1) return base.observarViagem(cicloId)
+            return flow {
+                emit(viagem)
+                throw SQLiteException("página corrompida")
+            }
+        }
+    }
+
+    /** Roda o trecho e garante que nenhuma exceção escapou do `viewModelScope`. */
+    private fun semExcecaoEscapada(acao: () -> Unit) {
+        val escapadas = CopyOnWriteArrayList<Throwable>()
+        val anterior = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, erro -> escapadas += erro }
+        try {
+            acao()
+            scheduler.advanceUntilIdle()
+            assertTrue(
+                "exceção escapou do viewModelScope: " + escapadas.joinToString { it::class.simpleName.orEmpty() },
+                escapadas.isEmpty(),
+            )
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(anterior)
+        }
+    }
+
     private fun abrir(vararg args: Pair<String, String?>): TodosGastosViewModel {
         repo.viagens.value = listOf(outra, agora())
         return TodosGastosViewModel(repo, relogio, SavedStateHandle(mapOf(*args))).also { scheduler.advanceUntilIdle() }
@@ -86,24 +140,85 @@ class TodosGastosViewModelTest {
         assertEquals(1, e.semFoto)
     }
 
-    @Test fun erroDoBancoNaPrimeiraLeituraEncerraOCarregando() {
-        val quebrado = object : Repositorio by repo {
-            override fun observarViagemDoInicio(hoje: Flow<LocalDate>) = flow<Viagem?> {
-                throw SQLiteException("página corrompida")
-            }
+    @Test fun erroDoBancoNaPrimeiraLeituraLigaFalhaETentaDeNovo() {
+        semExcecaoEscapada {
+            val viagem = agora()
+            repo.viagens.value = listOf(outra, viagem)
+            val quebrado = RepositorioComInicioQuebrado(repo, viagem, emitirAntesDeQuebrar = false)
+            val vm = TodosGastosViewModel(quebrado, relogio, SavedStateHandle())
+            scheduler.advanceUntilIdle()
+
+            val falha = vm.estado.value
+            assertFalse(falha.carregando)
+            assertTrue(falha.leituraFalhou)
+            assertNull(falha.viagem)
+            assertEquals(ERRO_LER_DADOS, falha.erro)
+            assertEquals("Não foi possível ler suas viagens agora. Tente de novo.", falha.erro?.mensagem)
+
+            vm.erroLido()
+            assertNull(vm.estado.value.erro)
+            vm.tentarLerDeNovo()
+            scheduler.advanceUntilIdle()
+
+            val recuperado = vm.estado.value
+            assertFalse(recuperado.carregando)
+            assertFalse(recuperado.leituraFalhou)
+            assertEquals(viagem.id, recuperado.viagem?.id)
+            assertEquals(listOf("Táxi", "Café"), recuperado.secoes.flatMap { it.gastos }.map { it.titulo })
+            assertEquals(2, quebrado.chamadasObservarInicio)
         }
+    }
 
-        val vm = TodosGastosViewModel(quebrado, relogio, SavedStateHandle())
-        scheduler.advanceUntilIdle()
+    @Test fun erroDoBancoDepoisDaPrimeiraEmissaoPreservaAViagemETentaDeNovo() {
+        semExcecaoEscapada {
+            val viagem = agora()
+            repo.viagens.value = listOf(outra, viagem)
+            val quebrado = RepositorioComInicioQuebrado(repo, viagem, emitirAntesDeQuebrar = true)
+            val vm = TodosGastosViewModel(quebrado, relogio, SavedStateHandle())
+            scheduler.advanceUntilIdle()
 
-        val e = vm.estado.value
-        assertFalse(e.carregando)
-        assertEquals(ERRO_LER_DADOS, e.erro)
-        assertEquals("Não foi possível ler suas viagens agora. Tente de novo.", e.erro?.mensagem)
+            val falha = vm.estado.value
+            assertFalse(falha.carregando)
+            assertTrue(falha.leituraFalhou)
+            assertEquals(viagem.id, falha.viagem?.id)
+            assertEquals(2, falha.secoes.size)
+            assertEquals(ERRO_LER_DADOS, falha.erro)
 
-        vm.erroLido()
-        assertNull(vm.estado.value.erro)
-        assertFalse(vm.estado.value.carregando)
+            vm.erroLido()
+            vm.tentarLerDeNovo()
+            scheduler.advanceUntilIdle()
+
+            val recuperado = vm.estado.value
+            assertFalse(recuperado.leituraFalhou)
+            assertEquals(viagem.id, recuperado.viagem?.id)
+            assertEquals(2, recuperado.secoes.size)
+            assertEquals(2, quebrado.chamadasObservarInicio)
+        }
+    }
+
+    /** A lista embutida no Detalhe lê por `observarViagem`; o "Tentar de novo" recomeça esse fluxo. */
+    @Test fun erroDoBancoComCicloIdTentaDeNovo() {
+        semExcecaoEscapada {
+            repo.viagens.value = listOf(outra)
+            val quebrado = RepositorioComViagemQuebrada(repo, outra)
+            val vm = TodosGastosViewModel(
+                quebrado,
+                relogio,
+                SavedStateHandle(mapOf(TodosGastosViewModel.ARG_CICLO_ID to outra.id.toString())),
+            )
+            scheduler.advanceUntilIdle()
+
+            assertTrue(vm.estado.value.leituraFalhou)
+            assertEquals(ERRO_LER_DADOS, vm.estado.value.erro)
+
+            vm.erroLido()
+            vm.tentarLerDeNovo()
+            scheduler.advanceUntilIdle()
+
+            assertFalse(vm.estado.value.leituraFalhou)
+            assertEquals(outra.id, vm.estado.value.viagem?.id)
+            assertEquals(2, quebrado.chamadasObservarViagem)
+        }
     }
 
     @Test fun comCicloIdMostraAquelaViagem() {
