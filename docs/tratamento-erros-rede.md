@@ -59,7 +59,7 @@ caso "mudou durante o envio" volta o item a pendente com `tentativas = 0` (`docs
 | 401 | sessão vencida | renovação da §1; não é falha do item | não |
 | 403 `subscription_required` (só no POST de viagem) | sem assinatura | espera na fila, **sem** backoff e sem falha; sobe quando a compra chegar (`forcar`) | não |
 | 403 outro | recusado | falha comum | sim |
-| 404 com `request_id` | o item ou o pai foi apagado em outro aparelho | descarta no aparelho (decisão de 12/11), menos no `PUT` de gasto: falha comum, porque o 404 pode ser só do dia de destino; no `DELETE` conta como sucesso | no `PUT`, sim; nos demais, não |
+| 404 com `request_id` | o item ou o pai foi apagado em outro aparelho | descarta no aparelho (decisão de 12/11); no `PUT` de gasto um GET confirma antes: ausente descarta, presente ou confirmação falha vira falha comum; no `DELETE` conta como sucesso | no `PUT`, só quando vira falha; nos demais, não |
 | 404 sem `request_id` (`"-"`) | rota inexistente / servidor velho | falha comum; **não** descarta nem conta como apagado | sim |
 | 429 por minuto | limite de pedidos | espera fixa de 60 s, sem falha e sem `tentativas`; **freia o `sync` inteiro** (nenhuma chamada depois, nem com `forcar`) | não |
 | 429 `daily_ai_limit` | cota diária de leitura por IA | falha comum (não é do sync de gastos) | sim |
@@ -123,7 +123,7 @@ Ordem sugerida: P4 depois da resposta do usuário (P1 e P3 já feitas; P2 fora).
 5. 429 por minuto: item `pending`, +60 s, `tentativas` não muda, nenhuma chamada depois dele na rodada, nem com `forcar`.
 6. 429 `daily_ai_limit`: falha comum com backoff, não freia a rodada.
 7. 403 `subscription_required` no POST de viagem: espera sem backoff, dias e gastos dela esperam; depois do `sync(forcar = true)` sobe tudo.
-8. 404 com `request_id`: descarta o item sem outra requisição, menos no `PUT` de gasto (falha com backoff); 404 sem `request_id`: falha com backoff e não descarta.
+8. 404 com `request_id`: descarta o item sem outra requisição, menos no `PUT` de gasto, que primeiro confirma com GET (ausente descarta; presente ou confirmação falha vira falha com backoff); 404 sem `request_id`: falha com backoff e não descarta.
 9. 500, 503 e `IOException`: falha com backoff; um item em backoff não segura os outros da fila.
 10. Item editado durante o envio: volta a `pending`, `tentativas = 0`, sem backoff; editar um item já em backoff mantém `tentativas` e `proximaTentativaEm`.
 11. Reenvio depois de resposta perdida usa o mesmo `client_id` e não duplica o gasto.
@@ -163,8 +163,9 @@ entre as duas tabelas é defeito de um dos lados; abaixo, o que bate e o que nã
 | O que conta para o freio | `URLError` ou 5xx; 4xx não conta nem zera; sucesso zera | `IOException` ou 5xx; idem | sim |
 | Tamanho do freio | 3 falhas | 3 falhas | sim |
 
-Depois desta conferência, o 404 do `PUT` de gasto passou a ser exceção combinada à regra de descarte: falha comum, sem
-descarte imediato (ver §4). A implementação é gêmea nos dois apps.
+Depois desta conferência, o 404 do `PUT` de gasto passou a pedir confirmação com `GET /gastos/{id}`: o gasto ausente é
+descartado; o gasto presente (ou uma confirmação que falhou) vira falha comum (ver §4). A regra é combinada para os dois apps;
+no iPhone ela entra pela tarefa gêmea.
 
 ### 9.2 O que não bate
 
