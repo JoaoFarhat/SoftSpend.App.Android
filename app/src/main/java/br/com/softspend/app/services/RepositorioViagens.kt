@@ -1308,8 +1308,8 @@ class RepositorioViagens(
         garantirGravavel()
         val userId = usuarioAtual() ?: throw APIError.ServerError("Usuario nao esta logado", "-", 401)
         banco.withTransaction {
-            val gasto = gastoDao.buscar(gastoId, userId)
-                ?: throw APIError.ServerError("Gasto não encontrado", "-", 404)
+            val gasto = gastoDao.buscar(gastoId, userId)?.takeIf { it.deletadoEm == null }
+                ?: return@withTransaction
             val diaAntigo = diaDao.buscar(gasto.diaId, userId)
             val diaNovo = diaDao.buscar(diaId, userId)
                 ?: throw APIError.ServerError("Dia de destino não encontrado", "-", 404)
@@ -1338,7 +1338,8 @@ class RepositorioViagens(
     override suspend fun apagarGasto(gastoId: UUID) {
         val userId = usuarioAtual() ?: return
         banco.withTransaction {
-            val gasto = gastoDao.buscar(gastoId, userId) ?: return@withTransaction
+            val gasto = gastoDao.buscar(gastoId, userId)?.takeIf { it.deletadoEm == null }
+                ?: return@withTransaction
             val dia = diaDao.buscar(gasto.diaId, userId)
             val ciclo = dia?.let { cicloDao.buscar(it.cicloId, userId) }
             if (ciclo != null) cicloDao.atualizar(ciclo.copy(gastoTotal = ciclo.gastoTotal.subtract(gasto.valor)), userId)
