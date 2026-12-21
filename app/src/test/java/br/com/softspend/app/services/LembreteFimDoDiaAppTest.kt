@@ -257,7 +257,7 @@ class LembreteFimDoDiaAppTest {
         b.bloqueio = true
         assertTrue(b.lembrete.aoDisparar(idDe(viagem, 21), em(21, 20, 3)))
 
-        assertEquals("Lembrete de gasto", b.agendador.ultimoTitulo)
+        assertEquals("Você não lançou nada hoje", b.agendador.ultimoTitulo)
         assertFalse(b.agendador.ultimoTitulo.orEmpty().contains("Cuiabá"))
         assertFalse(b.agendador.ultimoCorpo.orEmpty().contains("Cuiabá"))
         assertEquals(1, b.leiturasDoBloqueio)
