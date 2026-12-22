@@ -107,5 +107,8 @@ O Detalhe da viagem relê ao abrir e a cada volta do app ao primeiro plano (`Pri
   `paraErro` de sempre.
 - 403 `subscription_required` (gerar ou entrar): vai para o `AcessoAssinatura.tratarErroDeAcesso`, o mesmo ponto
   que a leitura por IA e a fatura usam. Enquanto o app não tem a tela de planos (`AcessoSemPlanos`), a tela mostra
-  o aviso "Viagem compartilhada faz parte da assinatura.".
+  o aviso provisório "Viagem compartilhada faz parte da assinatura." (`FrasesDoConvite.AVISO_ASSINATURA`, constante
+  única). O iPhone não tem frase para esse caso: abre os planos direto. Quando a tela de planos chegar, o aviso sai.
+- "Convidar" só aparece depois que a viagem foi enviada (sem fila nem envio automático para isso). O menu do
+  convidado ainda mostra "Editar viagem" e "Excluir viagem"; esconder fica para a próxima tarefa de telas.
 - Testes: `ConviteViewModelTest` (rotas do convite falsas, banco em memória de verdade).

@@ -37,7 +37,13 @@ object FrasesDoConvite {
     const val AVISO_GERAR_NOVO = "Gerar um novo código cancela o anterior."
     const val VALIDADE = "Vale por 7 dias."
 
-    /** O aviso do `403 subscription_required` enquanto o app não tem a tela de planos (`AcessoSemPlanos`). */
+    /**
+     * Provisório: o aviso do `403 subscription_required` enquanto o app não tem
+     * a tela de planos (`AcessoSemPlanos`). O iPhone não tem frase para isso
+     * (o `tratarErroDeAcesso` do `AssinaturaViewModel.swift` abre os planos
+     * direto); quando a tela de planos chegar, o aviso sai e o
+     * [AcessoAssinatura] a abre. Único lugar do texto: Convidar e Entrar com código.
+     */
     const val AVISO_ASSINATURA = "Viagem compartilhada faz parte da assinatura."
 
     /** O texto do "Compartilhar" (`Intent.ACTION_SEND`). */
