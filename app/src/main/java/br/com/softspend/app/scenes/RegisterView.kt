@@ -25,8 +25,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -192,7 +194,12 @@ fun RegisterView(
                 Text("Você entra com o e-mail e a senha.", fontSize = 13.sp, color = coresTema.textoFraco)
 
                 estado.mensagemDeErro?.let { erro ->
-                    Text(text = erro, fontSize = 13.sp, color = coresTema.estouro)
+                    Text(
+                        text = erro,
+                        fontSize = 13.sp,
+                        color = coresTema.estouro,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
                 }
 
                 if (estado.emailJaCadastrado) {
