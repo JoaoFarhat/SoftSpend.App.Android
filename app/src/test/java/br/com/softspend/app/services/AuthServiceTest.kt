@@ -168,6 +168,34 @@ class AuthServiceTest {
         assertEquals(AuthService.SEM_CONEXAO, auth.mensagemDeErro)
     }
 
+    @Test fun mesmoErroDeLoginDuasVezesSobeOTentativasComErro() = runBlocking {
+        val b = bancada()
+        b.entrar = { throw UnknownHostException("sem dns") }
+        val auth = b.servico()
+
+        auth.login("u1@x.com", "senha")
+        assertEquals(1, auth.tentativasComErro)
+
+        auth.login("u1@x.com", "outra senha")
+
+        assertEquals(2, auth.tentativasComErro)
+        assertEquals(AuthService.SEM_CONEXAO, auth.mensagemDeErro)
+    }
+
+    @Test fun mesmoErroDeCadastroDuasVezesSobeOTentativasComErro() = runBlocking {
+        val b = bancada()
+        b.registrar = { throw UnknownHostException("sem dns") }
+        val auth = b.servico()
+
+        auth.register("Teste", "u1", "u1@x.com", "senha")
+        assertEquals(1, auth.tentativasComErro)
+
+        auth.register("Teste", "u1", "u1@x.com", "senha")
+
+        assertEquals(2, auth.tentativasComErro)
+        assertEquals(AuthService.SEM_CONEXAO, auth.mensagemDeErro)
+    }
+
     @Test fun cancelamentoNoMeioDoLoginNaoViraMensagemDeErro() = runBlocking {
         val b = bancada()
         b.entrar = { awaitCancellation() }   // o pedido trava como uma rede lenta

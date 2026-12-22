@@ -191,6 +191,11 @@ fun RegisterView(
                 // Alinhada à borda dos campos, como no esboço.
                 Text("Você entra com o e-mail e a senha.", fontSize = 13.sp, color = coresTema.textoFraco)
 
+                AnunciarErroDeEntrada(
+                    texto = estado.mensagemDeErro,
+                    tentativa = estado.tentativasComErro,
+                )
+
                 estado.mensagemDeErro?.let { erro ->
                     Text(text = erro, fontSize = 13.sp, color = coresTema.estouro)
                 }

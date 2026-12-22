@@ -157,6 +157,11 @@ fun LoginView(
                 }
             }
 
+            AnunciarErroDeEntrada(
+                texto = estado.mensagemDeErro,
+                tentativa = estado.tentativasComErro,
+            )
+
             estado.mensagemDeErro?.let { erro ->
                 Text(
                     text = erro,

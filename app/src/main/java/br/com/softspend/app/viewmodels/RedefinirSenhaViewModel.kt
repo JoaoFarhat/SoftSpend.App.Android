@@ -82,6 +82,11 @@ class RedefinirSenhaViewModel(
     var erro by mutableStateOf<String?>(null)
         private set
 
+    /// Quantos erros foram postos. O TalkBack usa este número porque a frase
+    /// pode ser exatamente a mesma da tentativa anterior.
+    var tentativasComErro by mutableIntStateOf(0)
+        private set
+
     /// Último erro foi o código recusado: a tela oferece "Pedir novo código".
     var codigoRecusado by mutableStateOf(false)
         private set
@@ -123,7 +128,7 @@ class RedefinirSenhaViewModel(
 
     suspend fun enviarCodigo() {
         if (!emailPareceValido) {
-            erro = Texto.emailInvalido
+            definirErro(Texto.emailInvalido)
             return
         }
         pedir()
@@ -150,15 +155,15 @@ class RedefinirSenhaViewModel(
     suspend fun redefinir() {
         if (bloqueado) return
         if (codigo.length != 6) {
-            erro = Texto.codigoFormato
+            definirErro(Texto.codigoFormato)
             return
         }
         if (!regra.valida) {
-            erro = Texto.senhaFraca
+            definirErro(Texto.senhaFraca)
             return
         }
         if (novaSenha != confirmarSenha) {
-            erro = Texto.senhasDiferentes
+            definirErro(Texto.senhasDiferentes)
             return
         }
 
@@ -175,7 +180,7 @@ class RedefinirSenhaViewModel(
         } catch (e: Throwable) {
             carregando = false
             if (contarRecusaDeCodigo(e)) {
-                erro = Texto.bloqueado
+                definirErro(Texto.bloqueado)
                 bloqueado = true
             } else {
                 mostrar(e)
@@ -205,7 +210,7 @@ class RedefinirSenhaViewModel(
         // código novo — mas responderia 202 do mesmo jeito. Bloqueia aqui em
         // vez de prometer um e-mail que não chega.
         if ((recusasDeCodigoPorEmail[emailAparado.lowercase()] ?: 0) >= MAX_TENTATIVAS) {
-            erro = Texto.bloqueado
+            definirErro(Texto.bloqueado)
             bloqueado = true
             return
         }
@@ -256,22 +261,28 @@ class RedefinirSenhaViewModel(
         return recusas >= MAX_TENTATIVAS
     }
 
+    private fun definirErro(texto: String) {
+        erro = texto
+        // Depois do texto: quem lê o par nunca vê a tentativa nova com o erro velho.
+        tentativasComErro += 1
+    }
+
     private fun mostrar(erro: Throwable) {
         if (erro is APIError.ServerError) {
             when {
                 erro.statusCode == 400 && erro.mensagem == CODIGO_INVALIDO_SERVIDOR -> {
-                    this.erro = Texto.codigoInvalido
+                    definirErro(Texto.codigoInvalido)
                     codigoRecusado = true
                 }
                 erro.statusCode == 503 && erro.mensagem == EMAIL_INDISPONIVEL_SERVIDOR ->
-                    this.erro = Texto.indisponivel
-                erro.statusCode == 429 -> this.erro = Texto.muitasTentativas
-                else -> this.erro = erro.mensagem.ifEmpty { Texto.inesperado }
+                    definirErro(Texto.indisponivel)
+                erro.statusCode == 429 -> definirErro(Texto.muitasTentativas)
+                else -> definirErro(erro.mensagem.ifEmpty { Texto.inesperado })
             }
         } else if (erro is IOException) {
-            this.erro = Texto.semConexao
+            definirErro(Texto.semConexao)
         } else {
-            this.erro = Texto.inesperado
+            definirErro(Texto.inesperado)
         }
     }
 

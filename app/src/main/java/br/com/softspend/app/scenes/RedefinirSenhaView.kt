@@ -85,6 +85,8 @@ fun RedefinirSenhaView(
                 verticalArrangement = Arrangement.spacedBy(Espaco.g),
                 modifier = Modifier.larguraLegivel(),
             ) {
+                AnunciarErroDeEntrada(texto = vm.erro, tentativa = vm.tentativasComErro)
+
                 when (vm.etapa) {
                     RedefinirSenhaViewModel.Etapa.EMAIL -> EtapaEmail(vm, escopo)
                     RedefinirSenhaViewModel.Etapa.CODIGO -> EtapaCodigo(vm, escopo)
