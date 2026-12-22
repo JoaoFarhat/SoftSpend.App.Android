@@ -115,6 +115,22 @@ class RedefinirSenhaViewModelTest {
         assertEquals("123456", vm.codigo)
     }
 
+    @Test fun redefinirDuasVezesComCodigoDeCincoDigitosSobeContadorDuasVezes() = runBlocking {
+        val vm = viewModel()
+        vm.codigo = "12345"
+
+        assertEquals(0, vm.tentativasComErro)
+        vm.redefinir()
+        assertEquals(1, vm.tentativasComErro)
+        assertEquals(RedefinirSenhaViewModel.Texto.codigoFormato, vm.erro)
+
+        vm.redefinir()
+
+        assertEquals(2, vm.tentativasComErro)
+        assertEquals(RedefinirSenhaViewModel.Texto.codigoFormato, vm.erro)
+        assertTrue(api.chamadas.isEmpty())
+    }
+
     @Test fun redefinirTrocaASenhaEEntraComAsenhaNova() = runBlocking {
         val entradas = Entradas()
         val vm = viewModel(entradas = entradas)

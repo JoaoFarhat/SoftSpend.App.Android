@@ -1,6 +1,8 @@
 package br.com.softspend.app.scenes
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -16,23 +18,22 @@ import br.com.softspend.app.tema.SoftSpendTema
 import br.com.softspend.app.viewmodels.RedefinirSenhaViewModel
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/**
- * O erro das três telas de entrada é texto novo depois do toque: sem
- * `liveRegion` o TalkBack não fala nada. Cada teste confere o nó ausente sem
- * erro e, com erro, o mesmo texto marcado como região ao vivo educada.
- */
+/** Um erro novo fala mesmo com a mesma frase; recomposição não repete a fala. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ErroEntradaAcessibilidadeTest {
     @get:Rule val regra = createComposeRule()
 
-    private val regiaoPolida = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+    private val regiaoEducada = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
 
     private val erroLogin = "E-mail ou senha incorretos."
     private val erroCadastro = "Não foi possível criar a conta agora."
@@ -57,34 +58,88 @@ class ErroEntradaAcessibilidadeTest {
         regra.waitForIdle()
     }
 
-    private fun conferirErroAoVivo(texto: String) {
+    /** O texto continua na tela, mas sem região ao vivo: quem fala é o
+     *  anúncio por tentativa, uma vez só. */
+    private fun conferirErroVisivelSemRegiaoAoVivo(texto: String) {
         regra.waitUntil(5_000) {
             regra.onAllNodes(hasText(texto)).fetchSemanticsNodes().isNotEmpty()
         }
-        regra.onNode(hasText(texto) and regiaoPolida).assertExists()
+        regra.onNode(hasText(texto)).assertExists()
+        regra.onNode(hasText(texto) and regiaoEducada).assertDoesNotExist()
     }
 
-    @Test fun erroDoLoginTemRegiaoAoVivo() {
+    @Test fun mesmoTextoComTentativaNovaAnuncia() {
+        assertTrue(deveAnunciar("E-mail ou senha incorretos." to 1, "E-mail ou senha incorretos." to 2))
+    }
+
+    @Test fun mesmoTextoEMesmaTentativaNaoAnunciaDeNovo() {
+        assertFalse(deveAnunciar("E-mail ou senha incorretos." to 2, "E-mail ou senha incorretos." to 2))
+    }
+
+    @Test fun textoNuloOuVazioNaoAnuncia() {
+        assertFalse(deveAnunciar(null to 0, null to 1))
+        assertFalse(deveAnunciar(null to 0, "" to 1))
+    }
+
+    @Test fun textoNovoSemTentativaNovaNaoAnuncia() {
+        assertFalse(deveAnunciar("Erro antigo." to 2, "Erro novo." to 2))
+    }
+
+    @Test fun efeitoAnunciaUmaVezPorTentativaMesmoRecompondo() {
+        val erro = "E-mail ou senha incorretos."
+        val anuncios = mutableListOf<String>()
+        val texto = mutableStateOf<String?>(null)
+        val tentativa = mutableIntStateOf(0)
+        val recomposicoes = mutableIntStateOf(0)
+
+        regra.setContent {
+            recomposicoes.intValue
+            AnunciarErroDeEntrada(
+                texto = texto.value,
+                tentativa = tentativa.intValue,
+                anunciar = anuncios::add,
+            )
+        }
+        regra.waitForIdle()
+        assertTrue(anuncios.isEmpty())
+
+        regra.runOnIdle {
+            texto.value = erro
+            tentativa.intValue = 1
+        }
+        regra.waitForIdle()
+        assertEquals(listOf(erro), anuncios)
+
+        regra.runOnIdle { recomposicoes.intValue += 1 }
+        regra.waitForIdle()
+        assertEquals(listOf(erro), anuncios)
+
+        regra.runOnIdle { tentativa.intValue = 2 }
+        regra.waitForIdle()
+        assertEquals(listOf(erro, erro), anuncios)
+    }
+
+    @Test fun erroDoLoginApareceSemRegiaoAoVivo() {
         val auth = authRecusandoEntrada()
         desenhar { LoginView(authService = auth, aoCriarConta = {}, aoEsqueciSenha = {}) }
 
         regra.onNode(hasText(erroLogin)).assertDoesNotExist()
         runBlocking { auth.login("u1@x.com", "senha-errada") }
 
-        conferirErroAoVivo(erroLogin)
+        conferirErroVisivelSemRegiaoAoVivo(erroLogin)
     }
 
-    @Test fun erroDoCadastroTemRegiaoAoVivo() {
+    @Test fun erroDoCadastroApareceSemRegiaoAoVivo() {
         val auth = authRecusandoEntrada()
         desenhar { RegisterView(authService = auth, aoVoltar = {}) }
 
         regra.onNode(hasText(erroCadastro)).assertDoesNotExist()
         runBlocking { auth.register("Teste", "teste", "u1@x.com", "Senha#2026") }
 
-        conferirErroAoVivo(erroCadastro)
+        conferirErroVisivelSemRegiaoAoVivo(erroCadastro)
     }
 
-    @Test fun erroDaRedefinicaoTemRegiaoAoVivo() {
+    @Test fun erroDaRedefinicaoApareceSemRegiaoAoVivo() {
         val api = FakeRedefinicaoSenhaAPI().apply { erroAoPedir = IOException("sem rede") }
         val vm = RedefinirSenhaViewModel(
             email = "joao@empresa.com",
@@ -97,6 +152,6 @@ class ErroEntradaAcessibilidadeTest {
         regra.onNode(hasText(erro)).assertDoesNotExist()
         runBlocking { vm.enviarCodigo() }
 
-        conferirErroAoVivo(erro)
+        conferirErroVisivelSemRegiaoAoVivo(erro)
     }
 }

@@ -48,7 +48,8 @@ import kotlinx.coroutines.withContext
 /**
  * O estado da sessão publicado para as telas: usuário atual, se está
  * autenticado, se há trabalho em voo, a mensagem de erro dos formulários de
- * entrada e a marca de "e-mail já cadastrado" (o `409 email_in_use` do
+ * entrada, o contador dessas postagens de erro (o TalkBack repete até a mesma
+ * frase) e a marca de "e-mail já cadastrado" (o `409 email_in_use` do
  * cadastro — a tela mostra "Entrar com este e-mail").
  */
 data class EstadoAutenticacao(
@@ -56,6 +57,7 @@ data class EstadoAutenticacao(
     val autenticado: Boolean = false,
     val carregando: Boolean = false,
     val mensagemDeErro: String? = null,
+    val tentativasComErro: Int = 0,
     val emailJaCadastrado: Boolean = false,
 )
 
@@ -213,6 +215,7 @@ class AuthService(
     val autenticado: Boolean get() = estado.value.autenticado
     val carregando: Boolean get() = estado.value.carregando
     val mensagemDeErro: String? get() = estado.value.mensagemDeErro
+    val tentativasComErro: Int get() = estado.value.tentativasComErro
     val emailJaCadastrado: Boolean get() = estado.value.emailJaCadastrado
 
     init {
@@ -263,13 +266,11 @@ class AuthService(
             throw e
         } catch (erro: Throwable) {
             val jaCadastrado = (erro as? APIError)?.emailJaCadastrado == true
-            _estado.update {
-                it.copy(
-                    // Só no formulário (a tela de cadastro mostra `mensagemDeErro`).
-                    mensagemDeErro = if (jaCadastrado) MENSAGEM_EMAIL_JA_CADASTRADO else mensagemDeErroDeEntrada(erro),
-                    emailJaCadastrado = jaCadastrado,
-                )
-            }
+            // Só no formulário (a tela de cadastro mostra `mensagemDeErro`).
+            definirErro(
+                mensagem = if (jaCadastrado) MENSAGEM_EMAIL_JA_CADASTRADO else mensagemDeErroDeEntrada(erro),
+                emailJaCadastrado = jaCadastrado,
+            )
         } finally {
             _estado.update { it.copy(carregando = false) }
         }
@@ -565,12 +566,14 @@ class AuthService(
         usuario.gravar(UserDTO(resposta.id, resposta.nome, resposta.username, resposta.email))
     }
 
-    private fun definirErro(mensagem: String?) {
+    private fun definirErro(mensagem: String?, emailJaCadastrado: Boolean? = null) {
         _estado.update {
             it.copy(
                 mensagemDeErro = mensagem,
+                // Erro novo mesmo com a mesma frase: a tela usa o contador para falar de novo.
+                tentativasComErro = if (mensagem == null) it.tentativasComErro else it.tentativasComErro + 1,
                 // Apagou o erro, apaga junto a marca de "já tem conta".
-                emailJaCadastrado = if (mensagem == null) false else it.emailJaCadastrado,
+                emailJaCadastrado = if (mensagem == null) false else emailJaCadastrado ?: it.emailJaCadastrado,
             )
         }
     }
