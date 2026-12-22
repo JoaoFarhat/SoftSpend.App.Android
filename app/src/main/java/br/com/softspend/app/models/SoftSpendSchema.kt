@@ -40,13 +40,14 @@ abstract class SoftSpendDatabase : RoomDatabase() {
     abstract fun gastoDao(): GastoDao
 
     companion object {
-        const val VERSAO = 4
+        const val VERSAO = 5
 
         /** As migrações escritas à mão, da mais velha para a mais nova. */
         val MIGRACOES: Array<Migration> = arrayOf(
             MigracaoDiaEmUtc,
             MigracaoDiaEmTexto,
             MigracaoIndiceCriadoEmGasto,
+            MigracaoQuemPagou,
         )
     }
 }
@@ -154,6 +155,26 @@ object MigracaoIndiceCriadoEmGasto : Migration(3, 4) {
 }
 
 /**
+ * Versão 4 → 5 (quem pagou, `docs/quem-pagou.md` do servidor): duas colunas
+ * novas na tabela `gasto`, sem refazer a tabela — `pagoPor` (TEXT anulável,
+ * o `pago_por` cru) e `pagoPorMexido` (INTEGER, padrão 0). Gasto antigo fica
+ * "não informado" e sem marca a enviar; nenhuma outra coluna muda, então
+ * gasto já enviado não volta a pendente. Rodar de novo não é necessário (o
+ * Room só chama uma vez), mas as colunas já existentes não são recriadas.
+ */
+object MigracaoQuemPagou : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        val existentes = db.query("PRAGMA table_info(`gasto`)").use { cursor ->
+            buildSet { while (cursor.moveToNext()) add(cursor.getString(cursor.getColumnIndexOrThrow("name"))) }
+        }
+        if ("pagoPor" !in existentes) db.execSQL("ALTER TABLE `gasto` ADD COLUMN `pagoPor` TEXT")
+        if ("pagoPorMexido" !in existentes) {
+            db.execSQL("ALTER TABLE `gasto` ADD COLUMN `pagoPorMexido` INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+}
+
+/**
  * Conversores das colunas (docs/sync-android.md §2.1):
  * - `UUID` ↔ TEXT minúsculo;
  * - `BigDecimal` ↔ TEXT com `toPlainString()` — nunca `Double`/REAL, e sem
@@ -164,7 +185,7 @@ object MigracaoIndiceCriadoEmGasto : Migration(3, 4) {
  * - [ComprovanteCifrado] ↔ BLOB.
  *
  * Os enums não passam por aqui: as colunas guardam o texto cru
- * (`syncStatusRaw`, `categoria`, `openFinanceStatusRaw`) e as entidades leem
+ * (`syncStatusRaw`, `categoria`, `openFinanceStatusRaw`, `pagoPor`) e as entidades leem
  * sem quebrar quando o valor é desconhecido.
  */
 class Conversores {

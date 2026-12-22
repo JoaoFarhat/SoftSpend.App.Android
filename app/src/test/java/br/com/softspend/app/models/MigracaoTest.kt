@@ -281,6 +281,73 @@ class MigracaoTest {
     }
 
     /**
+     * Versão 4 → 5 (quem pagou): um banco com gastos (um enviado, um
+     * pendente e um apagado ainda não enviado) abre sem perder nenhum; todos
+     * ficam "não informado" e sem marca a enviar, o status de envio e o
+     * `backendId` não mudam, e a marca nova grava e volta.
+     */
+    @Test fun bancoV4AbreNaV5ComQuemPagouVazio() = runTest {
+        val cicloId = UUID.randomUUID()
+        val diaId = UUID.randomUUID()
+        val enviado = UUID.randomUUID()
+        val pendente = UUID.randomUUID()
+        val apagado = UUID.randomUUID()
+
+        criarBancoNaVersao(4).use { db ->
+            db.execSQL(
+                "INSERT INTO ciclo (id, clientId, backendId, userId, valorTotal, gastoTotal, diaria, periodo, titulo, " +
+                    "syncStatusRaw, criadoEm, atualizadoEm) VALUES (?, 'ciclo-1', 7, 'u1', '300', '67.37', '100', " +
+                    "'21/07 - 21/07', 'Paris', 'synced', 1, 1)",
+                arrayOf(cicloId.toString()),
+            )
+            db.execSQL(
+                "INSERT INTO dia (id, cicloId, clientId, backendId, data, saldo, syncStatusRaw, criadoEm, atualizadoEm) " +
+                    "VALUES (?, ?, 'dia-1', 41, '2026-07-21', '32.63', 'synced', 1, 1)",
+                arrayOf(diaId.toString(), cicloId.toString()),
+            )
+            val gastos = listOf(
+                arrayOf<Any?>(enviado.toString(), "g-1", 99L, "42.37", "Almoço", "synced", null),
+                arrayOf<Any?>(pendente.toString(), "g-2", null, "25", "Táxi", "pending", null),
+                arrayOf<Any?>(apagado.toString(), "g-3", null, "10", "Café", "pending", 5L),
+            )
+            for (g in gastos) {
+                db.execSQL(
+                    "INSERT INTO gasto (id, diaId, clientId, backendId, valor, titulo, categoria, syncStatusRaw, " +
+                        "criadoEm, atualizadoEm, deletadoEm) VALUES (?, ?, ?, ?, ?, ?, 'ALIMENTACAO', ?, 1, 1, ?)",
+                    arrayOf(g[0], diaId.toString(), g[1], g[2], g[3], g[4], g[5], g[6]),
+                )
+            }
+        }
+
+        val banco = BancoLocal.construir(contexto)
+        try {
+            assertEquals(SoftSpendDatabase.VERSAO, banco.openHelper.writableDatabase.version)
+            val lidos = banco.gastoDao().listarDoDia(diaId, "u1").associateBy { it.id }
+            assertEquals(setOf(enviado, pendente, apagado), lidos.keys)
+            for (gasto in lidos.values) {
+                assertNull(gasto.pagoPor)
+                assertNull(gasto.quemPagou)
+                assertEquals(false, gasto.pagoPorMexido)
+            }
+            assertEquals(SyncStatus.SYNCED, lidos.getValue(enviado).syncStatus)
+            assertEquals(99L, lidos.getValue(enviado).backendId)
+            assertEquals(BigDecimal("42.37"), lidos.getValue(enviado).valor)
+            assertEquals(SyncStatus.PENDING, lidos.getValue(pendente).syncStatus)
+            assertNotNull(lidos.getValue(apagado).deletadoEm)
+            assertEquals(diaId, lidos.getValue(enviado).diaId)
+
+            // Gravável: a marca nova entra e volta.
+            val marcado = lidos.getValue(pendente).copy(pagoPor = QuemPagou.PROPRIO.valorServidor, pagoPorMexido = true)
+            assertTrue(banco.gastoDao().atualizar(marcado, "u1"))
+            val relido = banco.gastoDao().buscar(pendente, "u1")!!
+            assertEquals(QuemPagou.PROPRIO, relido.quemPagou)
+            assertEquals(true, relido.pagoPorMexido)
+        } finally {
+            banco.close()
+        }
+    }
+
+    /**
      * Refazer a tabela `dia` com as chaves estrangeiras ligadas levaria os
      * gastos pela cascata: a migração 2 → 3 recusa antes de mexer em qualquer
      * coisa (o banco vai para a quarentena inteiro, sem perder linha).

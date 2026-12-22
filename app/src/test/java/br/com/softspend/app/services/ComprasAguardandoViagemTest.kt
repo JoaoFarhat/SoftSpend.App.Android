@@ -473,11 +473,12 @@ class ComprasAguardandoViagemTest {
                 moedaOriginal: String?,
                 valorOriginal: BigDecimal?,
                 cotacao: BigDecimal?,
+                quemPagou: br.com.softspend.app.models.MarcaQuemPagou,
             ) {
                 estavaForaDaFilaAoGravar = !fila.contem(item.id)
                 repoReal.criarGasto(
                     diaId, titulo, valor, categoria, comprovante, criadoEm,
-                    moedaOriginal, valorOriginal, cotacao,
+                    moedaOriginal, valorOriginal, cotacao, quemPagou,
                 )
             }
         }
@@ -631,6 +632,7 @@ class ComprasAguardandoViagemTest {
                 moedaOriginal: String?,
                 valorOriginal: BigDecimal?,
                 cotacao: BigDecimal?,
+                quemPagou: br.com.softspend.app.models.MarcaQuemPagou,
             ) {
                 gastosCriados++
             }
@@ -714,6 +716,7 @@ class ComprasAguardandoViagemTest {
                 moedaOriginal: String?,
                 valorOriginal: BigDecimal?,
                 cotacao: BigDecimal?,
+                quemPagou: br.com.softspend.app.models.MarcaQuemPagou,
             ) {
                 chegouNoCriar.complete(Unit)
                 liberarCriar.await()

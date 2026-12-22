@@ -50,6 +50,7 @@ internal class ListasDoServidorFalso(private val api: FakeSyncApi) : ListasAPI {
                                 valor = g.valor, titulo = g.titulo, categoria = g.categoria,
                                 comprovanteUrl = api.comprovanteUrl(g.id),
                                 moedaOriginal = g.moedaOriginal, valorOriginal = g.valorOriginal, cotacao = g.cotacao,
+                                pagoPor = g.pagoPor,
                             ),
                         )
                     },

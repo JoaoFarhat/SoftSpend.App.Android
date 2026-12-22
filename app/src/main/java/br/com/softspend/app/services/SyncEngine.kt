@@ -614,6 +614,9 @@ class SyncEngine(
                                 moedaOriginal = gasto.moedaOriginal,
                                 valorOriginal = gasto.valorOriginal,
                                 cotacao = gasto.cotacao,
+                                // `pago_por` só se a pessoa mexeu: sem a chave, o servidor mantém a marca.
+                                pagoPor = gasto.pagoPor,
+                                incluirPagoPor = gasto.pagoPorMexido,
                             ),
                         )
                     } else {
@@ -630,7 +633,20 @@ class SyncEngine(
                             val comResposta = atual
                                 .copy(backendId = resposta.id ?: atual.backendId, comprovanteUrl = resposta.comprovanteUrl)
                                 .copiarOpenFinance(resposta)
-                            concluirGasto(comResposta, mudou = FotoGasto(atual) != foto)
+                            val mudou = FotoGasto(atual) != foto
+                            // POST repetido (mesmo `client_id`) devolve o gasto já gravado sem trocar
+                            // a marca: se ela não é a enviada, o gasto fica pendente e a marca sobe por PUT.
+                            val marcaNaoFicou = gasto.backendId == null && gasto.pagoPorMexido && resposta.pagoPor != gasto.pagoPor
+                            if (mudou || marcaNaoFicou) {
+                                concluirGasto(comResposta, mudou = true)
+                            } else if (gasto.pagoPorMexido) {
+                                // A marca enviada chegou: o próximo PUT só a leva se a pessoa mexer de novo.
+                                concluirGasto(comResposta.copy(pagoPorMexido = false), mudou = false)
+                            } else {
+                                // Sem mexer, a chave não foi: a resposta traz a marca que o servidor
+                                // manteve (inclusive a de outro aparelho), e o gasto fica com ela.
+                                concluirGasto(comResposta.copy(pagoPor = resposta.pagoPor), mudou = false)
+                            }
                         }
                     }
                     is Resultado.Erro -> {
@@ -981,6 +997,8 @@ class SyncEngine(
             moedaOriginal = gasto.moedaOriginal,
             valorOriginal = gasto.valorOriginal,
             cotacao = gasto.cotacao,
+            // Sem marca, a chave não vai (o servidor grava "não informado").
+            pagoPor = gasto.pagoPor,
         )
 
         /** Nota a enviar ou a apagar segura o gasto até o `syncComprovantes` (olha só o campo, sem decifrar). */

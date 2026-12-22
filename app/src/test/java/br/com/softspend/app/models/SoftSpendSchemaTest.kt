@@ -41,7 +41,7 @@ class SoftSpendSchemaTest {
         val noArquivo = BancoLocal.construir(contexto)
         try {
             assertEquals(SoftSpendDatabase.VERSAO, noArquivo.openHelper.writableDatabase.version)
-            assertEquals(4, SoftSpendDatabase.VERSAO)
+            assertEquals(5, SoftSpendDatabase.VERSAO)
             assertTrue(contexto.getDatabasePath(BancoLocal.NOME_ARQUIVO).exists())
 
             val ciclo = CicloSoftex(

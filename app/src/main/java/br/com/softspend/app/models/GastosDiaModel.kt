@@ -27,6 +27,11 @@ import java.util.UUID
  * - Moeda ([moedaOriginal] em ISO 4217, [valorOriginal] nela e a [cotacao]
  *   usada para chegar ao [valor] em reais): `null` no gasto em reais. Sobem no
  *   POST/PUT (sempre as três chaves) e voltam na leitura do servidor.
+ * - Quem pagou ([pagoPor], texto cru do `pago_por`; [quemPagou] lê sem
+ *   quebrar): `null` = não informado. [pagoPorMexido] diz que a pessoa mexeu
+ *   na marca desde o último envio — só então o `PUT` leva a chave `pago_por`
+ *   (sem ela, o servidor mantém a gravada). Volta a `false` quando o envio
+ *   dá certo sem mudança no meio.
  */
 @Entity(
     tableName = "gasto",
@@ -80,6 +85,9 @@ data class GastosDia(
     val moedaOriginal: String? = null,
     val valorOriginal: BigDecimal? = null,
     val cotacao: BigDecimal? = null,
+
+    val pagoPor: String? = null,
+    @ColumnInfo(defaultValue = "0") val pagoPorMexido: Boolean = false,
 ) {
     /** Cria com a categoria do enum (o caso de sempre). */
     @Ignore
@@ -110,6 +118,9 @@ data class GastosDia(
     /** O status do Open Finance lido sem quebrar: desconhecido vira `PENDENTE` (como no iOS). */
     val openFinanceStatus: OpenFinanceMatchStatus
         get() = OpenFinanceMatchStatus.deValor(openFinanceStatusRaw) ?: OpenFinanceMatchStatus.PENDENTE
+
+    /** Quem pagou, lido sem quebrar: `null` ou texto desconhecido = não informado (o texto cru fica na coluna). */
+    val quemPagou: QuemPagou? get() = QuemPagou.deValorServidor(pagoPor)
 
     companion object {
         const val MIME_PADRAO = "image/jpeg"
