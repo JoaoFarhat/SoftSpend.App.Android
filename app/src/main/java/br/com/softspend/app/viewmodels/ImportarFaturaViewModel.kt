@@ -103,7 +103,7 @@ data class EstadoImportarFatura(
     val avisoPendentes: String? = null,
     /** O vencimento que a pessoa informa quando o arquivo não trouxe a data. */
     val vencimentoInformado: LocalDate,
-    /** O `403 subscription_required` (D9): a tela de escolha mostra o aviso. */
+    /** O `403 subscription_required` (D9): a escolha e a conferência mostram o aviso. */
     val avisoAssinatura: String? = null,
 ) {
     /** A leitura não achou o vencimento: a conferência pede a data antes do "Importar". */

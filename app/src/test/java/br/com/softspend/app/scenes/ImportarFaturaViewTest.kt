@@ -24,6 +24,7 @@ import br.com.softspend.app.network.FakeFaturaApi
 import br.com.softspend.app.services.ArquivoFatura
 import br.com.softspend.app.services.ConsentimentoEmMemoria
 import br.com.softspend.app.services.FakeRepositorioViagens
+import br.com.softspend.app.services.LeituraComprovante
 import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
 import br.com.softspend.app.tema.SoftSpendTema
@@ -122,6 +123,16 @@ class ImportarFaturaViewTest {
         regra.onNode(hasContentDescription("1 compras fora da viagem, ignoradas")).assertExists()
         // "Fora desta viagem" nasce recolhido.
         regra.onNodeWithText("Eletro Store").assertDoesNotExist()
+        regra.onNodeWithText("Importar").assertIsDisplayed()
+    }
+
+    @Test fun assinaturaNecessariaNoImportarApareceNaConferencia() {
+        val vm = conferindo()
+        api.erroAoGravar = APIError.ServerError(APIError.CODIGO_ASSINATURA_NECESSARIA, "-", 403)
+        runBlocking { vm.importar() }
+        desenhar(vm)
+
+        regra.onNodeWithText(LeituraComprovante.AVISO_ASSINATURA).assertIsDisplayed()
         regra.onNodeWithText("Importar").assertIsDisplayed()
     }
 
