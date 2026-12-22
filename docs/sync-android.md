@@ -222,7 +222,7 @@ Fotos (comparar decimais com `compareTo`, bytes com `contentEquals`):
 **`syncGastos`** (`deletadoEm == null`, dia e viagem vivos, `deveTentar`; gasto cujo dia ainda não tem `backendId` espera):
 - com `backendId` → `putGasto`; sem → `postGasto` (resposta sem `id` é falha).
 - 404 com `request_id`: no `postGasto` descarta (§4.5); no `putGasto` de gasto com `backendId` vira `failed` com
-  `ERRO_GASTO_NAO_ENCONTRADO` ("O gasto não foi encontrado no servidor"). O 404 pode ser do dia de destino ou do
+  `ERRO_GASTO_NAO_ENCONTRADO` ("Não foi possível enviar o gasto. Vamos tentar de novo."). O 404 pode ser do dia de destino ou do
   próprio gasto; a leitura completa da viagem é a confirmação (§8.12).
 - resposta: grava sempre `backendId`, `comprovanteUrl` e copia o Open Finance; depois `concluirGasto`: se mudou → "mudou durante o
   envio"; senão, se **não** há comprovante a mexer (`comprovanteParaRemover` ou bytes cifrados), sucesso; se há, deixa para o

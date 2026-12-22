@@ -946,7 +946,7 @@ class SyncEngine(
         const val ERRO_APAGADO_EM_OUTRO_APARELHO = "O dia ou a viagem foi apagado em outro aparelho"
 
         /** `syncError` do 404 da API no PUT de gasto com `backendId`; a leitura completa confirma a ausência. A tela usa. */
-        const val ERRO_GASTO_NAO_ENCONTRADO = "O gasto não foi encontrado no servidor"
+        const val ERRO_GASTO_NAO_ENCONTRADO = "Não foi possível enviar o gasto. Vamos tentar de novo."
 
         /** `syncError` da viagem nova recusada com 403 `subscription_required`: não é falha. */
         const val ERRO_ASSINATURA_NECESSARIA = "Assinatura necessária para enviar esta viagem"

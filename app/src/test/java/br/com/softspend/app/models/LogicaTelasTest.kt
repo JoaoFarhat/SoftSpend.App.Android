@@ -203,8 +203,8 @@ class LogicaTelasTest {
     @Test fun estadoEnvioDo404DoPutMostraAFraseSimples() {
         val estado = EstadoEnvio.de(SyncStatus.FAILED, SyncEngine.ERRO_GASTO_NAO_ENCONTRADO, null)
 
-        assertEquals(EstadoEnvio.Falhou("O gasto não foi encontrado no servidor"), estado)
-        assertEquals("O gasto não foi encontrado no servidor", estado.detalhe)
+        assertEquals(EstadoEnvio.Falhou("Não foi possível enviar o gasto. Vamos tentar de novo."), estado)
+        assertEquals("Não foi possível enviar o gasto. Vamos tentar de novo.", estado.detalhe)
     }
 
     // Textos de contagem
