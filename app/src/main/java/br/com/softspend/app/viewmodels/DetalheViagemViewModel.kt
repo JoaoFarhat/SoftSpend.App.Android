@@ -4,6 +4,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import br.com.softspend.app.models.ERRO_LER_DADOS
+import br.com.softspend.app.models.EstadoEnvio
 import br.com.softspend.app.models.MembroDaViagem
 import br.com.softspend.app.models.MensagemDeErro
 import br.com.softspend.app.models.PapelNaViagem
@@ -49,6 +50,8 @@ data class EstadoDetalheViagem(
     val confirmandoSair: Boolean = false,
     /** "Remover" ou "Sair" esperando o servidor. */
     val mexendoNosMembros: Boolean = false,
+    /** "Sair" recusado porque há gasto não enviado: o aviso (e, se houver, o gasto a abrir). */
+    val saidaBloqueada: SaidaBloqueada? = null,
 ) {
     /** Quem criou a viagem (a viagem só do dono também conta). */
     val ehDono: Boolean get() = viagem != null && !viagem.ehConvidado
@@ -97,8 +100,20 @@ data class EstadoDetalheViagem(
         const val AVISO_SEM_CONEXAO = "Precisa de conexão."
         const val AVISO_GASTOS_PENDENTES =
             "Alguns gastos desta viagem ainda não foram enviados. Saia quando o envio terminar."
+        const val TITULO_SAIDA_BLOQUEADA = "Ainda não dá para sair"
+        const val AVISO_GASTO_COM_FALHA =
+            "Um gasto desta viagem não conseguiu ser enviado. Abra o gasto para corrigir ou apagar e saia depois."
+        const val BOTAO_ABRIR_GASTO = "Abrir gasto"
     }
 }
+
+/**
+ * O "Sair" esperou: há alteração da viagem ainda não enviada. Com gasto em
+ * falha (o envio não anda sozinho: recusado pelo servidor, sem assinatura,
+ * apagado em outro aparelho), [gastoParaAbrir] leva a ele — o convidado
+ * corrige ou apaga e não fica preso. Só aguardando envio: [gastoParaAbrir] `null`.
+ */
+data class SaidaBloqueada(val mensagem: String, val gastoParaAbrir: UUID? = null)
 
 /**
  * O ViewModel do Detalhe da viagem (`DetalheViagemView` do `ViagensView.swift`):
@@ -260,6 +275,27 @@ class DetalheViagemViewModel(
         _estado.update { it.copy(confirmandoSair = false) }
     }
 
+    /** O aviso "Ainda não dá para sair" foi fechado (ou o gasto foi aberto por ele). */
+    fun saidaBloqueadaLida() {
+        _estado.update { it.copy(saidaBloqueada = null) }
+    }
+
+    /**
+     * Qual aviso mostrar: o primeiro gasto da viagem cujo envio não anda
+     * sozinho (falhou, sem assinatura, apagado em outro aparelho) vira o
+     * "Abrir gasto"; sem nenhum, é só esperar o envio terminar.
+     */
+    private fun bloqueioDaSaida(viagem: Viagem?): SaidaBloqueada {
+        val travado = viagem?.dias.orEmpty()
+            .flatMap { it.gastos }
+            .firstOrNull { it.estadoEnvio !is EstadoEnvio.Enviado && it.estadoEnvio !is EstadoEnvio.Aguardando }
+        return if (travado != null) {
+            SaidaBloqueada(EstadoDetalheViagem.AVISO_GASTO_COM_FALHA, travado.id)
+        } else {
+            SaidaBloqueada(EstadoDetalheViagem.AVISO_GASTOS_PENDENTES)
+        }
+    }
+
     /**
      * "Sair" do diálogo. Com gasto da viagem ainda não enviado, não sai: ele se
      * perderia (o servidor não aceita mais nada de quem saiu) e a frase promete
@@ -277,9 +313,7 @@ class DetalheViagemViewModel(
             try {
                 val meuId = _estado.value.meuId ?: usuarioId() ?: return@launch
                 if (repositorio.contarAlteracoesDaViagem(id) > 0) {
-                    _estado.update {
-                        it.copy(erro = MensagemDeErro(titulo = "Não deu certo", mensagem = EstadoDetalheViagem.AVISO_GASTOS_PENDENTES))
-                    }
+                    _estado.update { it.copy(saidaBloqueada = bloqueioDaSaida(it.viagem)) }
                     return@launch
                 }
                 servico.sairDaViagem(id, backendId, meuId)

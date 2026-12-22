@@ -538,6 +538,39 @@ fun DetalheViagemView(
         }
     }
 
+    // "Sair" esperou por gasto não enviado; com gasto em falha, "Abrir gasto" leva a ele (corrigir ou apagar).
+    estado.saidaBloqueada?.let { bloqueio ->
+        val agoraNao: (@Composable () -> Unit)? = if (bloqueio.gastoParaAbrir != null) {
+            @Composable {
+                TextButton(onClick = { vm.saidaBloqueadaLida() }) {
+                    Text("Agora não", color = coresTema.marcaTexto)
+                }
+            }
+        } else {
+            null
+        }
+        QuandoDestrancado {
+            AlertDialog(
+                onDismissRequest = { vm.saidaBloqueadaLida() },
+                title = { Text(EstadoDetalheViagem.TITULO_SAIDA_BLOQUEADA) },
+                text = { Text(bloqueio.mensagem) },
+                confirmButton = {
+                    val gastoId = bloqueio.gastoParaAbrir
+                    if (gastoId != null) {
+                        TextButton(onClick = { vm.saidaBloqueadaLida(); irPara("gasto/$gastoId") }) {
+                            Text(EstadoDetalheViagem.BOTAO_ABRIR_GASTO, color = coresTema.marcaTexto)
+                        }
+                    } else {
+                        TextButton(onClick = { vm.saidaBloqueadaLida() }) {
+                            Text("OK", color = coresTema.marcaTexto)
+                        }
+                    }
+                },
+                dismissButton = agoraNao,
+            )
+        }
+    }
+
     DialogoDeErro(erro = estado.erro, aoFechar = { vm.erroLido() })
 }
 

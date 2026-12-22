@@ -13,10 +13,12 @@ import androidx.compose.ui.test.performClick
 import androidx.lifecycle.SavedStateHandle
 import br.com.softspend.app.models.MembroDaViagem
 import br.com.softspend.app.models.PapelNaViagem
+import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.ParticipantesDaViagem
 import br.com.softspend.app.services.RelogioDoDia
+import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
 import br.com.softspend.app.tema.SoftSpendTema
 import br.com.softspend.app.viewmodels.DetalheViagemViewModel
@@ -65,10 +67,25 @@ class DetalheViagemCompartilhadaViewTest {
 
     private val servidor = SemServidor()
 
-    private fun desenhar(papel: String, membros: List<MembroDaViagem>, meuId: String, conectado: Boolean = true) {
-        val viagem: Viagem = viagemDeTeste(titulo = "Lisboa", ida = LocalDate.of(2026, 9, 1), volta = LocalDate.of(2026, 9, 3))
-            .copy(backendId = 42, papel = papel, membros = membros)
-        val repo = FakeRepositorioViagens().apply { viagens.value = listOf(viagem) }
+    /** As rotas pedidas pela tela ("gasto/{id}"). */
+    private val rotas = mutableListOf<String>()
+
+    private fun desenhar(
+        papel: String,
+        membros: List<MembroDaViagem>,
+        meuId: String,
+        conectado: Boolean = true,
+        mudar: (Viagem) -> Viagem = { it },
+        naoEnviados: Int = 0,
+    ) {
+        val viagem: Viagem = mudar(
+            viagemDeTeste(titulo = "Lisboa", ida = LocalDate.of(2026, 9, 1), volta = LocalDate.of(2026, 9, 3))
+                .copy(backendId = 42, papel = papel, membros = membros),
+        )
+        val repo = FakeRepositorioViagens().apply {
+            viagens.value = listOf(viagem)
+            alteracoesNaoEnviadas = { naoEnviados }
+        }
         val vm = DetalheViagemViewModel(
             repo,
             SavedStateHandle(mapOf(DetalheViagemViewModel.ARG_CICLO_ID to viagem.id.toString())),
@@ -81,7 +98,9 @@ class DetalheViagemCompartilhadaViewTest {
             relogio,
             SavedStateHandle(mapOf(TodosGastosViewModel.ARG_CICLO_ID to viagem.id.toString())),
         )
-        regra.setContent { SoftSpendTema { DetalheViagemView(vm = vm, lista = lista, aoVoltar = {}) } }
+        regra.setContent {
+            SoftSpendTema { DetalheViagemView(vm = vm, lista = lista, aoVoltar = {}, irPara = { rotas += it }) }
+        }
         regra.waitForIdle()
     }
 
@@ -148,6 +167,34 @@ class DetalheViagemCompartilhadaViewTest {
         regra.onAllNodes(hasText("Sair da viagem")).onLast().performClick()
         regra.waitForIdle()
         assertEquals(listOf("SAIR conv-1"), servidor.chamadas)
+    }
+
+    @Test fun sairComGastoEmFalhaAbreOGastoEmVezDePrender() {
+        var recusadoId: UUID? = null
+        desenhar(
+            PapelNaViagem.CONVIDADO, listOf(dono, bia), meuId = bia.id, naoEnviados = 1,
+            mudar = { v ->
+                val dia = v.dias.first()
+                val recusado = gastoDeTeste(titulo = "Jantar", diaId = dia.id, syncStatus = SyncStatus.FAILED)
+                    .copy(syncError = "Valor inválido.")
+                recusadoId = recusado.id
+                v.copy(dias = v.dias.map { if (it.id == dia.id) it.copy(gastos = listOf(recusado)) else it })
+            },
+        )
+        regra.onNodeWithText("Sair da viagem").performClick()
+        regra.waitForIdle()
+        regra.onAllNodes(hasText("Sair da viagem")).onLast().performClick()
+        regra.waitForIdle()
+
+        regra.onNodeWithText("Ainda não dá para sair").assertIsDisplayed()
+        regra.onNodeWithText(
+            "Um gasto desta viagem não conseguiu ser enviado. Abra o gasto para corrigir ou apagar e saia depois.",
+        ).assertIsDisplayed()
+        regra.onNodeWithText("Abrir gasto").performClick()
+        regra.waitForIdle()
+
+        assertEquals(listOf("gasto/$recusadoId"), rotas)
+        assertTrue(servidor.chamadas.isEmpty())
     }
 
     @Test fun semConexaoRemoverFicaDesligadoComAviso() {

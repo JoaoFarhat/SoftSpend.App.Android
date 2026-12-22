@@ -3,11 +3,13 @@ package br.com.softspend.app.viewmodels
 import androidx.lifecycle.SavedStateHandle
 import br.com.softspend.app.models.MembroDaViagem
 import br.com.softspend.app.models.PapelNaViagem
+import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.rotuloDoPapel
 import br.com.softspend.app.network.APIError
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.ParticipantesDaViagem
+import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
 import java.io.IOException
 import java.time.Instant
@@ -220,7 +222,45 @@ class ParticipantesDaViagemViewModelTest {
 
         assertTrue(servidor.chamadas.isEmpty())
         assertFalse(vm.estado.value.concluido)
-        assertEquals(EstadoDetalheViagem.AVISO_GASTOS_PENDENTES, vm.estado.value.erro?.mensagem)
+        // Só aguardando envio: espera, sem gasto para abrir.
+        assertEquals(SaidaBloqueada(EstadoDetalheViagem.AVISO_GASTOS_PENDENTES), vm.estado.value.saidaBloqueada)
+
+        vm.saidaBloqueadaLida()
+        assertNull(vm.estado.value.saidaBloqueada)
+    }
+
+    /**
+     * Gasto recusado pelo servidor não sai do lugar sozinho: o aviso leva a ele
+     * (corrigir ou apagar), e o convidado não fica preso na viagem.
+     */
+    @Test fun sairComGastoEmFalhaOfereceAbrirOGasto() {
+        val base = viagem(PapelNaViagem.CONVIDADO, listOf(dono, bia))
+        val dia = base.dias.first()
+        val aguardando = gastoDeTeste(titulo = "Táxi", diaId = dia.id, syncStatus = SyncStatus.PENDING)
+        val recusado = gastoDeTeste(titulo = "Jantar", diaId = dia.id, syncStatus = SyncStatus.FAILED)
+            .copy(syncError = "Valor inválido.")
+        val v = base.copy(dias = base.dias.map { if (it.id == dia.id) it.copy(gastos = listOf(aguardando, recusado)) else it })
+        repo.alteracoesNaoEnviadas = { 2 }
+        val vm = abrir(v, meuId = bia.id)
+
+        vm.pedirSair()
+        vm.confirmarSair()
+        scheduler.advanceUntilIdle()
+
+        assertTrue(servidor.chamadas.isEmpty())
+        assertEquals(
+            SaidaBloqueada(EstadoDetalheViagem.AVISO_GASTO_COM_FALHA, recusado.id),
+            vm.estado.value.saidaBloqueada,
+        )
+
+        // Apagou o gasto e o envio terminou: agora sai.
+        vm.saidaBloqueadaLida()
+        repo.alteracoesNaoEnviadas = { 0 }
+        vm.pedirSair()
+        vm.confirmarSair()
+        scheduler.advanceUntilIdle()
+        assertEquals(listOf("SAIR 42 conv-1"), servidor.chamadas)
+        assertTrue(vm.estado.value.concluido)
     }
 
     @Test fun falhaAoSairFicaNaTelaComDialogo() {

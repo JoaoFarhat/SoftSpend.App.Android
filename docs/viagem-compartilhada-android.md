@@ -124,9 +124,14 @@ O Detalhe da viagem relê ao abrir e a cada volta do app ao primeiro plano (`Pri
   de ver esta viagem. Os gastos que você lançou ficam nela." → `DELETE .../participantes/{meu id}` e a viagem sai do
   aparelho (`RepositorioViagens.tirarViagemDoAparelho`), sem o aviso "Você não participa mais desta viagem.". Lista,
   Início e widget leem o mesmo banco: somem juntos. 404 no `DELETE` = já tinha saído, conta como saída.
-  - Com gasto da viagem ainda não enviado, "Sair" não sai e avisa "Alguns gastos desta viagem ainda não foram
-    enviados. Saia quando o envio terminar." (sair agora perderia esses gastos: o servidor não aceita mais nada de
-    quem saiu, e a frase promete que os gastos ficam).
+  - Com alteração da viagem ainda não enviada, "Sair" não sai (sair agora perderia esses gastos: o servidor não
+    aceita mais nada de quem saiu, e a frase promete que os gastos ficam). O diálogo "Ainda não dá para sair":
+    - só aguardando envio: "Alguns gastos desta viagem ainda não foram enviados. Saia quando o envio terminar." e "OK";
+    - com gasto cujo envio não anda sozinho (falhou, sem assinatura, apagado em outro aparelho): "Um gasto desta
+      viagem não conseguiu ser enviado. Abra o gasto para corrigir ou apagar e saia depois." com "Abrir gasto"
+      (vai ao detalhe dele) e "Agora não". Assim o convidado nunca fica preso na viagem.
+    - O `FAILED` continua contando como pendente: o app não separa falha definitiva de falha passageira (os dois
+      ficam em `FAILED` com nova tentativa), e não contar faria uma falha de rede perder o gasto ao sair.
 - **Sem internet** (`MonitorDeRede.conectado`, passado pelo `ContainerDoApp.redeConectada`): "Remover" e "Sair"
   aparecem desligados, com "Precisa de conexão." embaixo; ligam sozinhos quando a rede volta.
 - **Detalhe do gasto** (`textoLancadoPor`): "Lançado por ana" (nome de usuário de `membros`), "Lançado por você"
