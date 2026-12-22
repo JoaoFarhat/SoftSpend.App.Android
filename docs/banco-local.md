@@ -15,7 +15,7 @@ Implementa o §2 de `docs/sync-android.md`. Referência: `Models/SoftSpendSchema
 
 ## Onde está
 
-- `models/SoftSpendSchema.kt`: `SoftSpendDatabase` (versão 4 desde 22/12, `exportSchema = true`), `Conversores` e `MIGRACOES` (1 → 2 e 2 → 3, ver `docs/fuso-horario.md` §5; 3 → 4, quem pagou: `gasto.pagoPor` TEXT anulável e `gasto.pagoPorMexido` INTEGER padrão 0, só `ALTER TABLE ... ADD COLUMN`).
+- `models/SoftSpendSchema.kt`: `SoftSpendDatabase` (versão 5 desde 22/12, `exportSchema = true`), `Conversores` e `MIGRACOES` (1 → 2 e 2 → 3, ver `docs/fuso-horario.md` §5; 3 → 4 cria o índice de `gasto.criadoEm`; 4 → 5, quem pagou: `gasto.pagoPor` TEXT anulável e `gasto.pagoPorMexido` INTEGER padrão 0, só `ALTER TABLE ... ADD COLUMN`).
 - Quem pagou (só Android, contrato em `docs/quem-pagou.md` do servidor): `models/QuemPagou.kt` (enum com o texto cru e os
   rótulos do relatório, e a `MarcaQuemPagou` da criação/edição), `services/ReembolsoDaViagem.kt` (soma local do
   "a reembolsar"; o `a_reembolsar` do servidor não é guardado). O `PUT` só leva a chave `pago_por` com `pagoPorMexido`
@@ -58,7 +58,7 @@ assets, caminho incerto no Robolectric). Se não rodar no Robolectric, a alterna
 - `ciclo`, `dia` e `gasto`: todas as colunas, tipos, padrões e nulos das tabelas do §2.2 a §2.4 estão nas entidades.
 - Chaves estrangeiras `dia.cicloId → ciclo.id` e `gasto.diaId → dia.id`, as duas com `ON DELETE CASCADE`.
 - Índices do §2.6: `ciclo(userId, syncStatusRaw)`, `ciclo(clientId)`, `dia(cicloId)`, `dia(clientId)`, `gasto(diaId)`,
-  `gasto(clientId)` e `backendId` nas três; nenhum único.
+  `gasto(clientId)`, `gasto(criadoEm)` e `backendId` nas três; nenhum único.
 - Falta conferir contra o `1.json` gerado (o `SoftSpendSchemaTest` checa tipos, chaves e índices no banco aberto).
 
 ## Divergências entre o Swift e o documento (perguntas para o Claude)

@@ -40,9 +40,9 @@ import org.robolectric.annotation.Config
  * depois de uma migração, valida tabela por tabela: entidade mudada sem
  * versão nova, ou migração que não chega ao schema novo, quebra aqui.
  *
- * **Versão nova (5):** acrescentar a `Migration(4, 5)` em
- * `SoftSpendDatabase.MIGRACOES`, subir `VERSAO` e copiar o teste da 3 → 4
- * ([bancoV3AbreNaV4ComQuemPagouVazio]): monta com `criarBancoNaVersao(4)`, grava
+ * **Versão nova:** acrescentar a `Migration` em
+ * `SoftSpendDatabase.MIGRACOES`, subir `VERSAO` e copiar o teste da migração
+ * anterior: monta com `criarBancoNaVersao` da versão de origem, grava
  * pendentes, abre com o [BancoLocal] e confere que nada se perdeu. O teste da
  * mesma migração no aparelho, com o `MigrationTestHelper`, fica em
  * `src/androidTest/.../models/MigracaoTest.kt`.
@@ -235,19 +235,65 @@ class MigracaoTest {
     }
 
     /**
-     * Versão 3 → 4 (quem pagou): um banco com gastos (um enviado, um
+     * Versão 3 → 4: o índice de `gasto.criadoEm` entra sem tocar nas linhas.
+     * Um gasto pendente continua pendente, no dia dele, e o Room valida o
+     * esquema inteiro ao abrir o banco.
+     */
+    @Test fun bancoV3AbreNaV4ComIndiceDeCriacao() = runTest {
+        val cicloId = UUID.randomUUID()
+        val diaId = UUID.randomUUID()
+        val gastoId = UUID.randomUUID()
+
+        criarBancoNaVersao(3).use { db ->
+            db.execSQL(
+                "INSERT INTO ciclo (id, clientId, userId, valorTotal, gastoTotal, diaria, periodo, titulo, criadoEm, atualizadoEm) " +
+                    "VALUES (?, 'ciclo-v3', 'u1', '700', '42.37', '100', '21/07 - 21/07', 'Lisboa', 1, 1)",
+                arrayOf(cicloId.toString()),
+            )
+            db.execSQL(
+                "INSERT INTO dia (id, cicloId, clientId, data, saldo, criadoEm, atualizadoEm) " +
+                    "VALUES (?, ?, 'dia-v3', '2026-07-21', '100', 1, 1)",
+                arrayOf(diaId.toString(), cicloId.toString()),
+            )
+            db.execSQL(
+                "INSERT INTO gasto (id, diaId, clientId, valor, titulo, categoria, criadoEm, atualizadoEm) " +
+                    "VALUES (?, ?, 'gasto-v3', '42.37', 'Almoço', 'ALIMENTACAO', 1700000000000, 1700000000000)",
+                arrayOf(gastoId.toString(), diaId.toString()),
+            )
+        }
+
+        val banco = BancoLocal.construir(contexto)
+        try {
+            assertEquals(SoftSpendDatabase.VERSAO, banco.openHelper.writableDatabase.version)
+            val gasto = banco.gastoDao().buscar(gastoId, "u1")!!
+            assertEquals(diaId, gasto.diaId)
+            assertEquals(BigDecimal("42.37"), gasto.valor)
+            assertEquals(SyncStatus.PENDING, gasto.syncStatus)
+            assertEquals(LocalDate.of(2026, 7, 21), banco.diaDao().buscar(diaId, "u1")!!.data)
+
+            val indices = banco.openHelper.readableDatabase.query("PRAGMA index_list(gasto)").use { cursor ->
+                buildList { while (cursor.moveToNext()) add(cursor.getString(1)) }
+            }
+            assertTrue("index_gasto_criadoEm" in indices)
+        } finally {
+            banco.close()
+        }
+    }
+
+    /**
+     * Versão 4 → 5 (quem pagou): um banco com gastos (um enviado, um
      * pendente e um apagado ainda não enviado) abre sem perder nenhum; todos
      * ficam "não informado" e sem marca a enviar, o status de envio e o
      * `backendId` não mudam, e a marca nova grava e volta.
      */
-    @Test fun bancoV3AbreNaV4ComQuemPagouVazio() = runTest {
+    @Test fun bancoV4AbreNaV5ComQuemPagouVazio() = runTest {
         val cicloId = UUID.randomUUID()
         val diaId = UUID.randomUUID()
         val enviado = UUID.randomUUID()
         val pendente = UUID.randomUUID()
         val apagado = UUID.randomUUID()
 
-        criarBancoNaVersao(3).use { db ->
+        criarBancoNaVersao(4).use { db ->
             db.execSQL(
                 "INSERT INTO ciclo (id, clientId, backendId, userId, valorTotal, gastoTotal, diaria, periodo, titulo, " +
                     "syncStatusRaw, criadoEm, atualizadoEm) VALUES (?, 'ciclo-1', 7, 'u1', '300', '67.37', '100', " +

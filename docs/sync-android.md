@@ -98,8 +98,8 @@ nenhum caminho do sync. Se a 2b já guardou de outro jeito, não duplicar.
 
 ### 2.6 Índices e consultas
 
-- `ciclo(userId, syncStatusRaw)`, `ciclo(clientId)`; `dia(cicloId)`, `dia(clientId)`; `gasto(diaId)`, `gasto(clientId)`;
-  `backendId` indexado nas três.
+- `ciclo(userId, syncStatusRaw)`, `ciclo(clientId)`; `dia(cicloId)`, `dia(clientId)`; `gasto(diaId)`, `gasto(clientId)`,
+  `gasto(criadoEm)` (a janela do registro rápido); `backendId` indexado nas três.
 - Os DAOs são `suspend` e fora da thread principal. Nenhuma consulta aceita "todos os usuários" fora de `apagarDadosLocais`.
 - **Escrita da resposta do servidor** e **escrita de uma edição do usuário** acontecem sempre dentro de `withTransaction`
   (Room), lendo a linha de novo pelo `id` dentro da transação (é o "contexto novo" do iOS, ver §4.2).

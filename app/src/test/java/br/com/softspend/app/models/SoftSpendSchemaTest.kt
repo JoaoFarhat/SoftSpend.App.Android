@@ -36,12 +36,12 @@ class SoftSpendSchemaTest {
 
     // MARK: - Versão, tabelas, colunas
 
-    /** `instalacaoNovaAbreDiretoNoV2` do iOS: instalação nova abre direto na versão atual (3), no arquivo de verdade. */
+    /** `instalacaoNovaAbreDiretoNoV2` do iOS: instalação nova abre direto na versão atual, no arquivo de verdade. */
     @Test fun instalacaoNovaAbreDiretoNaVersaoAtual() = runTest {
         val noArquivo = BancoLocal.construir(contexto)
         try {
-            assertEquals(3, noArquivo.openHelper.writableDatabase.version)
-            assertEquals(3, SoftSpendDatabase.VERSAO)
+            assertEquals(SoftSpendDatabase.VERSAO, noArquivo.openHelper.writableDatabase.version)
+            assertEquals(5, SoftSpendDatabase.VERSAO)
             assertTrue(contexto.getDatabasePath(BancoLocal.NOME_ARQUIVO).exists())
 
             val ciclo = CicloSoftex(
@@ -156,7 +156,12 @@ class SoftSpendSchemaTest {
             indices("dia"),
         )
         assertEquals(
-            mapOf("index_gasto_diaId" to false, "index_gasto_clientId" to false, "index_gasto_backendId" to false),
+            mapOf(
+                "index_gasto_diaId" to false,
+                "index_gasto_clientId" to false,
+                "index_gasto_backendId" to false,
+                "index_gasto_criadoEm" to false,
+            ),
             indices("gasto"),
         )
     }

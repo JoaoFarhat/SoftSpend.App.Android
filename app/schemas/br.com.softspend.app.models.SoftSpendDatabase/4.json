@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 4,
-    "identityHash": "00000000000000000000000000000004",
+    "identityHash": "755eaf8eb16eae5381054f265e372efa",
     "entities": [
       {
         "tableName": "ciclo",
@@ -279,7 +279,7 @@
       },
       {
         "tableName": "gasto",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `diaId` TEXT NOT NULL, `clientId` TEXT NOT NULL, `backendId` INTEGER, `valor` TEXT NOT NULL, `titulo` TEXT NOT NULL, `categoria` TEXT NOT NULL, `comprovanteUrl` TEXT, `comprovanteDataCriptografado` BLOB, `comprovanteParaRemover` INTEGER NOT NULL DEFAULT 0, `comprovanteMime` TEXT NOT NULL DEFAULT 'image/jpeg', `syncStatusRaw` TEXT NOT NULL DEFAULT 'pending', `syncError` TEXT, `tentativas` INTEGER NOT NULL DEFAULT 0, `proximaTentativaEm` INTEGER, `criadoEm` INTEGER NOT NULL, `atualizadoEm` INTEGER NOT NULL, `deletadoEm` INTEGER, `openFinanceStatusRaw` TEXT NOT NULL DEFAULT 'PENDENTE', `openFinanceMatchBackendId` INTEGER, `openFinanceTransactionBackendId` INTEGER, `openFinanceProviderTransactionId` TEXT, `openFinanceTransactionDescription` TEXT, `openFinanceTransactionAmount` TEXT, `openFinanceTransactionDate` INTEGER, `openFinanceMatchScore` INTEGER, `openFinanceMatchConfirmed` INTEGER NOT NULL DEFAULT 0, `moedaOriginal` TEXT, `valorOriginal` TEXT, `cotacao` TEXT, `pagoPor` TEXT, `pagoPorMexido` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`id`), FOREIGN KEY(`diaId`) REFERENCES `dia`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `diaId` TEXT NOT NULL, `clientId` TEXT NOT NULL, `backendId` INTEGER, `valor` TEXT NOT NULL, `titulo` TEXT NOT NULL, `categoria` TEXT NOT NULL, `comprovanteUrl` TEXT, `comprovanteDataCriptografado` BLOB, `comprovanteParaRemover` INTEGER NOT NULL DEFAULT 0, `comprovanteMime` TEXT NOT NULL DEFAULT 'image/jpeg', `syncStatusRaw` TEXT NOT NULL DEFAULT 'pending', `syncError` TEXT, `tentativas` INTEGER NOT NULL DEFAULT 0, `proximaTentativaEm` INTEGER, `criadoEm` INTEGER NOT NULL, `atualizadoEm` INTEGER NOT NULL, `deletadoEm` INTEGER, `openFinanceStatusRaw` TEXT NOT NULL DEFAULT 'PENDENTE', `openFinanceMatchBackendId` INTEGER, `openFinanceTransactionBackendId` INTEGER, `openFinanceProviderTransactionId` TEXT, `openFinanceTransactionDescription` TEXT, `openFinanceTransactionAmount` TEXT, `openFinanceTransactionDate` INTEGER, `openFinanceMatchScore` INTEGER, `openFinanceMatchConfirmed` INTEGER NOT NULL DEFAULT 0, `moedaOriginal` TEXT, `valorOriginal` TEXT, `cotacao` TEXT, PRIMARY KEY(`id`), FOREIGN KEY(`diaId`) REFERENCES `dia`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "id",
@@ -450,18 +450,6 @@
             "fieldPath": "cotacao",
             "columnName": "cotacao",
             "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "pagoPor",
-            "columnName": "pagoPor",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "pagoPorMexido",
-            "columnName": "pagoPorMexido",
-            "affinity": "INTEGER",
-            "notNull": true,
-            "defaultValue": "0"
           }
         ],
         "primaryKey": {
@@ -497,6 +485,15 @@
             ],
             "orders": [],
             "createSql": "CREATE INDEX IF NOT EXISTS `index_gasto_backendId` ON `${TABLE_NAME}` (`backendId`)"
+          },
+          {
+            "name": "index_gasto_criadoEm",
+            "unique": false,
+            "columnNames": [
+              "criadoEm"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_gasto_criadoEm` ON `${TABLE_NAME}` (`criadoEm`)"
           }
         ],
         "foreignKeys": [
@@ -516,7 +513,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '00000000000000000000000000000004')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '755eaf8eb16eae5381054f265e372efa')"
     ]
   }
 }

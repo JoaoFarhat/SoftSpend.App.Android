@@ -40,10 +40,15 @@ abstract class SoftSpendDatabase : RoomDatabase() {
     abstract fun gastoDao(): GastoDao
 
     companion object {
-        const val VERSAO = 4
+        const val VERSAO = 5
 
         /** As migrações escritas à mão, da mais velha para a mais nova. */
-        val MIGRACOES: Array<Migration> = arrayOf(MigracaoDiaEmUtc, MigracaoDiaEmTexto, MigracaoQuemPagou)
+        val MIGRACOES: Array<Migration> = arrayOf(
+            MigracaoDiaEmUtc,
+            MigracaoDiaEmTexto,
+            MigracaoIndiceCriadoEmGasto,
+            MigracaoQuemPagou,
+        )
     }
 }
 
@@ -140,14 +145,24 @@ object MigracaoDiaEmTexto : Migration(2, 3) {
 }
 
 /**
- * Versão 3 → 4 (quem pagou, `docs/quem-pagou.md` do servidor): duas colunas
+ * Versão 3 → 4: índice de `gasto.criadoEm`, da janela curta do registro
+ * rápido (`GastoDao.listarCriadosDepois`). Nenhuma linha muda.
+ */
+object MigracaoIndiceCriadoEmGasto : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_gasto_criadoEm` ON `gasto` (`criadoEm`)")
+    }
+}
+
+/**
+ * Versão 4 → 5 (quem pagou, `docs/quem-pagou.md` do servidor): duas colunas
  * novas na tabela `gasto`, sem refazer a tabela — `pagoPor` (TEXT anulável,
  * o `pago_por` cru) e `pagoPorMexido` (INTEGER, padrão 0). Gasto antigo fica
  * "não informado" e sem marca a enviar; nenhuma outra coluna muda, então
  * gasto já enviado não volta a pendente. Rodar de novo não é necessário (o
  * Room só chama uma vez), mas as colunas já existentes não são recriadas.
  */
-object MigracaoQuemPagou : Migration(3, 4) {
+object MigracaoQuemPagou : Migration(4, 5) {
     override fun migrate(db: SupportSQLiteDatabase) {
         val existentes = db.query("PRAGMA table_info(`gasto`)").use { cursor ->
             buildSet { while (cursor.moveToNext()) add(cursor.getString(cursor.getColumnIndexOrThrow("name"))) }
