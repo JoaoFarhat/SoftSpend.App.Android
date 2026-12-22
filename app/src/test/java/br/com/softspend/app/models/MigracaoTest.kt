@@ -40,9 +40,9 @@ import org.robolectric.annotation.Config
  * depois de uma migração, valida tabela por tabela: entidade mudada sem
  * versão nova, ou migração que não chega ao schema novo, quebra aqui.
  *
- * **Versão nova:** acrescentar a `Migration` em
- * `SoftSpendDatabase.MIGRACOES`, subir `VERSAO` e copiar o teste da migração
- * anterior: monta com `criarBancoNaVersao` da versão de origem, grava
+ * **Versão nova (7):** acrescentar a `Migration(6, 7)` em
+ * `SoftSpendDatabase.MIGRACOES`, subir `VERSAO` e copiar o teste da 5 → 6
+ * ([bancoV5AbreNaV6SemPerderNada]): monta com `criarBancoNaVersao(6)`, grava
  * pendentes, abre com o [BancoLocal] e confere que nada se perdeu. O teste da
  * mesma migração no aparelho, com o `MigrationTestHelper`, fica em
  * `src/androidTest/.../models/MigracaoTest.kt`.
@@ -281,12 +281,13 @@ class MigracaoTest {
     }
 
     /**
-     * Versão 4 → 5 (quem pagou): um banco com gastos (um enviado, um
+     * Versão 4 → 6, pelas duas migrações (quem pagou e viagem compartilhada): um banco com gastos (um enviado, um
      * pendente e um apagado ainda não enviado) abre sem perder nenhum; todos
      * ficam "não informado" e sem marca a enviar, o status de envio e o
-     * `backendId` não mudam, e a marca nova grava e volta.
+     * `backendId` não mudam, a viagem fica "dono" e sem membros, e os campos
+     * novos das duas gravam juntos e voltam.
      */
-    @Test fun bancoV4AbreNaV5ComQuemPagouVazio() = runTest {
+    @Test fun bancoV4AbreNaV6ComQuemPagouVazio() = runTest {
         val cicloId = UUID.randomUUID()
         val diaId = UUID.randomUUID()
         val enviado = UUID.randomUUID()
@@ -321,13 +322,19 @@ class MigracaoTest {
 
         val banco = BancoLocal.construir(contexto)
         try {
-            assertEquals(SoftSpendDatabase.VERSAO, banco.openHelper.writableDatabase.version)
+            assertEquals(6, banco.openHelper.writableDatabase.version)
+            val ciclo = banco.cicloDao().buscar(cicloId, "u1")!!
+            assertEquals(PapelNaViagem.DONO, ciclo.papel)
+            assertTrue(ciclo.membros.isEmpty())
+            assertEquals(SyncStatus.SYNCED, ciclo.syncStatus)
+            assertEquals(BigDecimal("67.37"), ciclo.gastoTotal)
             val lidos = banco.gastoDao().listarDoDia(diaId, "u1").associateBy { it.id }
             assertEquals(setOf(enviado, pendente, apagado), lidos.keys)
             for (gasto in lidos.values) {
                 assertNull(gasto.pagoPor)
                 assertNull(gasto.quemPagou)
                 assertEquals(false, gasto.pagoPorMexido)
+                assertNull(gasto.lancadoPor)
             }
             assertEquals(SyncStatus.SYNCED, lidos.getValue(enviado).syncStatus)
             assertEquals(99L, lidos.getValue(enviado).backendId)
@@ -336,15 +343,177 @@ class MigracaoTest {
             assertNotNull(lidos.getValue(apagado).deletadoEm)
             assertEquals(diaId, lidos.getValue(enviado).diaId)
 
-            // Gravável: a marca nova entra e volta.
-            val marcado = lidos.getValue(pendente).copy(pagoPor = QuemPagou.PROPRIO.valorServidor, pagoPorMexido = true)
+            // Gravável: os campos das duas funcionalidades entram e voltam juntos.
+            val marcado = lidos.getValue(pendente)
+                .copy(pagoPor = QuemPagou.PROPRIO.valorServidor, pagoPorMexido = true, lancadoPor = "u1")
             assertTrue(banco.gastoDao().atualizar(marcado, "u1"))
             val relido = banco.gastoDao().buscar(pendente, "u1")!!
             assertEquals(QuemPagou.PROPRIO, relido.quemPagou)
             assertEquals(true, relido.pagoPorMexido)
+            assertEquals("u1", relido.lancadoPor)
         } finally {
             banco.close()
         }
+    }
+
+    /**
+     * A migração 4 → 5 sozinha (o app abre sempre na versão atual, então aqui
+     * ela roda direto no arquivo): só as duas colunas de quem pagou, na ordem
+     * e no formato do `5.json`, sem perder o gasto. Rodar duas vezes não quebra
+     * nem apaga a marca gravada no meio.
+     */
+    @Test fun migracaoDeQuemPagouChegaAoEsquemaV5EEIdempotente() {
+        criarBancoNaVersao(4).use { db ->
+            inserirViagemComTresDias(db, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID())
+        }
+
+        rodarMigracao(versaoDoArquivo = 4, MigracaoQuemPagou)
+        conferirColunas(versao = 5)
+        assertEquals(
+            listOf("42.37|99|synced|null|0"),
+            consultar("SELECT valor, backendId, syncStatusRaw, pagoPor, pagoPorMexido FROM gasto", ::linha),
+        )
+
+        SQLiteDatabase.openDatabase(contexto.getDatabasePath(BancoLocal.NOME_ARQUIVO).path, null, SQLiteDatabase.OPEN_READWRITE)
+            .use { it.execSQL("UPDATE gasto SET pagoPor = 'PROPRIO', pagoPorMexido = 1") }
+        rodarMigracao(versaoDoArquivo = 4, MigracaoQuemPagou)
+        conferirColunas(versao = 5)
+        assertEquals(listOf("PROPRIO|1"), consultar("SELECT pagoPor, pagoPorMexido FROM gasto", ::linha))
+    }
+
+    /**
+     * Versão 5 → 6 (viagem compartilhada): só colunas novas. A viagem que já
+     * estava no aparelho fica "dono" e sem membros, o gasto fica sem
+     * `lancadoPor`, e nada mais muda — pendente continua pendente (com o erro
+     * e o backoff que tinha), enviado continua enviado com o `backendId`, e o
+     * banco continua gravável com os campos novos. Quem pagou (versão 5) fica
+     * como estava, inclusive a marca ainda não enviada.
+     */
+    @Test fun bancoV5AbreNaV6SemPerderNada() = runTest {
+        val cicloId = UUID.randomUUID()
+        val diaSaoPaulo = UUID.randomUUID()
+        val diaParis = UUID.randomUUID()
+        val diaUtc = UUID.randomUUID()
+        val gastoEnviado = UUID.randomUUID()
+        val gastoPendente = UUID.randomUUID()
+
+        criarBancoNaVersao(5).use { db ->
+            db.execSQL(
+                "INSERT INTO ciclo (id, clientId, backendId, userId, valorTotal, gastoTotal, diaria, periodo, titulo, " +
+                    "moeda, syncStatusRaw, syncError, tentativas, proximaTentativaEm, criadoEm, atualizadoEm) VALUES " +
+                    "(?, 'ciclo-1', 7, 'u1', '300', '67.37', '100', '21/07 - 23/07', 'Paris', 'EUR', 'failed', " +
+                    "'Sem conexão', 2, 1784600000000, 1, 1)",
+                arrayOf(cicloId.toString()),
+            )
+            val dias = listOf(
+                Triple(diaSaoPaulo, "2026-07-21", 41L),
+                Triple(diaParis, "2026-07-22", 42L),
+                Triple(diaUtc, "2026-07-23", null),
+            )
+            for ((id, data, backendId) in dias) {
+                db.execSQL(
+                    "INSERT INTO dia (id, cicloId, clientId, backendId, data, saldo, syncStatusRaw, criadoEm, atualizadoEm) " +
+                        "VALUES (?, ?, ?, ?, ?, '100', ?, 1, 1)",
+                    arrayOf(id.toString(), cicloId.toString(), "dia-$id", backendId, data, if (backendId == null) "pending" else "synced"),
+                )
+            }
+            db.execSQL(
+                "INSERT INTO gasto (id, diaId, clientId, backendId, valor, titulo, categoria, syncStatusRaw, criadoEm, atualizadoEm, " +
+                    "moedaOriginal, valorOriginal, cotacao, pagoPor) VALUES (?, ?, 'gasto-1', 99, '42.37', 'Almoço', 'ALIMENTACAO', 'synced', 1, 1, " +
+                    "'EUR', '7', '6.0529', 'EMPRESA')",
+                arrayOf(gastoEnviado.toString(), diaParis.toString()),
+            )
+            db.execSQL(
+                "INSERT INTO gasto (id, diaId, clientId, valor, titulo, categoria, syncStatusRaw, deletadoEm, criadoEm, atualizadoEm, " +
+                    "pagoPor, pagoPorMexido) VALUES (?, ?, 'gasto-2', '25', 'Táxi', 'TRANSPORTE', 'pending', 5, 1, 1, 'PROPRIO', 1)",
+                arrayOf(gastoPendente.toString(), diaUtc.toString()),
+            )
+        }
+
+        val banco = BancoLocal.construir(contexto)
+        try {
+            assertEquals(6, banco.openHelper.writableDatabase.version)
+
+            val ciclo = banco.cicloDao().buscar(cicloId, "u1")!!
+            assertEquals(PapelNaViagem.DONO, ciclo.papel)
+            assertTrue(ciclo.membros.isEmpty())
+            assertEquals(7L, ciclo.backendId)
+            assertEquals("EUR", ciclo.moeda)
+            assertEquals(BigDecimal("67.37"), ciclo.gastoTotal)
+            assertEquals(SyncStatus.FAILED, ciclo.syncStatus)
+            assertEquals("Sem conexão", ciclo.syncError)
+            assertEquals(2, ciclo.tentativas)
+            assertEquals(1784600000000L, ciclo.proximaTentativaEm?.toEpochMilli())
+
+            assertEquals(3, banco.diaDao().listarDaViagem(cicloId, "u1").size)
+            assertEquals(SyncStatus.SYNCED, banco.diaDao().buscar(diaSaoPaulo, "u1")!!.syncStatus)
+            assertEquals(42L, banco.diaDao().buscar(diaParis, "u1")!!.backendId)
+            assertEquals(SyncStatus.PENDING, banco.diaDao().buscar(diaUtc, "u1")!!.syncStatus)
+
+            val enviado = banco.gastoDao().buscar(gastoEnviado, "u1")!!
+            assertNull(enviado.lancadoPor)
+            assertEquals(QuemPagou.EMPRESA, enviado.quemPagou)
+            assertEquals(false, enviado.pagoPorMexido)
+            assertEquals(99L, enviado.backendId)
+            assertEquals(SyncStatus.SYNCED, enviado.syncStatus)
+            assertEquals(BigDecimal("6.0529"), enviado.cotacao)
+            val pendente = banco.gastoDao().buscar(gastoPendente, "u1")!!
+            assertNull(pendente.lancadoPor)
+            assertEquals(QuemPagou.PROPRIO, pendente.quemPagou)
+            assertEquals(true, pendente.pagoPorMexido)
+            assertEquals(SyncStatus.PENDING, pendente.syncStatus)
+            assertEquals(5L, pendente.deletadoEm?.toEpochMilli())
+            assertEquals(Categoria.TRANSPORTE, pendente.categoria)
+
+            // Gravável com os campos novos.
+            val membros = listOf(MembroDaViagem("u-dono", "ana", PapelNaViagem.DONO), MembroDaViagem("u1", "bia", PapelNaViagem.CONVIDADO))
+            assertTrue(banco.cicloDao().atualizar(ciclo.copy(papel = PapelNaViagem.CONVIDADO, membros = membros), "u1"))
+            assertTrue(banco.gastoDao().atualizar(enviado.copy(lancadoPor = "u-dono"), "u1"))
+            val relido = banco.cicloDao().buscar(cicloId, "u1")!!
+            assertTrue(relido.ehConvidado)
+            assertEquals(membros, relido.membros)
+            assertEquals("u-dono", banco.gastoDao().buscar(gastoEnviado, "u1")!!.lancadoPor)
+        } finally {
+            banco.close()
+        }
+    }
+
+    /** A migração 5 → 6 rodada duas vezes não quebra nem cria coluna repetida. */
+    @Test fun migracaoDaViagemCompartilhadaEIdempotente() {
+        criarBancoNaVersao(5).close()
+
+        rodarMigracao(versaoDoArquivo = 5, MigracaoViagemCompartilhada)
+        rodarMigracao(versaoDoArquivo = 5, MigracaoViagemCompartilhada)
+        conferirColunas(versao = 6)
+
+        val colunasDoCiclo = consultar("PRAGMA table_info(ciclo)") { it.getString(it.getColumnIndexOrThrow("name")) }
+        assertEquals(1, colunasDoCiclo.count { it == "papel" })
+        assertEquals(1, colunasDoCiclo.count { it == "membros" })
+        val colunasDoGasto = consultar("PRAGMA table_info(gasto)") { it.getString(it.getColumnIndexOrThrow("name")) }
+        assertEquals(1, colunasDoGasto.count { it == "lancadoPor" })
+    }
+
+    /**
+     * O esquema exportado da versão 5 tem só quem pagou; o da 6 tem também as
+     * três colunas da viagem compartilhada, com os padrões da migração.
+     */
+    @Test fun esquemaV6TemAsColunasDaViagemCompartilhada() {
+        assertEquals(listOf("pagoPor", "pagoPorMexido"), colunasDoSchema(5, "gasto") - colunasDoSchema(4, "gasto").toSet())
+        assertEquals(colunasDoSchema(4, "ciclo"), colunasDoSchema(5, "ciclo"))
+        assertEquals(listOf("lancadoPor"), colunasDoSchema(6, "gasto") - colunasDoSchema(5, "gasto").toSet())
+        assertEquals(listOf("papel", "membros"), colunasDoSchema(6, "ciclo") - colunasDoSchema(5, "ciclo").toSet())
+
+        val entidades = schema(6)["entities"]!!.jsonArray.map { it.jsonObject }
+        fun coluna(tabela: String, nome: String) = entidades
+            .single { it["tableName"]!!.jsonPrimitive.content == tabela }["fields"]!!.jsonArray
+            .map { it.jsonObject }
+            .firstOrNull { it["columnName"]!!.jsonPrimitive.content == nome }
+
+        assertEquals("'dono'", coluna("ciclo", "papel")!!["defaultValue"]!!.jsonPrimitive.content)
+        assertEquals("'[]'", coluna("ciclo", "membros")!!["defaultValue"]!!.jsonPrimitive.content)
+        val lancadoPor = coluna("gasto", "lancadoPor")
+        assertNotNull(lancadoPor)
+        assertNull(lancadoPor!!["notNull"])
     }
 
     /**
@@ -462,6 +631,23 @@ class MigracaoTest {
         val arquivo = contexto.getDatabasePath(BancoLocal.NOME_ARQUIVO)
         return SQLiteDatabase.openDatabase(arquivo.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
             db.rawQuery(sql, emptyArray<String>()).use { c -> buildList { while (c.moveToNext()) add(ler(c)) } }
+        }
+    }
+
+    /** A linha atual do cursor, com as colunas separadas por `|`. */
+    private fun linha(cursor: Cursor): String = (0 until cursor.columnCount).joinToString("|") { cursor.getString(it) ?: "null" }
+
+    /** Os nomes das colunas da [tabela] no schema exportado da [versao], na ordem. */
+    private fun colunasDoSchema(versao: Int, tabela: String): List<String> =
+        schema(versao)["entities"]!!.jsonArray.map { it.jsonObject }
+            .single { it["tableName"]!!.jsonPrimitive.content == tabela }["fields"]!!.jsonArray
+            .map { it.jsonObject["columnName"]!!.jsonPrimitive.content }
+
+    /** As tabelas do `softspend.db` têm exatamente as colunas do schema exportado da [versao], sem repetir nem sobrar. */
+    private fun conferirColunas(versao: Int) {
+        for (tabela in listOf("ciclo", "dia", "gasto")) {
+            val noArquivo = consultar("PRAGMA table_info($tabela)") { it.getString(it.getColumnIndexOrThrow("name")) }
+            assertEquals("colunas de $tabela na versão $versao", colunasDoSchema(versao, tabela), noArquivo)
         }
     }
 

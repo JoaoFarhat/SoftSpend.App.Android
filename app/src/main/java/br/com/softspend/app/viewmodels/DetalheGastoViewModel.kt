@@ -12,6 +12,7 @@ import br.com.softspend.app.models.GastoComViagem
 import br.com.softspend.app.models.MensagemDeErro
 import br.com.softspend.app.models.ResultadoComprovante
 import br.com.softspend.app.models.diasValidos
+import br.com.softspend.app.models.textoLancadoPor
 import br.com.softspend.app.services.ErroSemEspaco
 import br.com.softspend.app.services.GastoApagado
 import br.com.softspend.app.services.NotaFiscal
@@ -90,7 +91,13 @@ data class EstadoDetalheGasto(
     val concluido: Boolean = false,
     /** Rota do formulário de "Lançar de novo"; consumida pela tela para navegar uma vez. */
     val rotaLancarDeNovo: String? = null,
-)
+    /** O id da conta logada: o "Lançado por você". */
+    val meuId: String? = null,
+) {
+    /** "Lançado por Ana", "Lançado por você" ou `null` (viagem só do dono, gasto antigo). */
+    val lancadoPor: String?
+        get() = gasto?.let { textoLancadoPor(it.gasto, it.viagem, meuId) }
+}
 
 /**
  * O ViewModel do Detalhe do gasto (`DetalheGastoView.swift` do iOS). Observa o
@@ -120,6 +127,8 @@ class DetalheGastoViewModel(
     private val trabalho: CoroutineDispatcher = Dispatchers.Default,
     /** O "hoje" e o fuso do celular, para achar a viagem do relançamento. */
     private val relogio: RelogioDoDia = RelogioDoDia(fuso = ::fusoDoCelular),
+    /** O id da conta logada (`AuthService.usuarioAtual?.id`), para o "Lançado por você". */
+    private val usuarioId: suspend () -> String? = { null },
 ) : ViewModel() {
 
     private val gastoId: UUID? = salvo.get<String>(ARG_GASTO_ID)?.let { runCatching { UUID.fromString(it) }.getOrNull() }
@@ -167,6 +176,10 @@ class DetalheGastoViewModel(
     val estado: StateFlow<EstadoDetalheGasto> = _estado.asStateFlow()
 
     init {
+        viewModelScope.launch {
+            val meu = usuarioId()
+            _estado.update { it.copy(meuId = meu) }
+        }
         val id = gastoId
         if (id != null) iniciarColetaGasto(id)
     }

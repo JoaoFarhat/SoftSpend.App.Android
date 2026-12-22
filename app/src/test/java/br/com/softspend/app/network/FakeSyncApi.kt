@@ -8,9 +8,12 @@ import br.com.softspend.app.models.DiaSoftexResponse
 import br.com.softspend.app.models.GastoCreateRequest
 import br.com.softspend.app.models.GastoUpdateRequest
 import br.com.softspend.app.models.GastosDiaResponse
+import br.com.softspend.app.models.MembroResponse
 import java.math.BigDecimal
 import java.net.SocketTimeoutException
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.selects.select
@@ -41,6 +44,7 @@ class FakeSyncApi : SyncApi {
         POST_DIAS_LOTE, DELETE_DIA,
         POST_GASTO, PUT_GASTO, DELETE_GASTO,
         UPLOAD_COMPROVANTE, DELETE_COMPROVANTE,
+        GET_CICLO,
     }
 
     /** Um `uploadComprovante` recebido: o gasto, os bytes e o mime (para conferir o que subiu). */
@@ -56,6 +60,10 @@ class FakeSyncApi : SyncApi {
         val diaria: BigDecimal,
         val periodo: String,
         val moeda: String = "BRL",
+        /** O `papel` da conta do teste; `null` = servidor antigo, sem o campo (vale "dono"). */
+        val papel: String? = null,
+        /** Os `membros`; `null` = o servidor não manda a lista. */
+        val membros: List<MembroResponse>? = null,
     )
 
     /** [dataLocal] é o `data_local` recebido: o servidor o grava e devolve. */
@@ -84,6 +92,8 @@ class FakeSyncApi : SyncApi {
         val valorOriginal: BigDecimal? = null,
         val cotacao: BigDecimal? = null,
         val pagoPor: String? = null,
+        /** A conta que lançou (`lancado_por`); `null` = gasto antigo, vale como do dono. */
+        val lancadoPor: String? = null,
     )
 
     /** Os corpos JSON dos `putGasto`, como o NetworkManager os mandaria (para conferir a chave `pago_por`). */
@@ -175,6 +185,79 @@ class FakeSyncApi : SyncApi {
         }
     }
 
+    // region Viagem compartilhada
+
+    private val semAcesso = mutableSetOf<Long>()
+
+    /** A conta que lança agora: vai no `lancado_por` do gasto criado pelo `postGasto`. */
+    @Volatile var contaQueLanca: String? = null
+
+    /**
+     * A conta do teste deixou de participar da viagem [cicloId] (o dono a
+     * tirou): toda rota da viagem, dos dias e dos gastos dela devolve 404 da API.
+     */
+    fun tirarAcesso(cicloId: Long) {
+        synchronized(trava) { semAcesso += cicloId }
+    }
+
+    /** Uma viagem que já está no servidor (de outra conta, quando [papel] é "convidado"). */
+    fun semearViagem(
+        titulo: String = "Lisboa",
+        valorTotal: BigDecimal = BigDecimal("300"),
+        diaria: BigDecimal = BigDecimal("100"),
+        periodo: String = "01/09 - 03/09",
+        papel: String? = null,
+        membros: List<MembroResponse>? = null,
+    ): CicloRemoto = synchronized(trava) {
+        CicloRemoto(novoId(), "remoto-${proximoId}", titulo, valorTotal, diaria, periodo, papel = papel, membros = membros)
+            .also { _ciclos += it }
+    }
+
+    fun semearDia(cicloId: Long, data: LocalDate, saldo: BigDecimal = BigDecimal("100")): DiaRemoto = synchronized(trava) {
+        DiaRemoto(novoId(), "dia-remoto-${proximoId}", cicloId, data.atStartOfDay(ZoneOffset.UTC).toInstant(), data.toString(), saldo)
+            .also { _dias += it }
+    }
+
+    fun semearGasto(
+        diaId: Long,
+        valor: BigDecimal,
+        titulo: String,
+        lancadoPor: String? = null,
+        categoria: String = "ALIMENTACAO",
+    ): GastoRemoto = synchronized(trava) {
+        GastoRemoto(novoId(), "gasto-remoto-${proximoId}", diaId, titulo, valor, categoria, lancadoPor = lancadoPor)
+            .also { _gastos += it }
+    }
+
+    /** 404 da API para a viagem de que a conta saiu. Chamar com a trava. */
+    private fun exigirAcesso(cicloId: Long?) {
+        if (cicloId != null && cicloId in semAcesso) throw naoEncontrado()
+    }
+
+    /** O 403 do servidor quando o convidado pede o que só o dono faz. Chamar com a trava. */
+    private fun exigirDono(cicloId: Long) {
+        exigirAcesso(cicloId)
+        if (_ciclos.firstOrNull { it.id == cicloId }?.papel == "convidado") throw soODono()
+    }
+
+    private fun cicloDoDia(diaId: Long): Long? = _dias.firstOrNull { it.id == diaId }?.cicloId
+
+    private fun cicloDoGasto(gastoId: Long): Long? = _gastos.firstOrNull { it.id == gastoId }?.let { cicloDoDia(it.diaId) }
+
+    /** O que o `getCiclo` devolve (sem os dias: o repositório os lê pelo `getDias`). */
+    override suspend fun getCiclo(cicloId: Long): CicloResponse {
+        entrar(Endpoint.GET_CICLO)
+        return synchronized(trava) {
+            exigirAcesso(cicloId)
+            respostaCiclo(_ciclos.firstOrNull { it.id == cicloId } ?: throw naoEncontrado())
+        }
+    }
+
+    /** A viagem está fora do alcance da conta (para a `ListasDoServidorFalso`). */
+    fun semAcessoA(cicloId: Long): Boolean = synchronized(trava) { cicloId in semAcesso }
+
+    // endregion
+
     /** O `postDiasLote` processa o dia com este `client_id` mas não o devolve na resposta. */
     fun omitirDaResposta(clientId: String) {
         synchronized(trava) { omitidosDaResposta += clientId }
@@ -220,6 +303,7 @@ class FakeSyncApi : SyncApi {
         return CicloResponse(
             id = c.id, clientId = c.clientId, valorTotal = c.valorTotal, gastoTotal = gastoTotal,
             periodo = c.periodo, diaria = c.diaria, titulo = c.titulo, moeda = c.moeda,
+            papel = c.papel, membros = c.membros,
         )
     }
 
@@ -231,6 +315,7 @@ class FakeSyncApi : SyncApi {
         comprovanteUrl = comprovantes[g.id],
         moedaOriginal = g.moedaOriginal, valorOriginal = g.valorOriginal, cotacao = g.cotacao,
         pagoPor = g.pagoPor,
+        lancadoPor = g.lancadoPor,
     )
 
     /** Cria o dia se não existe um com o mesmo `client_id` na viagem. Chamar com a trava. */
@@ -272,6 +357,7 @@ class FakeSyncApi : SyncApi {
     override suspend fun putCiclo(cicloId: Long, pedido: CicloUpdateRequest): CicloResponse {
         entrar(Endpoint.PUT_CICLO)
         return synchronized(trava) {
+            exigirDono(cicloId)
             val i = _ciclos.indexOfFirst { it.id == cicloId }
             if (i < 0) throw naoEncontrado()
             _ciclos[i] = _ciclos[i].copy(
@@ -285,6 +371,7 @@ class FakeSyncApi : SyncApi {
     override suspend fun deleteCiclo(cicloId: Long) {
         entrar(Endpoint.DELETE_CICLO)
         synchronized(trava) {
+            exigirDono(cicloId)
             if (_ciclos.none { it.id == cicloId }) throw naoEncontrado()
             removerDias(_dias.filter { it.cicloId == cicloId }.map { it.id }.toSet())
             _ciclos.removeAll { it.id == cicloId }
@@ -299,6 +386,7 @@ class FakeSyncApi : SyncApi {
         synchronized(trava) { _lotesDias.add(dias) }
         entrar(Endpoint.POST_DIAS_LOTE)
         val resposta = synchronized(trava) {
+            exigirDono(cicloId)
             val ciclo = _ciclos.firstOrNull { it.id == cicloId } ?: throw naoEncontrado()
             val normal = dias.map { respostaDia(criarOuAcharDia(it, ciclo)) }.filter { it.clientId !in omitidosDaResposta }
             val reescrita = reescreverRespostaDosDias
@@ -310,6 +398,7 @@ class FakeSyncApi : SyncApi {
     override suspend fun deleteDia(diaId: Long) {
         entrar(Endpoint.DELETE_DIA)
         synchronized(trava) {
+            cicloDoDia(diaId)?.let { exigirDono(it) }
             if (_dias.none { it.id == diaId }) throw naoEncontrado()
             removerDias(setOf(diaId))
         }
@@ -323,6 +412,7 @@ class FakeSyncApi : SyncApi {
         synchronized(trava) { _pedidosGasto += PedidoDeGasto.Criar(pedido) }
         entrar(Endpoint.POST_GASTO)
         val resposta = synchronized(trava) {
+            exigirAcesso(cicloDoDia(pedido.diaId))
             if (_dias.none { it.id == pedido.diaId }) throw naoEncontrado()
             val existente = pedido.clientId?.let { clientId ->
                 _gastos.firstOrNull { it.diaId == pedido.diaId && it.clientId == clientId }
@@ -332,7 +422,7 @@ class FakeSyncApi : SyncApi {
             } else {
                 val gasto = GastoRemoto(
                     novoId(), pedido.clientId, pedido.diaId, pedido.titulo, pedido.valor, pedido.categoria,
-                    pedido.moedaOriginal, pedido.valorOriginal, pedido.cotacao, pedido.pagoPor,
+                    pedido.moedaOriginal, pedido.valorOriginal, pedido.cotacao, pedido.pagoPor, lancadoPor = contaQueLanca,
                 )
                 _gastos += gasto
                 respostaGasto(gasto)
@@ -347,6 +437,7 @@ class FakeSyncApi : SyncApi {
         // O servidor só troca a marca com a chave no corpo (com valor ou `null`).
         val chavePagoPor = corpoDoPut(pedido)["pago_por"]
         return synchronized(trava) {
+            exigirAcesso(cicloDoGasto(gastoId))
             val i = _gastos.indexOfFirst { it.id == gastoId }
             if (i < 0) throw naoEncontrado()
             if (pedido.diaId != null && _dias.none { it.id == pedido.diaId }) throw naoEncontrado()
@@ -372,6 +463,7 @@ class FakeSyncApi : SyncApi {
     override suspend fun deleteGasto(gastoId: Long) {
         entrar(Endpoint.DELETE_GASTO)
         synchronized(trava) {
+            exigirAcesso(cicloDoGasto(gastoId))
             if (_gastos.none { it.id == gastoId }) throw naoEncontrado()
             _gastos.removeAll { it.id == gastoId }
             comprovantes.remove(gastoId)
@@ -419,6 +511,9 @@ class FakeSyncApi : SyncApi {
 
         /** 403 de viagem nova sem assinatura. */
         fun semAssinatura() = APIError.ServerError(APIError.CODIGO_ASSINATURA_NECESSARIA, "-", 403)
+
+        /** 403 do convidado que pede o que só o dono faz (a `SO_O_DONO` do servidor). */
+        fun soODono() = APIError.ServerError("Só quem criou a viagem pode fazer isso", "req-teste", 403)
 
         /** O erro de quando a resposta "se perde" ([perderResposta]). */
         fun respostaPerdida() = SocketTimeoutException("timeout")

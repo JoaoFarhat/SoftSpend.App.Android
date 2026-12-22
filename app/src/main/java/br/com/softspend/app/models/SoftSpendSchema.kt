@@ -40,7 +40,7 @@ abstract class SoftSpendDatabase : RoomDatabase() {
     abstract fun gastoDao(): GastoDao
 
     companion object {
-        const val VERSAO = 5
+        const val VERSAO = 6
 
         /** As migrações escritas à mão, da mais velha para a mais nova. */
         val MIGRACOES: Array<Migration> = arrayOf(
@@ -48,8 +48,42 @@ abstract class SoftSpendDatabase : RoomDatabase() {
             MigracaoDiaEmTexto,
             MigracaoIndiceCriadoEmGasto,
             MigracaoQuemPagou,
+            MigracaoViagemCompartilhada,
         )
     }
+}
+
+/**
+ * Versão 5 → 6 (viagem compartilhada, docs/viagem-compartilhada-android.md §2):
+ * só colunas novas, sem refazer tabela —
+ * - `ciclo.papel` (TEXT, padrão `'dono'`): toda viagem que já está no
+ *   aparelho foi criada por quem a vê;
+ * - `ciclo.membros` (TEXT com JSON, padrão `'[]'`);
+ * - `gasto.lancadoPor` (TEXT anulável).
+ *
+ * Nenhuma outra coluna muda: nada pendente se perde e nada já enviado volta a
+ * pendente. A coluna que já existir não é criada de novo (rodar duas vezes
+ * não quebra).
+ */
+object MigracaoViagemCompartilhada : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        val doCiclo = colunas(db, "ciclo")
+        if ("papel" !in doCiclo) {
+            db.execSQL("ALTER TABLE `ciclo` ADD COLUMN `papel` TEXT NOT NULL DEFAULT '${PapelNaViagem.DONO}'")
+        }
+        if ("membros" !in doCiclo) {
+            db.execSQL("ALTER TABLE `ciclo` ADD COLUMN `membros` TEXT NOT NULL DEFAULT '${MembrosNoBanco.VAZIO}'")
+        }
+        if ("lancadoPor" !in colunas(db, "gasto")) {
+            db.execSQL("ALTER TABLE `gasto` ADD COLUMN `lancadoPor` TEXT")
+        }
+    }
+
+    private fun colunas(db: SupportSQLiteDatabase, tabela: String): Set<String> =
+        db.query("PRAGMA table_info(`$tabela`)").use { cursor ->
+            val nome = cursor.getColumnIndexOrThrow("name")
+            buildSet { while (cursor.moveToNext()) add(cursor.getString(nome)) }
+        }
 }
 
 /**
@@ -210,6 +244,11 @@ class Conversores {
     @TypeConverter fun deComprovante(valor: ComprovanteCifrado?): ByteArray? = valor?.bytes
 
     @TypeConverter fun paraComprovante(valor: ByteArray?): ComprovanteCifrado? = valor?.let(::ComprovanteCifrado)
+
+    /** `ciclo.membros` (versão 6): JSON em TEXT; ilegível vira lista vazia ([MembrosNoBanco]). */
+    @TypeConverter fun deMembros(valor: List<MembroDaViagem>): String = MembrosNoBanco.paraTexto(valor)
+
+    @TypeConverter fun paraMembros(valor: String?): List<MembroDaViagem> = MembrosNoBanco.deTexto(valor)
 }
 
 /**

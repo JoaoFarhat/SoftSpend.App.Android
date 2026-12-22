@@ -135,6 +135,8 @@ data class GastosDiaResponse(
     @Serializable(with = DecimalOuNuloDaAPI::class) val cotacao: BigDecimal? = null,
     /** Quem pagou, cru: ausente, `null` ou de outro tipo vira `null`; texto desconhecido fica (o gasto lê como "não informado"). */
     @SerialName(CHAVE_PAGO_POR) @Serializable(with = TextoOuNuloDaAPI::class) val pagoPor: String? = null,
+    /** Id da conta que lançou (viagem compartilhada); ausente, `null` ou de outro tipo vira `null` (= do dono). */
+    @SerialName("lancado_por") @Serializable(with = TextoOuNuloDaAPI::class) val lancadoPor: String? = null,
 )
 
 /**
@@ -186,6 +188,14 @@ fun GastosDia.copiarMoeda(de: GastosDiaResponse): GastosDia =
  * local — quem chama confere antes.
  */
 fun GastosDia.copiarPagoPor(de: GastosDiaResponse): GastosDia = copy(pagoPor = de.pagoPor, pagoPorMexido = false)
+
+/**
+ * Quem lançou, do servidor (só leitura: nunca sobe, então vale gravar sempre,
+ * mesmo no gasto com alteração local). Resposta sem o campo não apaga o que
+ * o aparelho já sabe.
+ */
+fun GastosDia.copiarLancadoPor(de: GastosDiaResponse): GastosDia =
+    if (de.lancadoPor == null) this else copy(lancadoPor = de.lancadoPor)
 
 /**
  * `copiarOpenFinance(de:)` do iOS aplicado à resposta do servidor (o

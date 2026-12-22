@@ -93,6 +93,8 @@ fun TodosGastosView(
     aoVoltar: () -> Unit = {},
     leituraFalhouExterna: Boolean = false,
     aoTentarDeNovo: () -> Unit = { vm.tentarLerDeNovo() },
+    /** Bloco antes da busca (o "Quem está na viagem" do Detalhe da viagem compartilhada). */
+    cabecalho: (@Composable () -> Unit)? = null,
     acoes: @Composable RowScope.() -> Unit = {},
 ) {
     val estado by vm.estado.collectAsState()
@@ -125,6 +127,9 @@ fun TodosGastosView(
                     }
                 }
             } else {
+                if (cabecalho != null) {
+                    item(key = "cabecalho") { cabecalho() }
+                }
                 item(key = "busca") {
                     CampoBusca(
                         texto = estado.busca,

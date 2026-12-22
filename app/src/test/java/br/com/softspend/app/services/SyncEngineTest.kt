@@ -898,6 +898,44 @@ class SyncEngineTest {
     }
 
     /**
+     * Quem pagou e viagem compartilhada juntas: o `lancado_por` da resposta é
+     * gravado com a marca enviada, sem marca e com a marca posta durante o envio.
+     */
+    @Test fun quemLancouEGravadoComESemMarcaDeQuemPagou() = runTest {
+        api.contaQueLanca = "u-ana"
+        val g = criarGastoComMarca(MarcaQuemPagou.NaoMexeu)
+
+        // Marcou durante o POST: fica pendente, já com quem lançou.
+        val post = api.segurar(POST_GASTO)
+        val tarefa = with(cenario) { iniciarSync(forcar = true) }
+        post.aguardarChegada()
+        editarTitulo(g, "Almoço", MarcaQuemPagou.Marcar(QuemPagou.PROPRIO))
+        val put = api.segurar(PUT_GASTO)
+        post.liberar()
+        assertTrue("a marca posta durante o POST não foi enviada", put.chegouAntes(tarefa))
+        val meio = checkNotNull(cenario.gasto(g.gastoId))
+        assertEquals("u-ana", meio.lancadoPor)
+        assertTrue(meio.pagoPorMexido)
+
+        // PUT com a marca e, depois, PUT sem ela.
+        put.liberar()
+        assertEquals(0, tarefa.await())
+        val comMarca = checkNotNull(cenario.gasto(g.gastoId))
+        assertEquals("u-ana", comMarca.lancadoPor)
+        assertEquals(QuemPagou.PROPRIO, comMarca.quemPagou)
+        assertFalse(comMarca.pagoPorMexido)
+
+        // Um gasto que o aparelho ainda não sabe de quem é aprende no PUT sem marca.
+        cenario.banco.gastoDao().atualizar(comMarca.copy(lancadoPor = null), cenario.userId)
+        editarTitulo(g, "Almoço e café")
+        assertEquals(0, cenario.sync(forcar = true))
+        val semMarca = checkNotNull(cenario.gasto(g.gastoId))
+        assertEquals("u-ana", semMarca.lancadoPor)
+        assertEquals(QuemPagou.PROPRIO, semMarca.quemPagou)
+        assertEquals(SyncStatus.SYNCED, semMarca.syncStatus)
+    }
+
+    /**
      * A resposta do 1º POST se perdeu e a pessoa trocou a marca antes do
      * reenvio: o POST repetido devolve o gasto com a marca antiga (o servidor
      * não troca), e a nova sobe por PUT na mesma rodada.

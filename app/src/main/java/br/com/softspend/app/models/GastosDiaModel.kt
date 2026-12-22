@@ -88,6 +88,9 @@ data class GastosDia(
 
     val pagoPor: String? = null,
     @ColumnInfo(defaultValue = "0") val pagoPorMexido: Boolean = false,
+
+    /** Id da conta que lançou (viagem compartilhada, só leitura); `null` = do dono ou ainda não enviado. */
+    val lancadoPor: String? = null,
 ) {
     /** Cria com a categoria do enum (o caso de sempre). */
     @Ignore

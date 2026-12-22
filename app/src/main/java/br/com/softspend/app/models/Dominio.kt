@@ -37,7 +37,14 @@ data class Viagem(
     val dias: List<Dia>,
     /** A moeda que vem marcada ao lançar um gasto (ISO 4217; total e diária seguem em reais). */
     val moeda: String = CicloSoftex.MOEDA_PADRAO,
-)
+    /** Viagem compartilhada: o papel de quem está logado ("dono" ou "convidado"). */
+    val papel: String = PapelNaViagem.DONO,
+    /** Quem participa (dono primeiro); vazia na viagem nunca compartilhada. */
+    val membros: List<MembroDaViagem> = emptyList(),
+) {
+    /** Entrou por convite: não edita nem apaga a viagem, nem muda as datas. */
+    val ehConvidado: Boolean get() = papel == PapelNaViagem.CONVIDADO
+}
 
 /** Um dia da viagem com os gastos vivos. */
 data class Dia(
@@ -73,6 +80,8 @@ data class Gasto(
     val moedaOriginal: String? = null,
     val valorOriginal: BigDecimal? = null,
     val cotacao: BigDecimal? = null,
+    /** Id da conta que lançou (viagem compartilhada); `null` = do dono ou ainda não enviado. */
+    val lancadoPor: String? = null,
 ) {
     /** "€ 12,50 a 6,21" do gasto em outra moeda; `null` no gasto em reais. */
     val textoConversao: String?

@@ -28,8 +28,19 @@ sealed interface ClasseDoErro {
     data object NaoEncontrado : ClasseDoErro
 
     /**
-     * Todo o resto: rede, 5xx, `429 daily_ai_limit`, 403 outro, 404 sem
-     * `request_id` (rota inexistente: não prova que o item sumiu).
+     * `403` que não é `subscription_required`: a conta é convidada e o pedido
+     * é só do dono (editar ou apagar a viagem, criar ou apagar dia). Não é
+     * falha nem backoff: repetir daria o mesmo 403. O motor desfaz a alteração
+     * local (relendo a viagem) e a tela diz [MENSAGEM].
+     */
+    data object SemPermissao : ClasseDoErro {
+        /** A frase da tela (a `SO_O_DONO` do servidor, com ponto final). */
+        const val MENSAGEM = "Só quem criou a viagem pode fazer isso."
+    }
+
+    /**
+     * Todo o resto: rede, 5xx, `429 daily_ai_limit`, 404 sem `request_id`
+     * (rota inexistente: não prova que o item sumiu).
      */
     data class Falha(val mensagem: String) : ClasseDoErro
 }
@@ -71,6 +82,7 @@ object PoliticaDeReenvio {
             if (erro is APIError.ServerError) {
                 if (erro.statusCode == 429 && !erro.limiteDiarioIA) return ClasseDoErro.LimitePorMinuto
                 if (erro.statusCode == 404 && erro.requestId != "-") return ClasseDoErro.NaoEncontrado
+                if (erro.statusCode == 403) return ClasseDoErro.SemPermissao
             }
         }
         return ClasseDoErro.Falha(mensagem(erro))
