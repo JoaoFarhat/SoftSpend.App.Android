@@ -20,10 +20,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -87,6 +85,8 @@ fun RedefinirSenhaView(
                 verticalArrangement = Arrangement.spacedBy(Espaco.g),
                 modifier = Modifier.larguraLegivel(),
             ) {
+                AnunciarErroDeEntrada(texto = vm.erro, tentativa = vm.tentativasComErro)
+
                 when (vm.etapa) {
                     RedefinirSenhaViewModel.Etapa.EMAIL -> EtapaEmail(vm, escopo)
                     RedefinirSenhaViewModel.Etapa.CODIGO -> EtapaCodigo(vm, escopo)
@@ -113,12 +113,7 @@ private fun Titulo(texto: String) {
 @Composable
 private fun ErroAtual(vm: RedefinirSenhaViewModel) {
     vm.erro?.let { erro ->
-        Text(
-            text = erro,
-            fontSize = 13.sp,
-            color = coresTema.estouro,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        )
+        Text(text = erro, fontSize = 13.sp, color = coresTema.estouro)
     }
 }
 
