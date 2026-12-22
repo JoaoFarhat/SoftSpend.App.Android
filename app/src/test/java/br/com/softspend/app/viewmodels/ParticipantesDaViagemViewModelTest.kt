@@ -116,11 +116,11 @@ class ParticipantesDaViagemViewModelTest {
         assertTrue(estado.podeConvidar)
     }
 
-    @Test fun listaComSoODonoMostraODonoEAExplicacao() {
+    @Test fun viagemNuncaCompartilhadaComSoODonoNaoMostraExplicacao() {
         val vm = abrir(viagem(PapelNaViagem.DONO, listOf(dono)), meuId = dono.id)
         val estado = vm.estado.value
-        assertEquals(listOf(dono), estado.participantes)
-        assertEquals("Só você está nesta viagem.", estado.avisoSozinho)
+        assertTrue(estado.participantes.isEmpty())
+        assertNull(estado.avisoSozinho)
         assertFalse(estado.podeRemover(dono))
         assertFalse(estado.podeSair)
         assertTrue(estado.podeEditar)

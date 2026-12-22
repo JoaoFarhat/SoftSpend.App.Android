@@ -51,6 +51,8 @@ data class EstadoDetalheViagem(
     val confirmandoSair: Boolean = false,
     /** "Remover" ou "Sair" esperando o servidor. */
     val mexendoNosMembros: Boolean = false,
+    /** O último convidado foi removido nesta sessão da tela. */
+    val ficouSozinho: Boolean = false,
     /** "Sair" recusado porque há gasto não enviado: o aviso (e, se houver, o gasto a abrir). */
     val saidaBloqueada: SaidaBloqueada? = null,
 ) {
@@ -69,23 +71,26 @@ data class EstadoDetalheViagem(
 
     /**
      * "Quem está na viagem": com convidados, todos em ordem. Quando o último
-     * convidado sai, o servidor devolve só o dono: ele fica na lista com o
+     * convidado é removido nesta sessão, o dono fica na lista com o
      * [avisoSozinho], em vez de a seção sumir ou ficar sem explicação.
      */
     val participantes: List<MembroDaViagem>
         get() = when {
             viagem?.ehCompartilhada == true -> membrosEmOrdem(viagem.membros)
-            sozinhoNaViagem -> viagem?.membros.orEmpty()
+            mostrarSozinho -> viagem?.membros.orEmpty()
             else -> emptyList()
         }
 
-    /** O servidor devolveu só o dono da viagem do dono: a viagem voltou a ser só dele. */
-    private val sozinhoNaViagem: Boolean
-        get() = ehDono && viagem?.membros?.singleOrNull()?.papel == PapelNaViagem.DONO
+    /**
+     * A releitura tem só o dono depois da remoção feita nesta sessão. Sem
+     * [ficouSozinho], `[dono]` é só uma viagem própria nunca compartilhada.
+     */
+    private val mostrarSozinho: Boolean
+        get() = ficouSozinho && ehDono && viagem?.membros?.singleOrNull()?.papel == PapelNaViagem.DONO
 
-    /** A explicação da lista que voltou a ter só o dono. */
+    /** A explicação da lista que acabou de ficar só com o dono. */
     val avisoSozinho: String?
-        get() = if (sozinhoNaViagem) SO_VOCE_NA_VIAGEM else null
+        get() = if (mostrarSozinho) SO_VOCE_NA_VIAGEM else null
 
     /** O dono tira convidados; nunca a si mesmo. */
     fun podeRemover(membro: MembroDaViagem): Boolean =
@@ -268,10 +273,15 @@ class DetalheViagemViewModel(
         val servico = participantes
         _estado.update { it.copy(confirmandoRemover = null) }
         if (backendId == null || servico == null || !estado.acoesDeMembrosLigadas) return
+        val eraUltimoConvidado = estado.viagem?.membros.orEmpty().count { it.papel == PapelNaViagem.CONVIDADO } == 1
         _estado.update { it.copy(mexendoNosMembros = true) }
         viewModelScope.launch {
             try {
                 servico.removerParticipante(id, backendId, membro.id)
+                if (eraUltimoConvidado) {
+                    // O servidor manda `[dono]` até em viagem nunca compartilhada; a frase é só desta remoção.
+                    _estado.update { it.copy(ficouSozinho = true) }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

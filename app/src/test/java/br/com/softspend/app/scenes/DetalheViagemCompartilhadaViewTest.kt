@@ -217,12 +217,10 @@ class DetalheViagemCompartilhadaViewTest {
         assertTrue(existe("Editar viagem"))
     }
 
-    @Test fun listaComSoODonoMostraAExplicacao() {
+    @Test fun viagemNuncaCompartilhadaComSoODonoNaoMostraCabecalho() {
         desenhar(PapelNaViagem.DONO, listOf(dono), meuId = dono.id)
-        regra.onNodeWithText("Quem está na viagem").assertIsDisplayed()
-        regra.onNodeWithText("ana").assertIsDisplayed()
-        regra.onNodeWithText("Só você está nesta viagem.").assertIsDisplayed()
-        assertTrue(regra.onAllNodes(hasContentDescription("Remover ana")).fetchSemanticsNodes().isEmpty())
+        assertTrue(!existe("Quem está na viagem"))
+        assertTrue(!existe("Só você está nesta viagem."))
         assertTrue(!existe("Sair da viagem"))
         abrirMenu()
         assertTrue(existe("Editar viagem"))

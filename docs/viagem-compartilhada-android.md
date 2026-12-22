@@ -116,8 +116,9 @@ O Detalhe da viagem relê ao abrir e a cada volta do app ao primeiro plano (`Pri
 - **Quem está na viagem** (Detalhe da viagem, antes da busca; `QuemEstaNaViagem` em `ViagensView.kt`): com
   convidado, dono primeiro e depois os convidados pela data de entrada (`membrosEmOrdem`); cada linha mostra o nome
   de usuário e "Dono"/"Convidado". O e-mail nunca chega ao aparelho (`MembroResponse.ler` só lê `id`, `username`,
-  `papel`, `entrou_em`). Quando o dono remove o último convidado, o servidor volta a devolver só o dono: a lista o
-  mantém e mostra "Só você está nesta viagem.", em vez de sumir ou ficar sem explicação.
+  `papel`, `entrou_em`). O servidor devolve só o dono inclusive numa viagem nunca compartilhada; por isso a
+  explicação "Só você está nesta viagem." aparece só quando a remoção do último convidado aconteceu nesta sessão da
+  tela. Nesse caso a lista mantém o dono e mostra a frase, em vez de sumir ou ficar sem explicação.
 - **Dono:** "Remover" em cada convidado → "Remover NOME da viagem?" / "Os gastos que a pessoa lançou ficam nela." →
   `DELETE .../participantes/{id}` e releitura da viagem (`ConvitesDaViagem.removerParticipante`). Nunca vê "Sair".
 - **Convidado:** o menu perde "Editar viagem" e "Excluir viagem" (e, com eles, criar e apagar dias); o Início perde
