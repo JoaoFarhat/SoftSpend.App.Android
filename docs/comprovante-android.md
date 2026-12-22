@@ -220,9 +220,13 @@ Mesmas regras do `CiclosViewModel` do iOS (`createNewGasto(comprovante:)`, `anex
 - `removerComprovante(gastoId)` ("Remover comprovante" e "Descartar nota"): ponteiro `null`, `comprovanteParaRemover = true`,
   `pending`, apaga o arquivo depois, e pede `sync`. O `DELETE` do servidor com 404 (com `request_id`) conta como removido
   (ramo 2 do §6).
-- `FalhaComprovante`: na **edição**, o gasto é salvo e, se anexar ou remover a nota falhar, lança `FalhaComprovante`; a tela
-  mostra "O gasto foi salvo, mas o comprovante não. Tente anexar de novo." Na **criação**, a nota falha junto: nenhum gasto é
-  salvo sem a nota que a pessoa anexou (como o iOS).
+- `GastoApagado`: editar o gasto, anexar ou remover a nota quando o gasto não existe mais ou tem `deletadoEm` lança
+  `GastoApagado` antes de gravar (o arquivo novo da nota é apagado como em qualquer erro); editar para um dia com
+  `deletadoEm` também lança. A frase é "Este gasto foi apagado. A edição não foi salva." e nunca vira `FalhaComprovante`.
+  Apagar o gasto duas vezes segue calado (não é erro).
+- `FalhaComprovante`: na **edição**, o gasto é salvo e, se anexar ou remover a nota falhar por outro motivo, lança
+  `FalhaComprovante`; a tela mostra "O gasto foi salvo, mas o comprovante não. Tente anexar de novo." Na **criação**, a nota
+  falha junto: nenhum gasto é salvo sem a nota que a pessoa anexou (como o iOS).
 - **Deduplicação (T6, `GastoDuplicadoTests`):** `absorverDuplicatasDeGasto` herda a nota do registro descartado **copiando o
   arquivo cifrado para um ponteiro novo** (nunca compartilhando o ponteiro: apagar um não pode quebrar o outro), com o
   mime; com remoção pendente não herda; o que tem nota local ainda não enviada fica.
@@ -355,8 +359,8 @@ escura**; as outras voltam ao tema do app.
   anexado" ou "Novo gasto", nessa ordem. Anunciado ao TalkBack como região ao vivo (educada).
 - **Anexar pelo Confirmar:** gasto novo (pelo "+") **lê** a foto anexada (consentimento perguntado antes, em folha, se ainda
   não houve); **edição não lê** (a leitura trocaria o que já foi salvo). "Sem foto" ali não faz nada.
-- **Salvar:** como na fase 4, mais a nota (§5.5). `FalhaAoProteger` e `FalhaComprovante` mostram as frases da §3 e §5.5 no
-  `aviso`, com o formulário aberto.
+- **Salvar:** como na fase 4, mais a nota (§5.5). `FalhaAoProteger`, `GastoApagado` e `FalhaComprovante` mostram as frases
+  da §3 e §5.5 no `aviso`, com o formulário aberto.
 - A leitura é uma corrotina do ViewModel: **cancelada** ao salvar, ao "Refazer foto" e ao sair. A leitura do servidor que
   chega depois de a pessoa editar o campo não o sobrescreve (`camposEditados`).
 
@@ -377,8 +381,10 @@ Volta o bloco da foto, **no topo**, antes do nome (o `telas-android.md` §7.6 j�
   confirmação **"Descartar a nota?"** com **"A nota guardada não abre neste aparelho e sai do gasto. Não tem desfazer."**;
   linha "Comprovante" mostra "não abre" em `estouro`. **`Indisponivel`** mostra "A nota não está disponível agora. Tente de
   novo em instantes." **sem** "Descartar".
-- Falha ao anexar ou descartar: diálogo "Não deu certo" com "Não foi possível descartar a nota. Tente novamente." (descartar)
-  ou a frase do arquivo (anexar: "Não foi possível ler o arquivo escolhido." etc.).
+- Falha ao anexar, remover ou descartar: diálogo "Não deu certo" com "Este gasto foi apagado. A edição não foi salva."
+  quando o gasto já foi apagado; senão "Não foi possível remover o comprovante. Tente novamente." (remover), "Não foi
+  possível descartar a nota. Tente novamente." (descartar) ou a frase do arquivo/de anexar ("Não foi possível ler o arquivo
+  escolhido.", "Não foi possível anexar o comprovante. Tente novamente." etc.).
 - Anexar pelo Detalhe **não lê** por IA (é o `anexar` do iOS: só codifica e guarda). "Editar" abre `lancar/{cicloId}/{gastoId}`.
 
 ### 8.5 Início, Perfil, Todos os gastos
@@ -694,7 +700,8 @@ acrescentar, não cortar.** Os nomes entre parênteses são os `@Test` do iOS (n
 - sem espaço **e** sem internet recusa criar gasto **com** nota e anexar nota; com espaço ou com internet grava (a matriz inteira);
 - duplicata herda a nota da outra **com o mime** e com um arquivo novo (apagar um não apaga o outro); com remoção pendente não
   herda; o que tem nota local ainda não enviada fica; sem comprovante fica o mais antigo;
-- criar gasto com nota que falha ao proteger: nenhum gasto salvo; editar com nota que falha: gasto salvo e `FalhaComprovante`.
+- criar gasto com nota que falha ao proteger: nenhum gasto salvo; editar com nota que falha: gasto salvo e `FalhaComprovante`;
+  editar/anexar/remover num gasto apagado: `GastoApagado` sem embrulho, sem gravar e sem sobrar arquivo de nota.
 
 ### 12.5 Importar fatura (`ImportarFaturaTests`, 27 casos) e `ArquivoFatura`
 Os 27 casos de `ImportarFaturaTests.swift` com a `FakeFaturaApi` (todos), mais os do `ArquivoFatura` (extensão, vazio, tamanho,

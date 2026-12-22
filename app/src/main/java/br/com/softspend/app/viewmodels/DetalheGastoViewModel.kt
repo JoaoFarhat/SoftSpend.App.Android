@@ -13,6 +13,7 @@ import br.com.softspend.app.models.MensagemDeErro
 import br.com.softspend.app.models.ResultadoComprovante
 import br.com.softspend.app.models.diasValidos
 import br.com.softspend.app.services.ErroSemEspaco
+import br.com.softspend.app.services.GastoApagado
 import br.com.softspend.app.services.NotaFiscal
 import br.com.softspend.app.services.Repositorio
 import br.com.softspend.app.services.RelogioDoDia
@@ -341,6 +342,8 @@ class DetalheGastoViewModel(
         } catch (e: ErroSemEspaco) {
             // O ErroSemEspaco já traz a frase exata do motivo (o `localizedDescription` do iOS).
             e.message.orEmpty()
+        } catch (e: GastoApagado) {
+            GastoApagado.MENSAGEM
         } catch (e: Exception) {
             ERRO_AO_ANEXAR
         }
@@ -387,6 +390,8 @@ class DetalheGastoViewModel(
                 null
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: GastoApagado) {
+                MensagemDeErro(titulo = "Não deu certo", mensagem = GastoApagado.MENSAGEM)
             } catch (e: Exception) {
                 MensagemDeErro(titulo = "Não deu certo", mensagem = frase)
             }

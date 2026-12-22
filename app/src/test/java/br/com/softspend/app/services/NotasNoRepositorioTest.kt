@@ -156,14 +156,52 @@ class NotasNoRepositorioTest {
         assertEquals(emptyList<File>(), c.arquivosDeNota())
     }
 
-    /** A linha não foi gravada (dia que não existe): o arquivo cifrado não fica sem dono. */
+    /** Editar com nota um gasto apagado: nada é salvo e o erro não vira `FalhaComprovante`. */
+    @Test fun editarComNotaEmGastoApagadoLancaGastoApagadoSemSalvarNemDeixarArquivo() = runTest {
+        val gasto = c.subirGastoSemNota()
+        c.s.editarGasto(gasto.id) { it.copy(deletadoEm = c.s.agora) }
+        val antes = c.gasto()
+        val totalAntes = c.s.ciclo().gastoTotal
+        val envios = c.envios
+
+        val erro = esperarErro(GastoApagado::class.java) {
+            c.repo.editarGastoComComprovante(
+                gasto.id, gasto.diaId, "Jantar", BigDecimal("40"), Categoria.ALIMENTACAO,
+                anexar = ComprovanteParaGravar(foto), remover = false,
+            )
+        }
+
+        assertEquals(GastoApagado.MENSAGEM, erro.message)
+        assertEquals(antes, c.gasto())
+        assertEquals(totalAntes, c.s.ciclo().gastoTotal)
+        assertEquals(emptyList<File>(), c.arquivosDeNota())
+        assertEquals(envios, c.envios)
+    }
+
+    /** O gasto some depois de a edição gravar e antes do anexo: o erro atravessa sem embrulho. */
+    @Test fun gastoApagadoEntreAEdicaoEOAnexoNaoViraFalhaComprovante() = runTest {
+        val fake = FakeRepositorioViagens()
+        fake.erroAoAnexar = GastoApagado()
+
+        val erro = esperarErro(GastoApagado::class.java) {
+            fake.editarGastoComComprovante(
+                UUID.randomUUID(), UUID.randomUUID(), "Jantar", BigDecimal("40"), Categoria.ALIMENTACAO,
+                anexar = ComprovanteParaGravar(foto), remover = false,
+            )
+        }
+
+        assertEquals(GastoApagado.MENSAGEM, erro.message)
+        assertEquals(1, fake.gastosGravados.size)
+    }
+
+    /** A linha não foi gravada (dia que não existe) ou o gasto sumiu: o arquivo cifrado não fica sem dono. */
     @Test fun falhaAoGravarALinhaApagaOArquivo() = runTest {
         diaVivo()
 
         esperarErro(APIError.ServerError::class.java) {
             c.repo.criarGasto(UUID.randomUUID(), "X", BigDecimal("1"), Categoria.OUTROS, ComprovanteParaGravar(foto))
         }
-        esperarErro(APIError.ServerError::class.java) { c.repo.anexarComprovante(UUID.randomUUID(), foto, "image/jpeg") }
+        esperarErro(GastoApagado::class.java) { c.repo.anexarComprovante(UUID.randomUUID(), foto, "image/jpeg") }
 
         assertEquals(emptyList<File>(), c.arquivosDeNota())
     }
@@ -205,10 +243,42 @@ class NotasNoRepositorioTest {
         val gasto = c.subirGastoSemNota()
         c.repo.anexarComprovante(gasto.id, foto, "image/jpeg")
 
-        esperarErro(APIError.ServerError::class.java) { c.repo.removerComprovante(UUID.randomUUID()) }
+        esperarErro(GastoApagado::class.java) { c.repo.removerComprovante(UUID.randomUUID()) }
 
         assertEquals(1, c.arquivosDeNota().size)
         assertArrayEquals(foto, abrir(c.gasto()))
+    }
+
+    /** Anexar num gasto apagado não grava `PENDING` nele nem deixa o arquivo novo. */
+    @Test fun anexarEmGastoApagadoLancaGastoApagadoSemDeixarArquivo() = runTest {
+        val gasto = c.subirGastoSemNota()
+        c.s.editarGasto(gasto.id) { it.copy(deletadoEm = c.s.agora) }
+        val antes = c.gasto()
+        val envios = c.envios
+
+        val erro = esperarErro(GastoApagado::class.java) { c.repo.anexarComprovante(gasto.id, foto, "image/jpeg") }
+
+        assertEquals(GastoApagado.MENSAGEM, erro.message)
+        assertEquals(antes, c.gasto())
+        assertEquals(emptyList<File>(), c.arquivosDeNota())
+        assertEquals(envios, c.envios)
+    }
+
+    /** Remover a nota de um gasto apagado também não muda a linha nem o arquivo. */
+    @Test fun removerEmGastoApagadoLancaGastoApagadoSemMudarNada() = runTest {
+        val gasto = c.subirGastoSemNota()
+        c.repo.anexarComprovante(gasto.id, foto, "image/jpeg")
+        c.s.editarGasto(gasto.id) { it.copy(deletadoEm = c.s.agora) }
+        val antes = c.gasto()
+        val envios = c.envios
+
+        val erro = esperarErro(GastoApagado::class.java) { c.repo.removerComprovante(gasto.id) }
+
+        assertEquals(GastoApagado.MENSAGEM, erro.message)
+        assertEquals(antes, c.gasto())
+        assertArrayEquals(foto, abrir(c.gasto()))
+        assertEquals(1, c.arquivosDeNota().size)
+        assertEquals(envios, c.envios)
     }
 
     // endregion

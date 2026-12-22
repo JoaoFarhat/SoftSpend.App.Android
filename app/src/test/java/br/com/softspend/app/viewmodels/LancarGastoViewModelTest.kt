@@ -13,6 +13,7 @@ import br.com.softspend.app.network.CotacaoSugerida
 import br.com.softspend.app.services.BancadaDeAvisos
 import br.com.softspend.app.services.ErroSemEspaco
 import br.com.softspend.app.services.FakeRepositorioViagens
+import br.com.softspend.app.services.GastoApagado
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.Repositorio
 import br.com.softspend.app.services.gastoDeTeste
@@ -393,6 +394,23 @@ class LancarGastoViewModelTest {
         repo.viagens.value = listOf(viagem.copy(dias = viagem.dias.map { it.copy(gastos = emptyList()) }))
         scheduler.advanceUntilIdle()
         assertTrue(vm.estado.value.gastoNaoEncontrado)
+    }
+
+    @Test fun gastoApagadoAoSalvarEdicaoMostraAFraseENaoFecha() {
+        val viagem = viagemComGastoHoje()
+        val gasto = viagem.dias.first { it.data == d(5) }.gastos.single()
+        val vm = editar(viagem, gasto.id)
+        vm.mudarTitulo("Jantar")
+        repo.erroNaProximaEscrita = GastoApagado()
+
+        vm.salvar()
+        scheduler.advanceUntilIdle()
+
+        val e = vm.estado.value
+        assertEquals(GastoApagado.MENSAGEM, e.rascunho.aviso)
+        assertFalse(e.rascunho.salvando)
+        assertFalse(e.concluido)
+        assertTrue(repo.gastosGravados.isEmpty())
     }
 
     @Test fun menuDeDatasTemUmDiaPorData() {

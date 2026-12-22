@@ -12,6 +12,7 @@ import br.com.softspend.app.services.ConsentimentoEmMemoria
 import br.com.softspend.app.services.ErroDeComprovante
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.FalhaComprovante
+import br.com.softspend.app.services.GastoApagado
 import br.com.softspend.app.services.LeituraComprovante
 import br.com.softspend.app.services.NotaFiscal
 import br.com.softspend.app.services.RelogioDoDia
@@ -520,6 +521,22 @@ class LancarComFotoViewModelTest {
         assertFalse(vm.estado.value.concluido)
     }
 
+    @Test fun edicaoComNotaEmGastoApagadoMostraAFraseENaoFecha() {
+        val base = viagem()
+        val dia = base.dias.first { it.data == d(5) }
+        val gasto = gastoDeTeste(titulo = "Almoço", valor = BigDecimal("30"), diaId = dia.id, comComprovante = false)
+        val v = base.copy(dias = base.dias.map { if (it.id == dia.id) it.copy(gastos = listOf(gasto)) else it })
+        val vm = lancar(viagem = v, comFoto = false, gastoId = gasto.id)
+        vm.anexarPeloConfirmar(ResultadoComprovante.Foto(foto()))
+        repo.erroAoAnexar = GastoApagado()
+
+        vm.salvar()
+        scheduler.advanceUntilIdle()
+
+        assertEquals(GastoApagado.MENSAGEM, vm.estado.value.rascunho.aviso)
+        assertFalse(vm.estado.value.concluido)
+    }
+
     @Test fun removerANotaSalvaNaEdicaoPedeARemocao() {
         val base = viagem()
         val dia = base.dias.first { it.data == d(5) }
@@ -593,6 +610,7 @@ class LancarComFotoViewModelTest {
     }
 
     @Test fun fraseDeCadaFalhaAoSalvar() {
+        assertEquals(GastoApagado.MENSAGEM, LancarGastoViewModel.fraseDaFalha(GastoApagado()))
         assertEquals(FalhaComprovante.MENSAGEM, LancarGastoViewModel.fraseDaFalha(FalhaComprovante(IllegalStateException())))
         assertEquals(
             ErroDeComprovante.MENSAGEM_FALHA_AO_PROTEGER,

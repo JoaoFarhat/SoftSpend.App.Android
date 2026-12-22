@@ -213,9 +213,20 @@ class FalhaComprovante(causa: Throwable) : Exception(MENSAGEM, causa) {
 }
 
 /**
+ * O gasto foi apagado antes de a gravação pedida acontecer (a frase é a do
+ * iPhone, letra por letra). Nada dessa gravação entra no banco.
+ */
+class GastoApagado : Exception(MENSAGEM) {
+    companion object {
+        const val MENSAGEM = "Este gasto foi apagado. A edição não foi salva."
+    }
+}
+
+/**
  * Salva a edição do gasto e depois a nota (o `salvar` do `RascunhoGasto` do
  * iOS na edição): o gasto fica salvo mesmo se a nota falhar, e aí sobe
- * [FalhaComprovante]. [anexar] vale antes de [remover].
+ * [FalhaComprovante]. [GastoApagado] atravessa sem embrulho. [anexar] vale
+ * antes de [remover].
  */
 suspend fun Repositorio.editarGastoComComprovante(
     gastoId: UUID,
@@ -235,6 +246,8 @@ suspend fun Repositorio.editarGastoComComprovante(
             removerComprovante(gastoId)
         }
     } catch (e: CancellationException) {
+        throw e
+    } catch (e: GastoApagado) {
         throw e
     } catch (e: Exception) {
         throw FalhaComprovante(e)
@@ -1347,8 +1360,8 @@ class RepositorioViagens(
         var anterior: ComprovanteCifrado? = null
         try {
             banco.withTransaction {
-                val gasto = gastoDao.buscar(gastoId, userId)
-                    ?: throw APIError.ServerError("Gasto não encontrado", "-", 404)
+                val gasto = gastoDao.buscar(gastoId, userId)?.takeIf { it.deletadoEm == null }
+                    ?: throw GastoApagado()
                 anterior = gasto.comprovanteDataCriptografado
                 val atualizado = gasto.copy(
                     comprovanteDataCriptografado = novo,
@@ -1375,8 +1388,8 @@ class RepositorioViagens(
     private suspend fun removerNota(userId: String, gastoId: UUID) {
         var anterior: ComprovanteCifrado? = null
         banco.withTransaction {
-            val gasto = gastoDao.buscar(gastoId, userId)
-                ?: throw APIError.ServerError("Gasto não encontrado", "-", 404)
+            val gasto = gastoDao.buscar(gastoId, userId)?.takeIf { it.deletadoEm == null }
+                ?: throw GastoApagado()
             anterior = gasto.comprovanteDataCriptografado
             val atualizado = gasto.copy(
                 comprovanteDataCriptografado = null,
@@ -1436,10 +1449,11 @@ class RepositorioViagens(
         val userId = usuarioAtual() ?: throw APIError.ServerError("Usuario nao esta logado", "-", 401)
         banco.withTransaction {
             val gasto = gastoDao.buscar(gastoId, userId)?.takeIf { it.deletadoEm == null }
-                ?: return@withTransaction
+                ?: throw GastoApagado()
             val diaAntigo = diaDao.buscar(gasto.diaId, userId)
             val diaNovo = diaDao.buscar(diaId, userId)
                 ?: throw APIError.ServerError("Dia de destino não encontrado", "-", 404)
+            if (diaNovo.deletadoEm != null) throw GastoApagado()
             val ciclo = cicloDao.buscar(diaNovo.cicloId, userId) ?: return@withTransaction
             val diferenca = valor.subtract(gasto.valor)
             gastoDao.atualizar(
