@@ -19,6 +19,7 @@ import br.com.softspend.app.models.GastoDao
 import br.com.softspend.app.models.GastosDia
 import br.com.softspend.app.models.GastosDiaResponse
 import br.com.softspend.app.models.IntervaloDeViagem
+import br.com.softspend.app.models.MarcaQuemPagou
 import br.com.softspend.app.models.MoedaDoGasto
 import br.com.softspend.app.models.SoftSpendDatabase
 import br.com.softspend.app.models.SyncStatus
@@ -30,6 +31,7 @@ import br.com.softspend.app.models.cicloIdProximoDoPainel
 import br.com.softspend.app.models.comecouAntes
 import br.com.softspend.app.models.copiarMoeda
 import br.com.softspend.app.models.copiarOpenFinance
+import br.com.softspend.app.models.copiarPagoPor
 import br.com.softspend.app.models.diasValidos
 import br.com.softspend.app.models.intervaloDoPeriodo
 import br.com.softspend.app.models.temAlteracaoLocal
@@ -144,7 +146,8 @@ interface Repositorio {
      * [criadoEm] é o `recebidaEm` da fila "sem viagem" (fase 5e): o gasto nasce
      * na data em que a compra aconteceu, não na de hoje. [moedaOriginal],
      * [valorOriginal] e [cotacao]: gasto feito em outra moeda; `null` (padrão)
-     * é gasto em reais.
+     * é gasto em reais. [quemPagou]: [MarcaQuemPagou.NaoMexeu] (padrão) cria
+     * "não informado" e sem marca a enviar.
      */
     suspend fun criarGasto(
         diaId: UUID,
@@ -156,9 +159,14 @@ interface Repositorio {
         moedaOriginal: String? = null,
         valorOriginal: BigDecimal? = null,
         cotacao: BigDecimal? = null,
+        quemPagou: MarcaQuemPagou = MarcaQuemPagou.NaoMexeu,
     )
 
-    /** [moeda]: [MoedaDoGasto.Manter] (padrão) reenvia o que o gasto já tem. */
+    /**
+     * [moeda]: [MoedaDoGasto.Manter] (padrão) reenvia o que o gasto já tem.
+     * [quemPagou]: [MarcaQuemPagou.NaoMexeu] (padrão) mantém a marca e o `PUT`
+     * não leva `pago_por`; [MarcaQuemPagou.Marcar] troca (ou limpa) e leva.
+     */
     suspend fun editarGasto(
         gastoId: UUID,
         diaId: UUID,
@@ -166,6 +174,7 @@ interface Repositorio {
         valor: BigDecimal,
         categoria: Categoria,
         moeda: MoedaDoGasto = MoedaDoGasto.Manter,
+        quemPagou: MarcaQuemPagou = MarcaQuemPagou.NaoMexeu,
     )
     suspend fun apagarGasto(gastoId: UUID)
     suspend fun contarAlteracoesDaViagem(cicloId: UUID): Int
@@ -1173,7 +1182,7 @@ class RepositorioViagens(
                     titulo = resp.titulo, valor = resp.valor, categoriaRaw = resp.categoria,
                     comprovanteUrl = resp.comprovanteUrl, diaId = dia.id,
                     syncStatusRaw = SyncStatus.SYNCED.valor, syncError = null,
-                ).copiarOpenFinance(resp).copiarMoeda(resp),
+                ).copiarOpenFinance(resp).copiarMoeda(resp).copiarPagoPor(resp),
                 userId,
                 contexto,
             )
@@ -1184,7 +1193,7 @@ class RepositorioViagens(
             backendId = resp.id, valor = resp.valor, titulo = resp.titulo,
             categoriaRaw = resp.categoria, comprovanteUrl = resp.comprovanteUrl,
             syncStatusRaw = SyncStatus.SYNCED.valor,
-        ).copiarOpenFinance(resp).copiarMoeda(resp)
+        ).copiarOpenFinance(resp).copiarMoeda(resp).copiarPagoPor(resp)
         if (gastoDao.inserir(novo, userId)) contexto.gravarGasto(novo)
     }
 
@@ -1310,6 +1319,7 @@ class RepositorioViagens(
         moedaOriginal: String?,
         valorOriginal: BigDecimal?,
         cotacao: BigDecimal?,
+        quemPagou: MarcaQuemPagou,
     ) {
         garantirGravavel()
         val userId = usuarioAtual() ?: throw APIError.ServerError("Usuario nao esta logado", "-", 401)
@@ -1317,7 +1327,9 @@ class RepositorioViagens(
         // depois do commit não pode apagar a nota de um gasto já gravado. O
         // cancelamento só vale depois; o envio é pedido fora do NonCancellable.
         withContext(NonCancellable) {
-            gravarGastoComNota(userId, diaId, titulo, valor, categoria, comprovante, criadoEm, moedaOriginal, valorOriginal, cotacao)
+            gravarGastoComNota(
+                userId, diaId, titulo, valor, categoria, comprovante, criadoEm, moedaOriginal, valorOriginal, cotacao, quemPagou,
+            )
         }
         pedirEnvio()
     }
@@ -1333,6 +1345,7 @@ class RepositorioViagens(
         moedaOriginal: String?,
         valorOriginal: BigDecimal?,
         cotacao: BigDecimal?,
+        quemPagou: MarcaQuemPagou,
     ) {
         // A nota primeiro (arquivo cifrado): se não deu para proteger, nenhum
         // gasto é salvo sem a nota que a pessoa anexou (como o iOS).
@@ -1343,17 +1356,19 @@ class RepositorioViagens(
                 val dia = diaDao.buscar(diaId, userId)
                     ?: throw APIError.ServerError("Dia selecionado não encontrado no ciclo atual", "-", 404)
                 val ciclo = cicloDao.buscar(dia.cicloId, userId) ?: return@withTransaction
-                val gasto = GastosDia(
-                    diaId = diaId, valor = valor, titulo = LimiteTexto.titulo(titulo), categoria = categoria,
-                    // O `recebidaEm` da fila "sem viagem" (fase 5e); lançamento comum = agora.
-                    criadoEm = criadoEm ?: agoraNoBanco(),
-                ).copy(
+                val gasto = quemPagou.aplicar(
+                    GastosDia(
+                        diaId = diaId, valor = valor, titulo = LimiteTexto.titulo(titulo), categoria = categoria,
+                        // O `recebidaEm` da fila "sem viagem" (fase 5e); lançamento comum = agora.
+                        criadoEm = criadoEm ?: agoraNoBanco(),
+                    ).copy(
                         comprovanteDataCriptografado = ponteiro,
                         comprovanteMime = comprovante?.mime ?: GastosDia.MIME_PADRAO,
                         moedaOriginal = moedaOriginal,
                         valorOriginal = valorOriginal,
                         cotacao = cotacao,
-                    )
+                    ),
+                )
                 if (!gastoDao.inserir(gasto, userId)) return@withTransaction
                 cicloDao.atualizar(ciclo.copy(gastoTotal = ciclo.gastoTotal.add(valor)), userId)
                 gravou = true
@@ -1464,6 +1479,7 @@ class RepositorioViagens(
         valor: BigDecimal,
         categoria: Categoria,
         moeda: MoedaDoGasto,
+        quemPagou: MarcaQuemPagou,
     ) {
         garantirGravavel()
         val userId = usuarioAtual() ?: throw APIError.ServerError("Usuario nao esta logado", "-", 401)
@@ -1477,10 +1493,12 @@ class RepositorioViagens(
             val ciclo = cicloDao.buscar(diaNovo.cicloId, userId) ?: return@withTransaction
             val diferenca = valor.subtract(gasto.valor)
             gastoDao.atualizar(
-                moeda.aplicar(
-                    gasto.copy(
-                        titulo = LimiteTexto.titulo(titulo), valor = valor, categoriaRaw = categoria.valorServidor,
-                        diaId = diaId, syncStatusRaw = SyncStatus.PENDING.valor, syncError = null,
+                quemPagou.aplicar(
+                    moeda.aplicar(
+                        gasto.copy(
+                            titulo = LimiteTexto.titulo(titulo), valor = valor, categoriaRaw = categoria.valorServidor,
+                            diaId = diaId, syncStatusRaw = SyncStatus.PENDING.valor, syncError = null,
+                        ),
                     ),
                 ),
                 userId,

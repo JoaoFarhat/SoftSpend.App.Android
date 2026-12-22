@@ -1,9 +1,13 @@
 package br.com.softspend.app.services
 
+import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.ComprovanteCifrado
 import br.com.softspend.app.models.GastoCreateRequest
+import br.com.softspend.app.models.GastoUpdateRequest
 import br.com.softspend.app.models.GastosDia
 import br.com.softspend.app.models.GastosDiaResponse
+import br.com.softspend.app.models.MarcaQuemPagou
+import br.com.softspend.app.models.QuemPagou
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.network.APIError
 import br.com.softspend.app.network.FakeSyncApi
@@ -13,10 +17,16 @@ import br.com.softspend.app.network.FakeSyncApi.Endpoint.POST_DIAS_LOTE
 import br.com.softspend.app.network.FakeSyncApi.Endpoint.POST_GASTO
 import br.com.softspend.app.network.FakeSyncApi.Endpoint.PUT_GASTO
 import br.com.softspend.app.network.SyncApi
+import br.com.softspend.app.network.jsonDaAPI
 import java.io.IOException
+import java.math.BigDecimal
 import java.net.SocketTimeoutException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -713,4 +723,272 @@ class SyncEngineTest {
         assertEquals(1, falha.tentativas)
         assertEquals(SyncStatus.FAILED, falha.syncStatus)
     }
+
+    // region Quem pagou (`pago_por`, docs/quem-pagou.md do servidor)
+
+    private val listas by lazy { ListasDoServidorFalso(api) }
+    private val repo by lazy {
+        RepositorioViagens(
+            banco = cenario.banco,
+            api = listas,
+            usuarioAtual = { cenario.usuario.id },
+            estaConectado = { true },
+            semEspaco = { false },
+            relogio = cenario.relogio,
+        )
+    }
+
+    private class GastoMarcado(val cicloId: java.util.UUID, val diaId: java.util.UUID, val gastoId: java.util.UUID)
+
+    /** Viagem e dia sem internet e um gasto de R$ 25 criado pelo repositório com a [marca]. */
+    private suspend fun criarGastoComMarca(marca: MarcaQuemPagou): GastoMarcado {
+        val ciclo = cenario.criarViagemOffline(comGasto = false)
+        val dia = cenario.dias().single()
+        repo.criarGasto(dia.id, "Almoço", BigDecimal("25"), Categoria.ALIMENTACAO, quemPagou = marca)
+        return GastoMarcado(ciclo.id, dia.id, cenario.gastos().single().id)
+    }
+
+    /** Editar o título pela tela, com a [marca] (padrão: não mexeu). */
+    private suspend fun editarTitulo(g: GastoMarcado, titulo: String, marca: MarcaQuemPagou = MarcaQuemPagou.NaoMexeu) =
+        repo.editarGasto(g.gastoId, g.diaId, titulo, BigDecimal("25"), Categoria.ALIMENTACAO, quemPagou = marca)
+
+    private suspend fun lerDoServidor(g: GastoMarcado) {
+        repo.atualizar(forcar = true)
+        repo.abrirViagem(g.cicloId)
+    }
+
+    private fun corpoDoPost(): JsonObject {
+        val pedido = (api.pedidosGasto.last() as FakeSyncApi.PedidoDeGasto.Criar).pedido
+        return jsonDaAPI.parseToJsonElement(jsonDaAPI.encodeToString(GastoCreateRequest.serializadorDaAPI, pedido)).jsonObject
+    }
+
+    @Test fun gastoNovoComMarcaSobeComPagoPor() = runTest {
+        val g = criarGastoComMarca(MarcaQuemPagou.Marcar(QuemPagou.PROPRIO))
+        val criado = checkNotNull(cenario.gasto(g.gastoId))
+        assertEquals(QuemPagou.PROPRIO, criado.quemPagou)
+        assertTrue(criado.pagoPorMexido)
+
+        assertEquals(0, cenario.sync(forcar = true))
+
+        assertEquals(JsonPrimitive("PROPRIO"), corpoDoPost()["pago_por"])
+        assertEquals("PROPRIO", api.gastos.single().pagoPor)
+        val depois = checkNotNull(cenario.gasto(g.gastoId))
+        assertEquals(SyncStatus.SYNCED, depois.syncStatus)
+        assertEquals(QuemPagou.PROPRIO, depois.quemPagou)
+        assertFalse("a marca enviada não volta a subir", depois.pagoPorMexido)
+    }
+
+    @Test fun gastoNovoSemMarcaSobeSemAChave() = runTest {
+        val g = criarGastoComMarca(MarcaQuemPagou.NaoMexeu)
+        assertNull(checkNotNull(cenario.gasto(g.gastoId)).pagoPor)
+        assertFalse(checkNotNull(cenario.gasto(g.gastoId)).pagoPorMexido)
+
+        assertEquals(0, cenario.sync(forcar = true))
+
+        assertFalse("o POST sem marca não leva pago_por", "pago_por" in corpoDoPost())
+        assertNull(api.gastos.single().pagoPor)
+        assertEquals(SyncStatus.SYNCED, cenario.gasto(g.gastoId)?.syncStatus)
+    }
+
+    /** Sem mexer na marca, o PUT vai sem a chave e o servidor mantém a marca posta em outro aparelho. */
+    @Test fun putSemMexerVaiSemAChave() = runTest {
+        val g = criarGastoComMarca(MarcaQuemPagou.Marcar(QuemPagou.PROPRIO))
+        assertEquals(0, cenario.sync(forcar = true))
+        api.marcarNoServidor(api.gastos.single().id, "EMPRESA")
+
+        editarTitulo(g, "Almoço com cliente")
+        assertFalse(checkNotNull(cenario.gasto(g.gastoId)).pagoPorMexido)
+        assertEquals(0, cenario.sync(forcar = true))
+
+        val corpo = api.corposPutGasto.single()
+        assertFalse("o PUT sem mexer não leva pago_por: $corpo", "pago_por" in corpo)
+        assertEquals("Almoço com cliente", api.gastos.single().titulo)
+        assertEquals("EMPRESA", api.gastos.single().pagoPor)
+        val depois = checkNotNull(cenario.gasto(g.gastoId))
+        assertEquals(SyncStatus.SYNCED, depois.syncStatus)
+        // A resposta do PUT traz a marca que o servidor manteve: o aparelho já fica com ela.
+        assertEquals(QuemPagou.EMPRESA, depois.quemPagou)
+        assertFalse(depois.pagoPorMexido)
+    }
+
+    @Test fun putComMarcaNovaVaiComOValor() = runTest {
+        val g = criarGastoComMarca(MarcaQuemPagou.NaoMexeu)
+        assertEquals(0, cenario.sync(forcar = true))
+
+        editarTitulo(g, "Almoço", MarcaQuemPagou.Marcar(QuemPagou.EMPRESA))
+        assertEquals(0, cenario.sync(forcar = true))
+
+        assertEquals(JsonPrimitive("EMPRESA"), api.corposPutGasto.single()["pago_por"])
+        assertEquals("EMPRESA", api.gastos.single().pagoPor)
+        val depois = checkNotNull(cenario.gasto(g.gastoId))
+        assertEquals(SyncStatus.SYNCED, depois.syncStatus)
+        assertEquals(QuemPagou.EMPRESA, depois.quemPagou)
+        assertFalse(depois.pagoPorMexido)
+
+        // O PUT seguinte, sem mexer, já vai sem a chave.
+        editarTitulo(g, "Almoço e café")
+        assertEquals(0, cenario.sync(forcar = true))
+        assertFalse("pago_por" in api.corposPutGasto.last())
+        assertEquals("EMPRESA", api.gastos.single().pagoPor)
+    }
+
+    @Test fun putComMarcaLimpaVaiNuloExplicito() = runTest {
+        val g = criarGastoComMarca(MarcaQuemPagou.Marcar(QuemPagou.ADIANTAMENTO))
+        assertEquals(0, cenario.sync(forcar = true))
+        assertEquals("ADIANTAMENTO", api.gastos.single().pagoPor)
+
+        editarTitulo(g, "Almoço", MarcaQuemPagou.Marcar(null))
+        val limpo = checkNotNull(cenario.gasto(g.gastoId))
+        assertNull(limpo.pagoPor)
+        assertTrue(limpo.pagoPorMexido)
+        assertEquals(0, cenario.sync(forcar = true))
+
+        val corpo = api.corposPutGasto.single()
+        assertTrue("o PUT de marca limpa leva a chave: $corpo", "pago_por" in corpo)
+        assertEquals(JsonNull, corpo["pago_por"])
+        assertNull(api.gastos.single().pagoPor)
+        assertFalse(checkNotNull(cenario.gasto(g.gastoId)).pagoPorMexido)
+    }
+
+    /** O serializador do PUT decide a chave só pelo "mexeu": nunca omite nem escreve `null` por conta própria. */
+    @Test fun corpoDoPutSegueOMexeu() {
+        fun corpo(pagoPor: String?, incluir: Boolean): JsonObject {
+            val pedido = GastoUpdateRequest(
+                "Almoço", BigDecimal("25"), "ALIMENTACAO", 3, pagoPor = pagoPor, incluirPagoPor = incluir,
+            )
+            return jsonDaAPI.parseToJsonElement(jsonDaAPI.encodeToString(GastoUpdateRequest.serializadorDaAPI, pedido)).jsonObject
+        }
+        assertFalse("pago_por" in corpo(null, incluir = false))
+        assertFalse("pago_por" in corpo("PROPRIO", incluir = false))
+        assertEquals(JsonNull, corpo(null, incluir = true)["pago_por"])
+        assertEquals(JsonPrimitive("PROPRIO"), corpo("PROPRIO", incluir = true)["pago_por"])
+        // As três chaves de moeda continuam indo, com `null`.
+        for (chave in listOf("moeda_original", "valor_original", "cotacao")) {
+            assertEquals(JsonNull, corpo(null, incluir = false)[chave])
+        }
+        assertFalse("incluirPagoPor" in corpo(null, incluir = true))
+    }
+
+    @Test fun marcarDuranteOEnvioDeixaPendente() = runTest {
+        val g = criarGastoComMarca(MarcaQuemPagou.NaoMexeu)
+        assertEquals(0, cenario.sync(forcar = true))
+
+        editarTitulo(g, "Almoço executivo")
+        val put1 = api.segurar(PUT_GASTO)
+        val tarefa = with(cenario) { iniciarSync(forcar = true) }
+        put1.aguardarChegada()
+
+        editarTitulo(g, "Almoço executivo", MarcaQuemPagou.Marcar(QuemPagou.PROPRIO))
+        val put2 = api.segurar(PUT_GASTO)
+        put1.liberar()
+        assertTrue("a marca posta durante o PUT não foi enviada", put2.chegouAntes(tarefa))
+
+        val meio = checkNotNull(cenario.gasto(g.gastoId))
+        esperarPendenteSemBackoff(meio.estadoSync)
+        assertTrue("a marca ainda precisa subir", meio.pagoPorMexido)
+        assertEquals(QuemPagou.PROPRIO, meio.quemPagou)
+        assertNull(api.gastos.single().pagoPor)
+
+        put2.liberar()
+        assertEquals(0, tarefa.await())
+        assertEquals("PROPRIO", api.gastos.single().pagoPor)
+        val depois = checkNotNull(cenario.gasto(g.gastoId))
+        assertEquals(SyncStatus.SYNCED, depois.syncStatus)
+        assertFalse(depois.pagoPorMexido)
+    }
+
+    /**
+     * A resposta do 1º POST se perdeu e a pessoa trocou a marca antes do
+     * reenvio: o POST repetido devolve o gasto com a marca antiga (o servidor
+     * não troca), e a nova sobe por PUT na mesma rodada.
+     */
+    @Test fun postRepetidoComMarcaTrocadaSobeAMarcaPorPut() = runTest {
+        val g = criarGastoComMarca(MarcaQuemPagou.Marcar(QuemPagou.PROPRIO))
+        api.perderResposta(POST_GASTO)
+        assertEquals(1, cenario.sync(forcar = true))
+        assertEquals("PROPRIO", api.gastos.single().pagoPor)
+
+        editarTitulo(g, "Almoço", MarcaQuemPagou.Marcar(QuemPagou.EMPRESA))
+        api.limparChamadas()
+        assertEquals(0, cenario.sync(forcar = true))
+
+        assertEquals(listOf(POST_GASTO, PUT_GASTO), api.chamadas)
+        assertEquals(JsonPrimitive("EMPRESA"), api.corposPutGasto.single()["pago_por"])
+        assertEquals("EMPRESA", api.gastos.single().pagoPor)
+        val depois = checkNotNull(cenario.gasto(g.gastoId))
+        assertEquals(SyncStatus.SYNCED, depois.syncStatus)
+        assertFalse(depois.pagoPorMexido)
+    }
+
+    @Test fun leituraDoServidorNaoTrocaAMarcaComAlteracaoLocal() = runTest {
+        val g = criarGastoComMarca(MarcaQuemPagou.Marcar(QuemPagou.PROPRIO))
+        assertEquals(0, cenario.sync(forcar = true))
+        api.marcarNoServidor(api.gastos.single().id, "EMPRESA")
+
+        editarTitulo(g, "Almoço", MarcaQuemPagou.Marcar(QuemPagou.ADIANTAMENTO))
+        lerDoServidor(g)
+
+        val gasto = checkNotNull(cenario.gasto(g.gastoId))
+        assertEquals(QuemPagou.ADIANTAMENTO, gasto.quemPagou)
+        assertTrue(gasto.pagoPorMexido)
+        assertEquals(SyncStatus.PENDING, gasto.syncStatus)
+    }
+
+    /** Sem alteração local, a marca posta em outro aparelho entra. */
+    @Test fun leituraDoServidorTrocaAMarcaSemAlteracaoLocal() = runTest {
+        val g = criarGastoComMarca(MarcaQuemPagou.Marcar(QuemPagou.PROPRIO))
+        assertEquals(0, cenario.sync(forcar = true))
+        api.marcarNoServidor(api.gastos.single().id, "EMPRESA")
+
+        lerDoServidor(g)
+
+        val gasto = checkNotNull(cenario.gasto(g.gastoId))
+        assertEquals(QuemPagou.EMPRESA, gasto.quemPagou)
+        assertFalse(gasto.pagoPorMexido)
+        assertEquals(SyncStatus.SYNCED, gasto.syncStatus)
+    }
+
+    /** Marca que o app não conhece: lida como "não informado", e a edição não a regrava (o PUT vai sem a chave). */
+    @Test fun marcaDesconhecidaViraNaoInformadoENaoERegravada() = runTest {
+        val g = criarGastoComMarca(MarcaQuemPagou.NaoMexeu)
+        assertEquals(0, cenario.sync(forcar = true))
+        api.marcarNoServidor(api.gastos.single().id, "CARTAO_PESSOAL")
+
+        lerDoServidor(g)
+        val lido = checkNotNull(cenario.gasto(g.gastoId))
+        assertNull(lido.quemPagou)
+        assertFalse(lido.pagoPorMexido)
+        assertEquals(SyncStatus.SYNCED, lido.syncStatus)
+        assertEquals(BigDecimal.ZERO, ReembolsoDaViagem.aReembolsar(listOf(lido)))
+
+        editarTitulo(g, "Almoço executivo")
+        assertEquals(0, cenario.sync(forcar = true))
+        assertFalse("pago_por" in api.corposPutGasto.single())
+        assertEquals("CARTAO_PESSOAL", api.gastos.single().pagoPor)
+    }
+
+    @Test fun respostaSemOCampoNaoQuebra() = runTest {
+        val semCampo = jsonDaAPI.decodeFromString(
+            GastosDiaResponse.serializer(),
+            """{"id": 1, "client_id": "c1", "dia_id": 3, "valor": 25.5, "titulo": "Almoço", "categoria": "ALIMENTACAO"}""",
+        )
+        assertNull(semCampo.pagoPor)
+        val tipoErrado = jsonDaAPI.decodeFromString(
+            GastosDiaResponse.serializer(),
+            """{"id": 1, "valor": 25.5, "titulo": "Almoço", "categoria": "ALIMENTACAO", "pago_por": 7}""",
+        )
+        assertNull(tipoErrado.pagoPor)
+
+        // Servidor sem o campo: a lista lê e o gasto sem alteração local fica "não informado".
+        val g = criarGastoComMarca(MarcaQuemPagou.Marcar(QuemPagou.PROPRIO))
+        assertEquals(0, cenario.sync(forcar = true))
+        listas.ajustarGasto = { it.copy(pagoPor = null) }
+        lerDoServidor(g)
+        val gasto = checkNotNull(cenario.gasto(g.gastoId))
+        assertNull(gasto.quemPagou)
+        assertEquals(SyncStatus.SYNCED, gasto.syncStatus)
+        assertEquals(1, cenario.gastos().size)
+    }
+
+    // endregion
 }

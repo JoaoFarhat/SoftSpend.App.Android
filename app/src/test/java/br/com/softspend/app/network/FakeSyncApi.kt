@@ -14,6 +14,8 @@ import java.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.selects.select
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * Servidor falso para testar o `SyncEngine` sem rede (o `FakeSyncAPI.swift`
@@ -66,7 +68,11 @@ class FakeSyncApi : SyncApi {
         val saldo: BigDecimal,
     )
 
-    /** Os campos de moeda seguem o servidor: o PUT grava o que vier, inclusive `null`. */
+    /**
+     * Os campos de moeda seguem o servidor: o PUT grava o que vier, inclusive
+     * `null`. O [pagoPor] segue o `docs/quem-pagou.md`: o POST repetido não
+     * troca a marca, e o PUT sem a chave `pago_por` no corpo a mantém.
+     */
     data class GastoRemoto(
         val id: Long,
         val clientId: String?,
@@ -77,7 +83,21 @@ class FakeSyncApi : SyncApi {
         val moedaOriginal: String? = null,
         val valorOriginal: BigDecimal? = null,
         val cotacao: BigDecimal? = null,
+        val pagoPor: String? = null,
     )
+
+    /** Os corpos JSON dos `putGasto`, como o NetworkManager os mandaria (para conferir a chave `pago_por`). */
+    val corposPutGasto: List<kotlinx.serialization.json.JsonObject>
+        get() = pedidosGasto.filterIsInstance<PedidoDeGasto.Editar>().map { corpoDoPut(it.pedido) }
+
+    /** Troca a marca no servidor, como outro aparelho faria. */
+    fun marcarNoServidor(gastoId: Long, pagoPor: String?) {
+        synchronized(trava) {
+            val i = _gastos.indexOfFirst { it.id == gastoId }
+            check(i >= 0) { "gasto $gastoId não está no servidor" }
+            _gastos[i] = _gastos[i].copy(pagoPor = pagoPor)
+        }
+    }
 
     /** Um pedido de gasto recebido (POST ou PUT), para conferir o que subiu. */
     sealed interface PedidoDeGasto {
@@ -190,6 +210,10 @@ class FakeSyncApi : SyncApi {
 
     private fun novoId(): Long = proximoId++
 
+    /** O corpo do PUT pelo mesmo serializador do NetworkManager. */
+    private fun corpoDoPut(pedido: GastoUpdateRequest): kotlinx.serialization.json.JsonObject =
+        jsonDaAPI.parseToJsonElement(jsonDaAPI.encodeToString(GastoUpdateRequest.serializadorDaAPI, pedido)).jsonObject
+
     private fun respostaCiclo(c: CicloRemoto): CicloResponse {
         val idsDias = _dias.filter { it.cicloId == c.id }.map { it.id }.toSet()
         val gastoTotal = _gastos.filter { it.diaId in idsDias }.fold(BigDecimal.ZERO) { total, g -> total + g.valor }
@@ -206,6 +230,7 @@ class FakeSyncApi : SyncApi {
         id = g.id, clientId = g.clientId, diaId = g.diaId, valor = g.valor, titulo = g.titulo, categoria = g.categoria,
         comprovanteUrl = comprovantes[g.id],
         moedaOriginal = g.moedaOriginal, valorOriginal = g.valorOriginal, cotacao = g.cotacao,
+        pagoPor = g.pagoPor,
     )
 
     /** Cria o dia se não existe um com o mesmo `client_id` na viagem. Chamar com a trava. */
@@ -307,7 +332,7 @@ class FakeSyncApi : SyncApi {
             } else {
                 val gasto = GastoRemoto(
                     novoId(), pedido.clientId, pedido.diaId, pedido.titulo, pedido.valor, pedido.categoria,
-                    pedido.moedaOriginal, pedido.valorOriginal, pedido.cotacao,
+                    pedido.moedaOriginal, pedido.valorOriginal, pedido.cotacao, pedido.pagoPor,
                 )
                 _gastos += gasto
                 respostaGasto(gasto)
@@ -319,6 +344,8 @@ class FakeSyncApi : SyncApi {
     override suspend fun putGasto(gastoId: Long, pedido: GastoUpdateRequest): GastosDiaResponse {
         synchronized(trava) { _pedidosGasto += PedidoDeGasto.Editar(gastoId, pedido) }
         entrar(Endpoint.PUT_GASTO)
+        // O servidor só troca a marca com a chave no corpo (com valor ou `null`).
+        val chavePagoPor = corpoDoPut(pedido)["pago_por"]
         return synchronized(trava) {
             val i = _gastos.indexOfFirst { it.id == gastoId }
             if (i < 0) throw naoEncontrado()
@@ -332,6 +359,11 @@ class FakeSyncApi : SyncApi {
                 moedaOriginal = pedido.moedaOriginal,
                 valorOriginal = pedido.valorOriginal,
                 cotacao = pedido.cotacao,
+                pagoPor = when (chavePagoPor) {
+                    null -> _gastos[i].pagoPor
+                    is kotlinx.serialization.json.JsonNull -> null
+                    else -> chavePagoPor.jsonPrimitive.content
+                },
             )
             respostaGasto(_gastos[i])
         }

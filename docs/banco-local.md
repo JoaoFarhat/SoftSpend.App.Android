@@ -15,7 +15,12 @@ Implementa o §2 de `docs/sync-android.md`. Referência: `Models/SoftSpendSchema
 
 ## Onde está
 
-- `models/SoftSpendSchema.kt`: `SoftSpendDatabase` (versão 3 desde 11/12, `exportSchema = true`), `Conversores` e `MIGRACOES` (1 → 2 e 2 → 3, ver `docs/fuso-horario.md` §5).
+- `models/SoftSpendSchema.kt`: `SoftSpendDatabase` (versão 4 desde 22/12, `exportSchema = true`), `Conversores` e `MIGRACOES` (1 → 2 e 2 → 3, ver `docs/fuso-horario.md` §5; 3 → 4, quem pagou: `gasto.pagoPor` TEXT anulável e `gasto.pagoPorMexido` INTEGER padrão 0, só `ALTER TABLE ... ADD COLUMN`).
+- Quem pagou (só Android, contrato em `docs/quem-pagou.md` do servidor): `models/QuemPagou.kt` (enum com o texto cru e os
+  rótulos do relatório, e a `MarcaQuemPagou` da criação/edição), `services/ReembolsoDaViagem.kt` (soma local do
+  "a reembolsar"; o `a_reembolsar` do servidor não é guardado). O `PUT` só leva a chave `pago_por` com `pagoPorMexido`
+  (sem a chave o servidor mantém a marca, inclusive a de outro aparelho); o envio bem-sucedido sem mudança no meio
+  desliga o `pagoPorMexido`. Marca desconhecida do servidor fica crua na coluna, é lida como "não informado" e nunca é reenviada.
 - `models/CicloSoftexModel.kt`, `DiaSoftexModel.kt`, `GastosDiaModel.kt`: tabelas `ciclo`, `dia` e `gasto`.
 - `models/CategoriaEnum.kt`, `SyncStatusEnum.kt`, `OpenFinanceModels.kt`: os enums com o `rawValue` do iOS.
 - `models/SoftSpendDaos.kt`: `CicloDao`, `DiaDao`, `GastoDao` (tudo `suspend` e filtrado por `userId`).

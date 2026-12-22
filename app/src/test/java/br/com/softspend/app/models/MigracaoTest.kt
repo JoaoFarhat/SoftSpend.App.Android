@@ -40,9 +40,9 @@ import org.robolectric.annotation.Config
  * depois de uma migração, valida tabela por tabela: entidade mudada sem
  * versão nova, ou migração que não chega ao schema novo, quebra aqui.
  *
- * **Versão nova (4):** acrescentar a `Migration(3, 4)` em
- * `SoftSpendDatabase.MIGRACOES`, subir `VERSAO` e copiar o teste da 2 → 3
- * ([bancoV2AbreNaV3ComODiaEmTexto]): monta com `criarBancoNaVersao(3)`, grava
+ * **Versão nova (5):** acrescentar a `Migration(4, 5)` em
+ * `SoftSpendDatabase.MIGRACOES`, subir `VERSAO` e copiar o teste da 3 → 4
+ * ([bancoV3AbreNaV4ComQuemPagouVazio]): monta com `criarBancoNaVersao(4)`, grava
  * pendentes, abre com o [BancoLocal] e confere que nada se perdeu. O teste da
  * mesma migração no aparelho, com o `MigrationTestHelper`, fica em
  * `src/androidTest/.../models/MigracaoTest.kt`.
@@ -205,7 +205,7 @@ class MigracaoTest {
 
         val banco = BancoLocal.construir(contexto)
         try {
-            assertEquals(3, banco.openHelper.writableDatabase.version)
+            assertEquals(SoftSpendDatabase.VERSAO, banco.openHelper.writableDatabase.version)
             for (id in listOf(diaSaoPaulo, diaParis, diaUtc)) {
                 assertEquals(VINTE_E_UM, banco.diaDao().buscar(id, "u1")!!.data)
             }
@@ -229,6 +229,73 @@ class MigracaoTest {
             // Gravável: um dia novo entra e a ordem por data segue a do calendário.
             assertTrue(banco.diaDao().inserir(DiaSoftex(cicloId = cicloId, data = LocalDate.of(2026, 7, 9), saldo = BigDecimal.ONE), "u1"))
             assertEquals(LocalDate.of(2026, 7, 9), banco.diaDao().listarDaViagem(cicloId, "u1").first().data)
+        } finally {
+            banco.close()
+        }
+    }
+
+    /**
+     * Versão 3 → 4 (quem pagou): um banco com gastos (um enviado, um
+     * pendente e um apagado ainda não enviado) abre sem perder nenhum; todos
+     * ficam "não informado" e sem marca a enviar, o status de envio e o
+     * `backendId` não mudam, e a marca nova grava e volta.
+     */
+    @Test fun bancoV3AbreNaV4ComQuemPagouVazio() = runTest {
+        val cicloId = UUID.randomUUID()
+        val diaId = UUID.randomUUID()
+        val enviado = UUID.randomUUID()
+        val pendente = UUID.randomUUID()
+        val apagado = UUID.randomUUID()
+
+        criarBancoNaVersao(3).use { db ->
+            db.execSQL(
+                "INSERT INTO ciclo (id, clientId, backendId, userId, valorTotal, gastoTotal, diaria, periodo, titulo, " +
+                    "syncStatusRaw, criadoEm, atualizadoEm) VALUES (?, 'ciclo-1', 7, 'u1', '300', '67.37', '100', " +
+                    "'21/07 - 21/07', 'Paris', 'synced', 1, 1)",
+                arrayOf(cicloId.toString()),
+            )
+            db.execSQL(
+                "INSERT INTO dia (id, cicloId, clientId, backendId, data, saldo, syncStatusRaw, criadoEm, atualizadoEm) " +
+                    "VALUES (?, ?, 'dia-1', 41, '2026-07-21', '32.63', 'synced', 1, 1)",
+                arrayOf(diaId.toString(), cicloId.toString()),
+            )
+            val gastos = listOf(
+                arrayOf<Any?>(enviado.toString(), "g-1", 99L, "42.37", "Almoço", "synced", null),
+                arrayOf<Any?>(pendente.toString(), "g-2", null, "25", "Táxi", "pending", null),
+                arrayOf<Any?>(apagado.toString(), "g-3", null, "10", "Café", "pending", 5L),
+            )
+            for (g in gastos) {
+                db.execSQL(
+                    "INSERT INTO gasto (id, diaId, clientId, backendId, valor, titulo, categoria, syncStatusRaw, " +
+                        "criadoEm, atualizadoEm, deletadoEm) VALUES (?, ?, ?, ?, ?, ?, 'ALIMENTACAO', ?, 1, 1, ?)",
+                    arrayOf(g[0], diaId.toString(), g[1], g[2], g[3], g[4], g[5], g[6]),
+                )
+            }
+        }
+
+        val banco = BancoLocal.construir(contexto)
+        try {
+            assertEquals(SoftSpendDatabase.VERSAO, banco.openHelper.writableDatabase.version)
+            val lidos = banco.gastoDao().listarDoDia(diaId, "u1").associateBy { it.id }
+            assertEquals(setOf(enviado, pendente, apagado), lidos.keys)
+            for (gasto in lidos.values) {
+                assertNull(gasto.pagoPor)
+                assertNull(gasto.quemPagou)
+                assertEquals(false, gasto.pagoPorMexido)
+            }
+            assertEquals(SyncStatus.SYNCED, lidos.getValue(enviado).syncStatus)
+            assertEquals(99L, lidos.getValue(enviado).backendId)
+            assertEquals(BigDecimal("42.37"), lidos.getValue(enviado).valor)
+            assertEquals(SyncStatus.PENDING, lidos.getValue(pendente).syncStatus)
+            assertNotNull(lidos.getValue(apagado).deletadoEm)
+            assertEquals(diaId, lidos.getValue(enviado).diaId)
+
+            // Gravável: a marca nova entra e volta.
+            val marcado = lidos.getValue(pendente).copy(pagoPor = QuemPagou.PROPRIO.valorServidor, pagoPorMexido = true)
+            assertTrue(banco.gastoDao().atualizar(marcado, "u1"))
+            val relido = banco.gastoDao().buscar(pendente, "u1")!!
+            assertEquals(QuemPagou.PROPRIO, relido.quemPagou)
+            assertEquals(true, relido.pagoPorMexido)
         } finally {
             banco.close()
         }

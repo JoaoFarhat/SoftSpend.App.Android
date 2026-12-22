@@ -12,7 +12,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * As migrações 1 → 2 e 2 → 3 no aparelho (docs/fuso-horario.md §5), com o
+ * As migrações 1 → 2 e 2 → 3 no aparelho (docs/fuso-horario.md §5) e a 3 → 4 (quem pagou), com o
  * `MigrationTestHelper` lendo os esquemas de `app/schemas`. O mesmo caso roda
  * no PC pelo `MigracaoTest` do Robolectric (`src/test`); este confere no
  * SQLite de verdade do Android e valida o esquema de cada versão.
@@ -89,6 +89,27 @@ class MigracaoTest {
         ajudante.runMigrationsAndValidate(nomeV1, 3, true, *SoftSpendDatabase.MIGRACOES).use { db ->
             assertEquals(List(3) { "2026-07-21" }, linhas(db, "SELECT data FROM dia ORDER BY id"))
             assertEquals(listOf("g1|d-paris"), linhas(db, "SELECT id, diaId FROM gasto"))
+        }
+    }
+
+    /**
+     * A migração 3 → 4 (quem pagou) no SQLite do aparelho: o gasto continua
+     * igual, com `pagoPor` nulo e `pagoPorMexido` 0, e o esquema bate com o da
+     * versão 4.
+     */
+    @Test fun versao3ParaVersao4ComQuemPagouVazio() {
+        val nomeV3 = "migracao-quem-pagou-teste.db"
+        ajudante.createDatabase(nomeV3, 3).use { db ->
+            semear(db)
+            db.execSQL("UPDATE dia SET data = '2026-07-21'")
+        }
+
+        ajudante.runMigrationsAndValidate(nomeV3, 4, true, MigracaoQuemPagou).use { db ->
+            assertEquals(
+                listOf("g1|d-paris|42.37|synced|null|0"),
+                linhas(db, "SELECT id, diaId, valor, syncStatusRaw, pagoPor, pagoPorMexido FROM gasto"),
+            )
+            assertEquals(listOf("c1|Paris|synced"), linhas(db, "SELECT id, titulo, syncStatusRaw FROM ciclo"))
         }
     }
 
