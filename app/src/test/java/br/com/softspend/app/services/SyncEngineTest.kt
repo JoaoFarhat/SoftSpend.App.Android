@@ -905,7 +905,9 @@ class SyncEngineTest {
     @Test fun postRepetidoComMarcaTrocadaSobeAMarcaPorPut() = runTest {
         val g = criarGastoComMarca(MarcaQuemPagou.Marcar(QuemPagou.PROPRIO))
         api.perderResposta(POST_GASTO)
-        assertEquals(1, cenario.sync(forcar = true))
+        // Sem `forcar`: com ele a 2ª passada reenviaria o POST na hora (ignora o backoff) e
+        // a resposta perdida nem chegaria a existir para o resto do teste.
+        assertEquals(1, cenario.sync())
         assertEquals("PROPRIO", api.gastos.single().pagoPor)
 
         editarTitulo(g, "Almoço", MarcaQuemPagou.Marcar(QuemPagou.EMPRESA))
