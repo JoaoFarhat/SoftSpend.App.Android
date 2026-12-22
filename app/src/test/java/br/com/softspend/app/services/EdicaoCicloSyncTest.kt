@@ -117,6 +117,8 @@ class EdicaoCicloSyncTest {
                 "postCiclo", "putCiclo", "deleteCiclo", "postDiasLote", "deleteDia", "postGasto", "putGasto", "deleteGasto",
                 // Da fase 5a (envio do comprovante; a leitura por IA fica na `ExtracaoAPI`).
                 "uploadComprovante", "deleteComprovante",
+                // Da viagem compartilhada (conferir se o convidado ainda participa depois de um 404).
+                "getCiclo",
             ),
             metodos.toSet(),
         )
