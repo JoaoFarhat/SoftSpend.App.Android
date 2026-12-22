@@ -40,9 +40,10 @@ import org.robolectric.annotation.Config
  * depois de uma migração, valida tabela por tabela: entidade mudada sem
  * versão nova, ou migração que não chega ao schema novo, quebra aqui.
  *
- * **Versão nova (5):** acrescentar a `Migration(4, 5)` em
- * `SoftSpendDatabase.MIGRACOES`, subir `VERSAO` e copiar o teste da 3 → 4
- * ([bancoV3AbreNaV4SemPerderNada]): monta com `criarBancoNaVersao(4)`, grava
+ * **Versão nova:** acrescentar a `Migration` em
+ * `SoftSpendDatabase.MIGRACOES`, subir `VERSAO` e copiar o teste da migração
+ * anterior ([bancoV4AbreNaV5SemPerderNada]): monta com `criarBancoNaVersao` da
+ * versão de origem, grava
  * pendentes, abre com o [BancoLocal] e confere que nada se perdeu. O teste da
  * mesma migração no aparelho, com o `MigrationTestHelper`, fica em
  * `src/androidTest/.../models/MigracaoTest.kt`.
@@ -235,13 +236,59 @@ class MigracaoTest {
     }
 
     /**
-     * Versão 3 → 4 (viagem compartilhada): só colunas novas. A viagem que já
+     * Versão 3 → 4: o índice de `gasto.criadoEm` entra sem tocar nas linhas.
+     * Um gasto pendente continua pendente, no dia dele, e o Room valida o
+     * esquema inteiro ao abrir o banco.
+     */
+    @Test fun bancoV3AbreNaV4ComIndiceDeCriacao() = runTest {
+        val cicloId = UUID.randomUUID()
+        val diaId = UUID.randomUUID()
+        val gastoId = UUID.randomUUID()
+
+        criarBancoNaVersao(3).use { db ->
+            db.execSQL(
+                "INSERT INTO ciclo (id, clientId, userId, valorTotal, gastoTotal, diaria, periodo, titulo, criadoEm, atualizadoEm) " +
+                    "VALUES (?, 'ciclo-v3', 'u1', '700', '42.37', '100', '21/07 - 21/07', 'Lisboa', 1, 1)",
+                arrayOf(cicloId.toString()),
+            )
+            db.execSQL(
+                "INSERT INTO dia (id, cicloId, clientId, data, saldo, criadoEm, atualizadoEm) " +
+                    "VALUES (?, ?, 'dia-v3', '2026-07-21', '100', 1, 1)",
+                arrayOf(diaId.toString(), cicloId.toString()),
+            )
+            db.execSQL(
+                "INSERT INTO gasto (id, diaId, clientId, valor, titulo, categoria, criadoEm, atualizadoEm) " +
+                    "VALUES (?, ?, 'gasto-v3', '42.37', 'Almoço', 'ALIMENTACAO', 1700000000000, 1700000000000)",
+                arrayOf(gastoId.toString(), diaId.toString()),
+            )
+        }
+
+        val banco = BancoLocal.construir(contexto)
+        try {
+            assertEquals(SoftSpendDatabase.VERSAO, banco.openHelper.writableDatabase.version)
+            val gasto = banco.gastoDao().buscar(gastoId, "u1")!!
+            assertEquals(diaId, gasto.diaId)
+            assertEquals(BigDecimal("42.37"), gasto.valor)
+            assertEquals(SyncStatus.PENDING, gasto.syncStatus)
+            assertEquals(LocalDate.of(2026, 7, 21), banco.diaDao().buscar(diaId, "u1")!!.data)
+
+            val indices = banco.openHelper.readableDatabase.query("PRAGMA index_list(gasto)").use { cursor ->
+                buildList { while (cursor.moveToNext()) add(cursor.getString(1)) }
+            }
+            assertTrue("index_gasto_criadoEm" in indices)
+        } finally {
+            banco.close()
+        }
+    }
+
+    /**
+     * Versão 4 → 5 (viagem compartilhada): só colunas novas. A viagem que já
      * estava no aparelho fica "dono" e sem membros, o gasto fica sem
      * `lancadoPor`, e nada mais muda — pendente continua pendente (com o erro
      * e o backoff que tinha), enviado continua enviado com o `backendId`, e o
      * banco continua gravável com os campos novos.
      */
-    @Test fun bancoV3AbreNaV4SemPerderNada() = runTest {
+    @Test fun bancoV4AbreNaV5SemPerderNada() = runTest {
         val cicloId = UUID.randomUUID()
         val diaSaoPaulo = UUID.randomUUID()
         val diaParis = UUID.randomUUID()
@@ -249,7 +296,7 @@ class MigracaoTest {
         val gastoEnviado = UUID.randomUUID()
         val gastoPendente = UUID.randomUUID()
 
-        criarBancoNaVersao(3).use { db ->
+        criarBancoNaVersao(4).use { db ->
             db.execSQL(
                 "INSERT INTO ciclo (id, clientId, backendId, userId, valorTotal, gastoTotal, diaria, periodo, titulo, " +
                     "moeda, syncStatusRaw, syncError, tentativas, proximaTentativaEm, criadoEm, atualizadoEm) VALUES " +
@@ -284,7 +331,7 @@ class MigracaoTest {
 
         val banco = BancoLocal.construir(contexto)
         try {
-            assertEquals(4, banco.openHelper.writableDatabase.version)
+            assertEquals(5, banco.openHelper.writableDatabase.version)
 
             val ciclo = banco.cicloDao().buscar(cicloId, "u1")!!
             assertEquals(PapelNaViagem.DONO, ciclo.papel)
@@ -326,12 +373,12 @@ class MigracaoTest {
         }
     }
 
-    /** A migração 3 → 4 rodada duas vezes não quebra nem cria coluna repetida. */
+    /** A migração 4 → 5 rodada duas vezes não quebra nem cria coluna repetida. */
     @Test fun migracaoDaViagemCompartilhadaEIdempotente() {
-        criarBancoNaVersao(3).close()
+        criarBancoNaVersao(4).close()
 
-        rodarMigracao(versaoDoArquivo = 3, MigracaoViagemCompartilhada)
-        rodarMigracao(versaoDoArquivo = 3, MigracaoViagemCompartilhada)
+        rodarMigracao(versaoDoArquivo = 4, MigracaoViagemCompartilhada)
+        rodarMigracao(versaoDoArquivo = 4, MigracaoViagemCompartilhada)
 
         val colunasDoCiclo = consultar("PRAGMA table_info(ciclo)") { it.getString(it.getColumnIndexOrThrow("name")) }
         assertEquals(1, colunasDoCiclo.count { it == "papel" })
@@ -340,9 +387,9 @@ class MigracaoTest {
         assertEquals(1, colunasDoGasto.count { it == "lancadoPor" })
     }
 
-    /** O esquema exportado da versão 4 tem as três colunas da viagem compartilhada, com os padrões da migração. */
-    @Test fun esquemaV4TemAsColunasDaViagemCompartilhada() {
-        val entidades = schema(4)["entities"]!!.jsonArray.map { it.jsonObject }
+    /** O esquema exportado da versão 5 tem as três colunas da viagem compartilhada, com os padrões da migração. */
+    @Test fun esquemaV5TemAsColunasDaViagemCompartilhada() {
+        val entidades = schema(5)["entities"]!!.jsonArray.map { it.jsonObject }
         fun coluna(tabela: String, nome: String) = entidades
             .single { it["tableName"]!!.jsonPrimitive.content == tabela }["fields"]!!.jsonArray
             .map { it.jsonObject }

@@ -68,6 +68,13 @@ class LancamentoGastoTest {
         assertEquals("O valor máximo é R$ 99.999.999,99", r.erroValor)
     }
 
+    @Test fun valorEmReaisAcimaDoTetoOriginalAvisaOTetoEmReais() {
+        val r = valido().copy(valorTexto = "99.999.999.999,99")
+        assertTrue(r.valorDigitado > LimiteValor.MAXIMO_ORIGINAL)
+        assertFalse(r.podeSalvar)
+        assertEquals(LimiteValor.MENSAGEM, r.erroValor)
+    }
+
     @Test fun valorOriginalAcimaDoTetoDoServidorBloqueiaEAvisa() {
         val r = RascunhoGasto(
             moeda = "COP",
