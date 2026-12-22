@@ -516,6 +516,35 @@ class ComprasAguardandoViagemTest {
         assertEquals(0, banco().contar("gasto"))
     }
 
+    /** O dia saiu da viagem depois da folha abrir: nada grava e a compra volta à fila. */
+    @Test fun lancarEmDiaApagadoDevolveACompraParaAFila() = runTest {
+        val ciclo = viagemNoBanco()
+        val item = compra()
+        fila.adicionar(item)
+        val repo = repositorio()
+        val destino = ViagemDoDia.viagemEDia(
+            item.recebidaEm.comoLocalDate(fuso),
+            repo.observarViagens().first(),
+            fuso,
+        )!!
+        val dia = checkNotNull(banco().diaDao().buscar(destino.dia.id, userId))
+        check(banco().diaDao().atualizar(dia.copy(deletadoEm = Instant.parse("2026-12-01T00:00:00Z")), userId))
+
+        try {
+            ViagemDoDia.lancar(item, destino.dia, repo, fila) { false }
+            fail("lancar num dia apagado tinha que falhar")
+        } catch (e: DiaApagado) {
+            assertEquals(DiaApagado.MENSAGEM, e.message)
+        }
+
+        assertEquals(listOf(item), fila.ler(userId))
+        assertEquals(0, banco().contar("gasto"))
+        assertEquals(
+            0,
+            BigDecimal.ZERO.compareTo(banco().cicloDao().buscar(ciclo.id, userId)!!.gastoTotal),
+        )
+    }
+
     /**
      * O `contem` da 1ª tentativa roda um 2º `lancar` inteiro da mesma compra
      * antes de responder: no Android o id já está em `emAndamento`, então o

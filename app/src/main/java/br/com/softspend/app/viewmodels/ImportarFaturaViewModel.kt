@@ -19,6 +19,7 @@ import br.com.softspend.app.services.AcessoAssinatura
 import br.com.softspend.app.services.AcessoSemPlanos
 import br.com.softspend.app.services.ArquivoFatura
 import br.com.softspend.app.services.Consentimento
+import br.com.softspend.app.services.DiaApagado
 import br.com.softspend.app.services.EsperaComTeto
 import br.com.softspend.app.services.LeituraComprovante
 import br.com.softspend.app.services.Repositorio
@@ -451,6 +452,7 @@ class ImportarFaturaViewModel(
 
         var criados = 0
         var falharam = 0
+        var falhasDiaApagado = 0
         for (item in conferencia.compras) {
             if (!item.marcada || !item.ehFaltam) continue
             val dia = item.dia ?: continue
@@ -461,6 +463,7 @@ class ImportarFaturaViewModel(
                 throw e
             } catch (e: Exception) {
                 falharam++
+                if (e is DiaApagado) falhasDiaApagado++
                 registrar("Gasto da fatura não criado: ${e::class.simpleName}")
             }
         }
@@ -487,6 +490,7 @@ class ImportarFaturaViewModel(
             emSegundoPlano = emSegundoPlano,
             vinculosNaoDesfeitos = falhasVinculos.vinculosNaoDesfeitos,
             confirmacoesNaoEnviadas = falhasVinculos.confirmacoesNaoEnviadas,
+            falhasDiaApagado = falhasDiaApagado,
         )
         _estado.update { it.copy(etapa = EtapaFatura.Pronto, resumoImportacao = resumo) }
     }
@@ -601,6 +605,7 @@ class ImportarFaturaViewModel(
             emSegundoPlano: Boolean,
             vinculosNaoDesfeitos: Int = 0,
             confirmacoesNaoEnviadas: Int = 0,
+            falhasDiaApagado: Int = 0,
         ): String {
             val partes = mutableListOf<String>()
             if (criados > 0) {
@@ -608,9 +613,11 @@ class ImportarFaturaViewModel(
             } else if (falharam == 0) {
                 partes += "nenhum gasto novo"
             }
-            if (falharam > 0) {
-                partes += if (falharam == 1) "1 gasto não foi criado" else "$falharam gastos não foram criados"
+            val falhasComuns = falharam - falhasDiaApagado
+            if (falhasComuns > 0) {
+                partes += if (falhasComuns == 1) "1 gasto não foi criado" else "$falhasComuns gastos não foram criados"
             }
+            if (falhasDiaApagado > 0) partes += DiaApagado.MENSAGEM
             if (vinculosNaoDesfeitos > 0) {
                 partes += if (vinculosNaoDesfeitos == 1) {
                     "1 vínculo não foi desfeito no servidor"
