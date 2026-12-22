@@ -16,9 +16,9 @@ gasto, os avisos abaixo) ficam para a próxima tarefa.
 - `GET /usuario/ciclos/resumo` só manda as viagens em que a conta é convidada com `compartilhadas=true`: o app sempre
   manda (`NetworkManager.getCiclosResumo`). O cursor `antes_de` e a limpeza de viagem que sumiu do resumo não mudaram.
 
-## 2. Banco (versão 4)
+## 2. Banco (versão 5)
 
-`MigracaoViagemCompartilhada` (3 → 4), só colunas novas:
+`MigracaoViagemCompartilhada` (4 → 5), só colunas novas:
 
 | Tabela | Coluna | Tipo | Padrão |
 |---|---|---|---|
@@ -26,7 +26,7 @@ gasto, os avisos abaixo) ficam para a próxima tarefa.
 | `ciclo` | `membros` | TEXT NOT NULL (JSON) | `'[]'` |
 | `gasto` | `lancadoPor` | TEXT | — |
 
-Nada pendente se perde; nada enviado volta a pendente (`MigracaoTest.bancoV3AbreNaV4SemPerderNada`). Os três campos
+Nada pendente se perde; nada enviado volta a pendente (`MigracaoTest.bancoV4AbreNaV5SemPerderNada`). Os três campos
 são só leitura: nunca sobem, e toda leitura do servidor regrava `papel` e `membros` (mesmo com alteração local).
 
 ## 3. Rotas novas (`ViagemCompartilhadaAPI`, `ConvitesDaViagem`)
@@ -84,7 +84,7 @@ O Detalhe da viagem relê ao abrir e a cada volta do app ao primeiro plano (`Pri
   dono sai do convidado; 403 desfaz sem backoff; 404 de convidado tira a viagem com a frase e a contagem; 404 do
   dono não muda; 404 com a conta ainda na viagem segue a regra de sempre.
 - `ViagemCompartilhadaDTOTest`, `ViagemCompartilhadaAPITest` (`compartilhadas=true`, rotas, código fora do log),
-  `MigracaoTest` (3 → 4), `PoliticaDeReenvioTest` (o "403 outro" agora é `SemPermissao`).
+  `MigracaoTest` (4 → 5), `PoliticaDeReenvioTest` (o "403 outro" agora é `SemPermissao`).
 
 ## 8. Telas: convidar e entrar com código
 

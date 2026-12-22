@@ -42,6 +42,7 @@ import java.util.UUID
         Index(value = ["diaId"]),
         Index(value = ["clientId"]),
         Index(value = ["backendId"]),
+        Index(value = ["criadoEm"]),
     ],
 )
 data class GastosDia(

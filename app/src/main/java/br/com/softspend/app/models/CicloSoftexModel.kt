@@ -50,7 +50,7 @@ data class CicloSoftex(
     val criadoEm: Instant = agoraNoBanco(),
     val atualizadoEm: Instant = criadoEm,
     val deletadoEm: Instant? = null,
-    /** Viagem compartilhada (versão 4 do banco): o papel de quem está logado, do servidor. */
+    /** Viagem compartilhada (versão 5 do banco): o papel de quem está logado, do servidor. */
     @ColumnInfo(defaultValue = PapelNaViagem.DONO) val papel: String = PapelNaViagem.DONO,
     /** Quem participa (só leitura, do servidor); vazia na viagem que nunca foi compartilhada. */
     @ColumnInfo(defaultValue = MembrosNoBanco.VAZIO) val membros: List<MembroDaViagem> = emptyList(),
