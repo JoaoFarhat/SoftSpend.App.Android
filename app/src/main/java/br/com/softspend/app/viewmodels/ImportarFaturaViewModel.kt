@@ -13,6 +13,7 @@ import br.com.softspend.app.models.OpenFinanceMatchStatus
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.TipoCompraFatura
 import br.com.softspend.app.models.diasValidos
+import br.com.softspend.app.models.paraErro
 import br.com.softspend.app.network.APIError
 import br.com.softspend.app.network.FaturaApi
 import br.com.softspend.app.services.AcessoAssinatura
@@ -24,8 +25,14 @@ import br.com.softspend.app.services.EsperaComTeto
 import br.com.softspend.app.services.LeituraComprovante
 import br.com.softspend.app.services.Repositorio
 import br.com.softspend.app.services.TituloDoGasto
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.time.LocalDate
 import java.util.UUID
+import javax.net.ssl.SSLException
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -96,7 +103,7 @@ data class EstadoImportarFatura(
     val avisoPendentes: String? = null,
     /** O vencimento que a pessoa informa quando o arquivo não trouxe a data. */
     val vencimentoInformado: LocalDate,
-    /** O `403 subscription_required` (D9): a tela de escolha mostra o aviso. */
+    /** O `403 subscription_required` (D9): a escolha e a conferência mostram o aviso. */
     val avisoAssinatura: String? = null,
 ) {
     /** A leitura não achou o vencimento: a conferência pede a data antes do "Importar". */
@@ -446,6 +453,10 @@ class ImportarFaturaViewModel(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (acesso.tratarErroDeAcesso(e)) {
+                _estado.update { it.copy(etapa = EtapaFatura.Conferindo, avisoAssinatura = LeituraComprovante.AVISO_ASSINATURA) }
+                return
+            }
             _estado.update { it.copy(etapa = EtapaFatura.Erro(mensagemDeErro(e))) }
             return
         }
@@ -582,13 +593,22 @@ class ImportarFaturaViewModel(
             // 429 do teto diário: só libera amanhã — antes do 429 por minuto.
             if (erro is APIError && erro.limiteDiarioIA) return LIMITE_DIARIO
             if (erro is APIError.ServerError) {
-                return when (erro.statusCode) {
-                    503 -> IA_INDISPONIVEL
-                    429 -> MUITAS_LEITURAS
-                    else -> erro.mensagem
+                when (erro.statusCode) {
+                    503 -> return IA_INDISPONIVEL
+                    429 -> return MUITAS_LEITURAS
                 }
             }
-            return SEM_CONEXAO
+            return when (erro) {
+                is UnknownHostException,
+                is ConnectException,
+                is NoRouteToHostException,
+                is SocketException,
+                is SocketTimeoutException,
+                is SSLException,
+                -> SEM_CONEXAO
+                is APIError.ServerError -> erro.mensagem
+                else -> erro.paraErro().mensagem
+            }
         }
 
         internal fun textoPendentes(pendentes: Int): String? = when (pendentes) {

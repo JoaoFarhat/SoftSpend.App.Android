@@ -464,11 +464,12 @@ private fun Cabecalho(estado: EstadoImportarFatura) {
     }
 }
 
-/** Avisos dos gastos pendentes, do vencimento, do `soma_confere` e do servidor. */
+/** Avisos da assinatura, dos gastos pendentes, do vencimento, do `soma_confere` e do servidor. */
 @Composable
 private fun Avisos(estado: EstadoImportarFatura) {
     val fatura = estado.fatura
     val textos = buildList {
+        estado.avisoAssinatura?.let { add(it) }
         estado.avisoPendentes?.let { add("$it.") }
         if (estado.precisaVencimento) add(TextosFatura.SEM_VENCIMENTO)
         if (fatura?.somaConfere == false) {

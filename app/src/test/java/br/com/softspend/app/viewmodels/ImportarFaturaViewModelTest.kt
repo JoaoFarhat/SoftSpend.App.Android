@@ -23,6 +23,8 @@ import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
 import java.io.IOException
 import java.math.BigDecimal
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.time.LocalDate
 import java.util.Collections
 import kotlin.coroutines.cancellation.CancellationException
@@ -627,6 +629,25 @@ class ImportarFaturaViewModelTest {
         assertTrue(repo.gastosGravados.isEmpty())
     }
 
+    /** `403 subscription_required` no gravar: volta à conferência com o aviso, sem perder as escolhas. */
+    @Test fun assinaturaNecessariaAoGravarVoltaAConferirSemCriarGasto() = runTest {
+        val vm = viewModel()
+        conferindo(vm)
+        vm.marcarTodas()
+        val comprasAntes = vm.e.compras
+        api.erroAoGravar = APIError.ServerError(APIError.CODIGO_ASSINATURA_NECESSARIA, "-", 403)
+
+        vm.importar()
+
+        assertEquals(EtapaFatura.Conferindo, vm.e.etapa)
+        assertEquals(LeituraComprovante.AVISO_ASSINATURA, vm.e.avisoAssinatura)
+        assertEquals(comprasAntes, vm.e.compras)
+        assertEquals(listOf(1, 2), vm.e.faltam.filter { it.marcada }.map { it.id })
+        assertEquals(listOf("ler", "gravar"), api.chamadas) // sem criarGasto, sem conciliar
+        assertTrue(repo.gastosGravados.isEmpty())
+        assertNull(api.enviada)
+    }
+
     @Test fun cicloIdVaiNaLeitura() = runTest {
         val vm = viewModel()
         conferindo(vm)
@@ -1053,10 +1074,31 @@ class ImportarFaturaViewModelTest {
 
     @Test fun semRedeDaAFraseDeConexao() = runTest {
         val vm = viewModel()
-        api.erroAoLer = IOException("sem rede")
+        api.erroAoLer = UnknownHostException("sem rede")
         assertTrue(vm.preparar(byteArrayOf(1), ArquivoFatura.Tipo.OFX, "fatura.ofx"))
         vm.ler()
         assertEquals("Sem conexão com o servidor. Confira a internet e tente de novo.", mensagemDoErro(vm))
+    }
+
+    @Test fun timeoutDaAFraseDeConexao() = runTest {
+        val vm = viewModel()
+        api.erroAoLer = SocketTimeoutException("tempo esgotado")
+        assertTrue(vm.preparar(byteArrayOf(1), ArquivoFatura.Tipo.OFX, "fatura.ofx"))
+        vm.ler()
+        assertEquals(ImportarFaturaViewModel.SEM_CONEXAO, mensagemDoErro(vm))
+    }
+
+    @Test fun errosForaDoServidorUsamAFraseDoProprioErro() {
+        assertEquals(
+            "Sua conta mudou durante o envio. Tente de novo.",
+            ImportarFaturaViewModel.mensagemDeErro(APIError.SessaoTrocada()),
+        )
+        assertEquals(
+            "Não foi possível ler seu login neste celular. Entre de novo.",
+            ImportarFaturaViewModel.mensagemDeErro(APIError.LoginIlegivel()),
+        )
+        assertEquals("Erro inesperado", ImportarFaturaViewModel.mensagemDeErro(APIError.Unknown()))
+        assertEquals("Erro inesperado", ImportarFaturaViewModel.mensagemDeErro(IllegalStateException("falha interna")))
     }
 
     @Test fun outroErroDoServidorMostraAMensagemDele() = runTest {
