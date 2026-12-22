@@ -222,6 +222,12 @@ class GastoApagado : Exception(MENSAGEM) {
     }
 }
 
+class ViagemApagada : Exception(MENSAGEM) {
+    companion object {
+        const val MENSAGEM = "Esta viagem foi apagada. A edição não foi salva."
+    }
+}
+
 /**
  * Salva a edição do gasto e depois a nota (o `salvar` do `RascunhoGasto` do
  * iOS na edição): o gasto fica salvo mesmo se a nota falhar, e aí sobe
@@ -1229,7 +1235,8 @@ class RepositorioViagens(
         val saldo = ValoresViagem.diaria(total, dias)
         val datasNovas = (0 until dias).map { ida.plusDays(it.toLong()) }.toSet()
         banco.withTransaction {
-            val ciclo = cicloDao.buscar(cicloId, userId) ?: return@withTransaction
+            val ciclo = cicloDao.buscar(cicloId, userId)?.takeIf { it.deletadoEm == null }
+                ?: throw ViagemApagada()
             var gastoTotal = ciclo.gastoTotal
             val existentes = diaDao.listarDaViagem(cicloId, userId)
             val agora = Instant.now(relogio)

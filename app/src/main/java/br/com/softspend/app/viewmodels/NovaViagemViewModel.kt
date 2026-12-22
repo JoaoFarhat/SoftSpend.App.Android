@@ -14,6 +14,7 @@ import br.com.softspend.app.services.LimiteTexto
 import br.com.softspend.app.services.MoedaNaTela
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.Repositorio
+import br.com.softspend.app.services.ViagemApagada
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.ZoneId
@@ -253,7 +254,7 @@ class NovaViagemViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val frase = if (e is ErroSemEspaco) {
+                val frase = if (e is ErroSemEspaco || e is ViagemApagada) {
                     e.message ?: ""
                 } else if (id != null) {
                     "Não foi possível salvar a viagem. Tente novamente."

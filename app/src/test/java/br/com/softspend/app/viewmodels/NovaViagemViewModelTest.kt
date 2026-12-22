@@ -8,6 +8,7 @@ import br.com.softspend.app.services.ErroSemEspaco
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.Repositorio
+import br.com.softspend.app.services.ViagemApagada
 import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
 import java.math.BigDecimal
@@ -485,6 +486,24 @@ class NovaViagemViewModelTest {
         assertEquals("Não foi possível salvar a viagem. Tente novamente.", vm.estado.value.erroSalvar)
         assertNotNull(vm.estado.value.formulario)
         assertFalse(vm.estado.value.concluido)
+    }
+
+    @Test fun viagemApagadaAoSalvarMostraAFraseENaoFecha() {
+        val viagem = viagemSincronizada()
+        repo.viagens.value = listOf(viagem)
+        val vm = editar(viagem)
+        vm.mudarDestino("Recife, PE")
+        repo.erroNaProximaEscrita = ViagemApagada()
+
+        vm.salvar()
+        scheduler.advanceUntilIdle()
+
+        val estado = vm.estado.value
+        assertEquals("Esta viagem foi apagada. A edição não foi salva.", estado.erroSalvar)
+        assertFalse(estado.salvando)
+        assertFalse(estado.concluido)
+        assertEquals("Recife, PE", estado.formulario!!.destino)
+        assertTrue(repo.viagensGravadas.isEmpty())
     }
 
     /** O que foi digitado na edição também sobrevive: a viagem do banco não sobrescreve. */
