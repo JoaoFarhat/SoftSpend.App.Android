@@ -113,10 +113,11 @@ O Detalhe da viagem relê ao abrir e a cada volta do app ao primeiro plano (`Pri
 
 ## 9. Telas: participantes, sair e "lançado por"
 
-- **Quem está na viagem** (Detalhe da viagem, antes da busca; `QuemEstaNaViagem` em `ViagensView.kt`): só quando
-  a viagem tem convidado (`Viagem.ehCompartilhada`). Dono primeiro, depois os convidados pela data de entrada
-  (`membrosEmOrdem`); cada linha mostra o nome de usuário e "Dono"/"Convidado". O e-mail nunca chega ao aparelho
-  (`MembroResponse.ler` só lê `id`, `username`, `papel`, `entrou_em`).
+- **Quem está na viagem** (Detalhe da viagem, antes da busca; `QuemEstaNaViagem` em `ViagensView.kt`): com
+  convidado, dono primeiro e depois os convidados pela data de entrada (`membrosEmOrdem`); cada linha mostra o nome
+  de usuário e "Dono"/"Convidado". O e-mail nunca chega ao aparelho (`MembroResponse.ler` só lê `id`, `username`,
+  `papel`, `entrou_em`). Quando o dono remove o último convidado, o servidor volta a devolver só o dono: a lista o
+  mantém e mostra "Só você está nesta viagem.", em vez de sumir ou ficar sem explicação.
 - **Dono:** "Remover" em cada convidado → "Remover NOME da viagem?" / "Os gastos que a pessoa lançou ficam nela." →
   `DELETE .../participantes/{id}` e releitura da viagem (`ConvitesDaViagem.removerParticipante`). Nunca vê "Sair".
 - **Convidado:** o menu perde "Editar viagem" e "Excluir viagem" (e, com eles, criar e apagar dias); o Início perde
@@ -138,7 +139,7 @@ O Detalhe da viagem relê ao abrir e a cada volta do app ao primeiro plano (`Pri
   (`lancadoPor` igual ao id da conta logada, ou gasto ainda não enviado, que só pode ter sido lançado neste
   aparelho) ou nada (gasto antigo sem `lancado_por`, conta que já saiu da lista, viagem só do dono).
 - **Cartão da lista de viagens** (`rotuloCompartilhada`): "Compartilhada · N pessoas" (N = membros), também no
-  TalkBack. Viagem só do dono: nenhuma linha nova em lugar nenhum.
+  TalkBack. Quando só o dono resta, o cartão volta a não mostrar "Compartilhada".
 - `a_reembolsar` e "quem pagou" seguem a tarefa de 22/12 (soma de todos os gastos que o aparelho tem); esta tarefa
   não mexe neles.
 - Testes: `ParticipantesDaViagemViewModelTest` (ordem, dono, convidado, offline, viagem só do dono),

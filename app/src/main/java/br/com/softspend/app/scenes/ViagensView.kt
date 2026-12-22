@@ -638,6 +638,14 @@ private fun QuemEstaNaViagem(
                 }
             }
         }
+        estado.avisoSozinho?.let { aviso ->
+            Text(
+                aviso,
+                fontSize = 13.sp,
+                color = coresTema.textoFraco,
+                modifier = Modifier.padding(top = Espaco.p),
+            )
+        }
         if (estado.podeSair) {
             TextButton(
                 onClick = aoSair,

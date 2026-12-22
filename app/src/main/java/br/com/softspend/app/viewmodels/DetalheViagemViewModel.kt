@@ -13,6 +13,7 @@ import br.com.softspend.app.models.ehCompartilhada
 import br.com.softspend.app.models.membrosEmOrdem
 import br.com.softspend.app.models.nomeCidade
 import br.com.softspend.app.models.paraErro
+import br.com.softspend.app.network.APIError
 import br.com.softspend.app.services.ParticipantesDaViagem
 import br.com.softspend.app.services.Repositorio
 import java.util.UUID
@@ -66,9 +67,25 @@ data class EstadoDetalheViagem(
     /** "Editar viagem" e "Excluir viagem" (e, por elas, criar e apagar dias): só o dono. */
     val podeEditar: Boolean get() = ehDono
 
-    /** "Quem está na viagem": só aparece quando há convidados (viagem só do dono não muda). */
+    /**
+     * "Quem está na viagem": com convidados, todos em ordem. Quando o último
+     * convidado sai, o servidor devolve só o dono: ele fica na lista com o
+     * [avisoSozinho], em vez de a seção sumir ou ficar sem explicação.
+     */
     val participantes: List<MembroDaViagem>
-        get() = if (viagem?.ehCompartilhada == true) membrosEmOrdem(viagem.membros) else emptyList()
+        get() = when {
+            viagem?.ehCompartilhada == true -> membrosEmOrdem(viagem.membros)
+            sozinhoNaViagem -> viagem?.membros.orEmpty()
+            else -> emptyList()
+        }
+
+    /** O servidor devolveu só o dono da viagem do dono: a viagem voltou a ser só dele. */
+    private val sozinhoNaViagem: Boolean
+        get() = ehDono && viagem?.membros?.singleOrNull()?.papel == PapelNaViagem.DONO
+
+    /** A explicação da lista que voltou a ter só o dono. */
+    val avisoSozinho: String?
+        get() = if (sozinhoNaViagem) SO_VOCE_NA_VIAGEM else null
 
     /** O dono tira convidados; nunca a si mesmo. */
     fun podeRemover(membro: MembroDaViagem): Boolean =
@@ -95,6 +112,7 @@ data class EstadoDetalheViagem(
     companion object {
         const val TITULO_PARTICIPANTES = "Quem está na viagem"
         const val TEXTO_REMOVER = "Os gastos que a pessoa lançou ficam nela."
+        const val SO_VOCE_NA_VIAGEM = "Só você está nesta viagem."
         const val TITULO_SAIR = "Sair da viagem?"
         const val TEXTO_SAIR = "Você deixa de ver esta viagem. Os gastos que você lançou ficam nela."
         const val AVISO_SEM_CONEXAO = "Precisa de conexão."
@@ -311,7 +329,12 @@ class DetalheViagemViewModel(
         _estado.update { it.copy(mexendoNosMembros = true) }
         viewModelScope.launch {
             try {
-                val meuId = _estado.value.meuId ?: usuarioId() ?: return@launch
+                val meuId = _estado.value.meuId ?: usuarioId()
+                if (meuId == null) {
+                    // Sem o id não dá para montar o DELETE: falha visível, sem rede e sem tirar a viagem.
+                    _estado.update { it.copy(erro = APIError.Unknown().paraErro()) }
+                    return@launch
+                }
                 if (repositorio.contarAlteracoesDaViagem(id) > 0) {
                     _estado.update { it.copy(saidaBloqueada = bloqueioDaSaida(it.viagem)) }
                     return@launch

@@ -105,16 +105,26 @@ class ParticipantesDaViagemViewModelTest {
         assertEquals("Quem está na viagem", EstadoDetalheViagem.TITULO_PARTICIPANTES)
     }
 
-    @Test fun viagemSemConvidadosNaoGanhaLinhaNova() {
-        for (membros in listOf(emptyList(), listOf(dono))) {
-            val vm = abrir(viagem(PapelNaViagem.DONO, membros), meuId = dono.id)
-            val estado = vm.estado.value
-            assertTrue(estado.participantes.isEmpty())
-            assertFalse(estado.podeSair)
-            // Só do dono: o menu segue como antes.
-            assertTrue(estado.podeEditar)
-            assertTrue(estado.podeConvidar)
-        }
+    @Test fun viagemSemMembrosCarregadosNaoGanhaLinhaNova() {
+        val vm = abrir(viagem(PapelNaViagem.DONO, emptyList()), meuId = dono.id)
+        val estado = vm.estado.value
+        assertTrue(estado.participantes.isEmpty())
+        assertNull(estado.avisoSozinho)
+        assertFalse(estado.podeSair)
+        // Só do dono: o menu segue como antes.
+        assertTrue(estado.podeEditar)
+        assertTrue(estado.podeConvidar)
+    }
+
+    @Test fun listaComSoODonoMostraODonoEAExplicacao() {
+        val vm = abrir(viagem(PapelNaViagem.DONO, listOf(dono)), meuId = dono.id)
+        val estado = vm.estado.value
+        assertEquals(listOf(dono), estado.participantes)
+        assertEquals("Só você está nesta viagem.", estado.avisoSozinho)
+        assertFalse(estado.podeRemover(dono))
+        assertFalse(estado.podeSair)
+        assertTrue(estado.podeEditar)
+        assertTrue(estado.podeConvidar)
     }
 
     // endregion
