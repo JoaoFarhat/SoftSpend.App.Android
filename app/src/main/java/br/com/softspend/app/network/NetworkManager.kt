@@ -252,6 +252,10 @@ class NetworkManager(
     private val dormir: suspend (Duration) -> Unit = { delay(it) },
     private val registrar: (String) -> Unit = { Log.i(TAG, it) },
     private val despachante: CoroutineDispatcher = Dispatchers.IO,
+    /** Revoga no servidor o refresh de um par renovado que foi descartado
+     *  (a sessão acabou ou trocou durante a renovação). `null`: um
+     *  `POST /auth/logout` em segundo plano, sem esperar resposta. */
+    revogarParDescartado: ((String) -> Unit)? = null,
 ) : RedefinicaoSenhaAPI, SyncApi, ListasAPI, ExportarAPI, ExtracaoAPI, FaturaApi, CotacaoApi {
     private val baseUrl = baseUrl.trimEnd('/')
     private val refresher = TokenRefresher()
@@ -259,10 +263,25 @@ class NetworkManager(
     /** Par renovado que o cofre recusou gravar, esperando nova tentativa. */
     private val parPendente = AtomicReference<ParDeTokensPendente?>(null)
 
-    /** Serializa as gravações de par no cofre (a do par renovado e a
-     *  retentativa do pendente): uma retentativa que leu o pendente velho não
-     *  o grava depois do par novo. */
+    /**
+     * A trava dos tokens da sessão. Serializa:
+     * - a conferência de sessão + gravação do par renovado (uma região só);
+     * - a retentativa do par pendente (uma que leu o pendente velho não o
+     *   grava depois do par novo);
+     * - a saída de sessão ([comTravaDosTokens]: ler o refresh para revogar,
+     *   descartar o pendente e apagar o cofre). Assim nenhum par renovado é
+     *   gravado depois de a pessoa sair.
+     */
     private val gravacaoDoPar = Any()
+
+    /** Quantas saídas de sessão já descartaram os tokens (protegido por
+     *  [gravacaoDoPar]): a renovação que viu o número mudar durante a própria
+     *  região não grava. */
+    private var saidasDeSessao = 0L
+
+    private val revogarParDescartado: (String) -> Unit = revogarParDescartado ?: { refreshToken ->
+        refresher.revogarEmSegundoPlano(refreshToken)
+    }
 
     /** Logout por login ilegível já disparado: vários pedidos em voo não
      *  deslogam várias vezes. Zera numa leitura que acha o token. */
@@ -322,10 +341,22 @@ class NetworkManager(
     }
 
     /** Descarta o par pendente: logout, troca de conta e `deleteAccount`.
-     *  Quem desloga chama junto com o [CofreDeTokens.apagarTokens]. */
-    fun descartarParDeTokensPendente() {
+     *  Quem desloga chama junto com o [CofreDeTokens.apagarTokens], dentro de
+     *  [comTravaDosTokens]. Conta como saída de sessão: uma renovação no meio
+     *  da região de gravação não grava mais. */
+    fun descartarParDeTokensPendente(): Unit = synchronized(gravacaoDoPar) {
         parPendente.set(null)
+        saidasDeSessao++
     }
+
+    /**
+     * Roda [bloco] na trava da gravação do par. A saída de sessão do
+     * `AuthService` lê o refresh para revogar, descarta o pendente e apaga o
+     * cofre aqui dentro: uma renovação que já conferiu a sessão termina de
+     * gravar antes (e a saída apaga e revoga o par novo), ou espera e, depois,
+     * vê a sessão encerrada e descarta o par.
+     */
+    fun <T> comTravaDosTokens(bloco: () -> T): T = synchronized(gravacaoDoPar) { bloco() }
 
     /** O cofre não leu o login: logout local, sem revogar no servidor, uma
      *  vez só por sessão ilegível. */
@@ -803,9 +834,9 @@ class NetworkManager(
                 throw erro
             }
             // Só grava se o cofre ainda é da sessão que renovou: senão os
-            // tokens de A iriam por cima dos de B.
-            conferirMesmaSessao(refreshToken)
-            gravarParRenovado(ParDeTokensPendente(refreshToken = resposta.refreshToken, accessToken = resposta.accessToken))
+            // tokens de A iriam por cima dos de B, ou ressuscitariam uma
+            // sessão que a pessoa encerrou.
+            conferirEGravar(refreshToken, ParDeTokensPendente(refreshToken = resposta.refreshToken, accessToken = resposta.accessToken))
             // A conta desta sessão existe: o servidor acabou de renovar o login
             // dela. Falha de quem escuta não derruba a renovação.
             try {
@@ -814,6 +845,47 @@ class NetworkManager(
                 registrar("aoRenovar falhou: ${erro::class.simpleName}")
             }
             return resposta
+        }
+
+        /**
+         * Conferência da sessão e gravação do [par] numa região só, a mesma
+         * trava da saída de sessão ([comTravaDosTokens]): um "Sair" no meio
+         * não deixa o par novo no cofre nem em memória. A sessão acabou ou
+         * trocou: o par é descartado, o refresh dele é revogado no servidor
+         * em segundo plano (senão continuaria válido por 7 dias) e o erro da
+         * conferência sobe.
+         */
+        private fun conferirEGravar(refreshToken: String, par: ParDeTokensPendente) {
+            try {
+                synchronized(gravacaoDoPar) {
+                    val saidasAntes = saidasDeSessao
+                    conferirMesmaSessao(refreshToken)
+                    if (saidasDeSessao != saidasAntes) throw APIError.SessaoTrocada()
+                    gravarParRenovado(par)
+                }
+            } catch (erro: APIError) {
+                registrar("Par de tokens renovado descartado: sessão encerrada ou trocada")
+                try {
+                    revogarParDescartado(par.refreshToken)
+                } catch (falha: Exception) {
+                    registrar("Revogação do par descartado falhou: ${falha::class.simpleName}")
+                }
+                throw erro
+            }
+        }
+
+        /** `POST /auth/logout` do [refreshToken] no escopo do refresher, sem
+         *  esperar a resposta; falha fica só no log (sem token). */
+        fun revogarEmSegundoPlano(refreshToken: String) {
+            escopo.launch {
+                try {
+                    logout(refreshToken)
+                } catch (erro: CancellationException) {
+                    throw erro
+                } catch (erro: Throwable) {
+                    registrar("Revogação do par descartado não saiu: ${erro::class.simpleName}")
+                }
+            }
         }
 
         /** O cofre ainda tem [refreshToken]? Ilegível lança [APIError.LoginIlegivel]
