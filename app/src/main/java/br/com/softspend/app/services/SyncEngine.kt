@@ -326,7 +326,7 @@ class SyncEngine(
             if (cicloDao.apagar(id, userId) == 0) registrar("$etapa: viagem não existe mais no aparelho")
         }
 
-        /** 404 no POST do gasto (o dia foi apagado) ou no PUT já confirmado pelo GET: apagado em outro aparelho. */
+        /** 404 no POST do gasto (o dia foi apagado). */
         private suspend fun descartarGasto(id: UUID, etapa: String) = gravar(etapa) {
             gastoDao.buscar(id, userId)?.let { descartarNaTransacao(it) }
                 ?: registrar("$etapa: gasto não existe mais no aparelho")
