@@ -319,6 +319,43 @@ class ViagemCompartilhadaSyncTest {
         assertTrue(avisos.pendentes.value.isEmpty())
     }
 
+    /**
+     * A conferência do 404 falhou (rede ou 5xx): não dá para saber se a conta
+     * saiu. Nada é descartado; o gasto entra no backoff como falha comum e a
+     * próxima rodada confere de novo.
+     */
+    @Test fun conferenciaQueFalhaNaoDescartaETentaDeNovoDepois() = runTest {
+        for (erro in listOf(FakeSyncApi.erroSimulado(), java.io.IOException("sem rede"))) {
+            val ciclo = lerViagemCompartilhada()
+            val dia = cenario.banco.diaDao().listarDaViagem(ciclo.id, eu).first()
+            val taxi = cenario.inserirGasto(dia.id, valor = BigDecimal("12"), titulo = "Táxi")
+            val remoto = checkNotNull(ciclo.backendId)
+            api.tirarAcesso(remoto)
+            api.falhar(GET_CICLO, erro)
+
+            sync()
+
+            // Nada saiu: a viagem, os dias e o gasto novo continuam no aparelho.
+            assertNotNull(cenario.ciclo(ciclo.id))
+            assertEquals(2, cenario.banco.diaDao().listarDaViagem(ciclo.id, eu).size)
+            val depois = checkNotNull(cenario.gasto(taxi.id))
+            assertEquals(SyncStatus.FAILED, depois.syncStatus)
+            assertEquals(1, depois.tentativas)
+            assertNotNull(depois.proximaTentativaEm)
+            assertEquals(PoliticaDeReenvio.mensagem(erro), depois.syncError)
+            assertTrue(avisos.pendentes.value.isEmpty())
+
+            // A conferência volta a responder (404): agora sim a viagem sai, com o aviso.
+            api.pararDeFalhar(GET_CICLO)
+            sync()
+            assertNull(cenario.ciclo(ciclo.id))
+            val aviso = avisos.pendentes.value.single() as AvisoDaViagem.SaiuDaViagem
+            assertEquals(1, aviso.gastosNaoEnviados)
+            avisos.mostrado(aviso)
+            api.limparChamadas()
+        }
+    }
+
     @Test fun naoEncontradoDoGastoComAContaAindaNaViagemSegueComoODono() = runTest {
         val ciclo = lerViagemCompartilhada()
         val jantar = gastoLocal("Jantar")
