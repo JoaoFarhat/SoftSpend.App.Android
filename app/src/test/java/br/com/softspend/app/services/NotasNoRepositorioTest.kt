@@ -6,7 +6,6 @@ import br.com.softspend.app.models.DiaSoftexResponse
 import br.com.softspend.app.models.GastosDia
 import br.com.softspend.app.models.GastosDiaResponse
 import br.com.softspend.app.models.SyncStatus
-import br.com.softspend.app.network.APIError
 import java.io.File
 import java.math.BigDecimal
 import java.util.UUID
@@ -198,7 +197,7 @@ class NotasNoRepositorioTest {
     @Test fun falhaAoGravarALinhaApagaOArquivo() = runTest {
         diaVivo()
 
-        esperarErro(APIError.ServerError::class.java) {
+        esperarErro(DiaApagado::class.java) {
             c.repo.criarGasto(UUID.randomUUID(), "X", BigDecimal("1"), Categoria.OUTROS, ComprovanteParaGravar(foto))
         }
         esperarErro(GastoApagado::class.java) { c.repo.anexarComprovante(UUID.randomUUID(), foto, "image/jpeg") }

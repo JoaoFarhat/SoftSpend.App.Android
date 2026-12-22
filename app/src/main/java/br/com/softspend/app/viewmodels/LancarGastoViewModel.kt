@@ -35,6 +35,7 @@ import br.com.softspend.app.services.AvisosDeDiaria
 import br.com.softspend.app.services.LembreteFimDoDiaApp
 import br.com.softspend.app.services.ErroSemEspaco
 import br.com.softspend.app.services.FalhaComprovante
+import br.com.softspend.app.services.DiaApagado
 import br.com.softspend.app.services.GastoApagado
 import br.com.softspend.app.services.LeituraComprovante
 import br.com.softspend.app.services.NotaFiscal
@@ -884,6 +885,7 @@ class LancarGastoViewModel(
         internal fun fraseDaFalha(e: Exception): String = when (e) {
             is ErroSemEspaco -> e.message.orEmpty()
             is GastoApagado -> GastoApagado.MENSAGEM
+            is DiaApagado -> DiaApagado.MENSAGEM
             is FalhaComprovante -> FalhaComprovante.MENSAGEM
             is ErroDeComprovante -> ErroDeComprovante.MENSAGEM_FALHA_AO_PROTEGER
             else -> FALHA_AO_SALVAR

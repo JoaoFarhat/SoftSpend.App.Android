@@ -222,6 +222,16 @@ class GastoApagado : Exception(MENSAGEM) {
     }
 }
 
+/**
+ * O dia escolhido saiu da viagem antes da gravação (a frase é a do iPhone,
+ * letra por letra). Nada dessa gravação entra no banco.
+ */
+class DiaApagado : Exception(MENSAGEM) {
+    companion object {
+        const val MENSAGEM = "Este dia não faz mais parte da viagem. O gasto não foi salvo."
+    }
+}
+
 class ViagemApagada : Exception(MENSAGEM) {
     companion object {
         const val MENSAGEM = "Esta viagem foi apagada. A edição não foi salva."
@@ -231,8 +241,8 @@ class ViagemApagada : Exception(MENSAGEM) {
 /**
  * Salva a edição do gasto e depois a nota (o `salvar` do `RascunhoGasto` do
  * iOS na edição): o gasto fica salvo mesmo se a nota falhar, e aí sobe
- * [FalhaComprovante]. [GastoApagado] atravessa sem embrulho. [anexar] vale
- * antes de [remover].
+ * [FalhaComprovante]. [GastoApagado] e [DiaApagado] atravessam sem embrulho.
+ * [anexar] vale antes de [remover].
  */
 suspend fun Repositorio.editarGastoComComprovante(
     gastoId: UUID,
@@ -254,6 +264,8 @@ suspend fun Repositorio.editarGastoComComprovante(
     } catch (e: CancellationException) {
         throw e
     } catch (e: GastoApagado) {
+        throw e
+    } catch (e: DiaApagado) {
         throw e
     } catch (e: Exception) {
         throw FalhaComprovante(e)
@@ -1340,9 +1352,10 @@ class RepositorioViagens(
         var gravou = false
         try {
             banco.withTransaction {
-                val dia = diaDao.buscar(diaId, userId)
-                    ?: throw APIError.ServerError("Dia selecionado não encontrado no ciclo atual", "-", 404)
-                val ciclo = cicloDao.buscar(dia.cicloId, userId) ?: return@withTransaction
+                val dia = diaDao.buscar(diaId, userId)?.takeIf { it.deletadoEm == null }
+                    ?: throw DiaApagado()
+                val ciclo = cicloDao.buscar(dia.cicloId, userId)?.takeIf { it.deletadoEm == null }
+                    ?: throw DiaApagado()
                 val gasto = GastosDia(
                     diaId = diaId, valor = valor, titulo = LimiteTexto.titulo(titulo), categoria = categoria,
                     // O `recebidaEm` da fila "sem viagem" (fase 5e); lançamento comum = agora.
@@ -1471,10 +1484,10 @@ class RepositorioViagens(
             val gasto = gastoDao.buscar(gastoId, userId)?.takeIf { it.deletadoEm == null }
                 ?: throw GastoApagado()
             val diaAntigo = diaDao.buscar(gasto.diaId, userId)
-            val diaNovo = diaDao.buscar(diaId, userId)
-                ?: throw APIError.ServerError("Dia de destino não encontrado", "-", 404)
-            if (diaNovo.deletadoEm != null) throw GastoApagado()
-            val ciclo = cicloDao.buscar(diaNovo.cicloId, userId) ?: return@withTransaction
+            val diaNovo = diaDao.buscar(diaId, userId)?.takeIf { it.deletadoEm == null }
+                ?: throw DiaApagado()
+            val ciclo = cicloDao.buscar(diaNovo.cicloId, userId)?.takeIf { it.deletadoEm == null }
+                ?: throw DiaApagado()
             val diferenca = valor.subtract(gasto.valor)
             gastoDao.atualizar(
                 moeda.aplicar(

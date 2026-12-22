@@ -11,6 +11,7 @@ import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.network.CotacaoApi
 import br.com.softspend.app.network.CotacaoSugerida
 import br.com.softspend.app.services.BancadaDeAvisos
+import br.com.softspend.app.services.DiaApagado
 import br.com.softspend.app.services.ErroSemEspaco
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.GastoApagado
@@ -261,6 +262,21 @@ class LancarGastoViewModelTest {
             vm.estado.value.rascunho.aviso,
         )
         assertFalse(vm.estado.value.concluido)
+    }
+
+    @Test fun diaApagadoMostraAFraseDoErroENaoFecha() {
+        val vm = lancar(viagemComGastoHoje())
+        preencher(vm)
+        repo.erroNaProximaEscrita = DiaApagado()
+        vm.salvar()
+        scheduler.advanceUntilIdle()
+
+        val e = vm.estado.value
+        assertEquals(DiaApagado.MENSAGEM, e.rascunho.aviso)
+        assertFalse(e.rascunho.salvando)
+        assertFalse(e.concluido)
+        assertEquals("Almoço", e.rascunho.titulo)
+        assertTrue(repo.gastosGravados.isEmpty())
     }
 
     // endregion

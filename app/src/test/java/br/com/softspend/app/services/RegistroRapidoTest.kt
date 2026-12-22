@@ -450,6 +450,44 @@ class RegistroRapidoTest {
         assertFalse(File(pasta.root, ComprasAguardandoViagem.NOME_ARQUIVO).exists())
     }
 
+    @Test fun diaApagadoNaCorridaDaGravacaoRecusaComAFrase() = runTest {
+        val viagemDeHoje = viagemDeTeste(ida = hoje, volta = hoje)
+        val dia = viagemDeHoje.dias.single()
+        val repositorioQueFalhaNaGravacao = object : Repositorio by FakeRepositorioViagens() {
+            override suspend fun destinoNoDia(data: LocalDate, fuso: ZoneId): ViagemDoDia.Destino =
+                ViagemDoDia.Destino(viagemDeHoje, dia)
+
+            override suspend fun criarGasto(
+                diaId: UUID,
+                titulo: String,
+                valor: BigDecimal,
+                categoria: Categoria,
+                comprovante: ComprovanteParaGravar?,
+                criadoEm: Instant?,
+                moedaOriginal: String?,
+                valorOriginal: BigDecimal?,
+                cotacao: BigDecimal?,
+            ) {
+                throw DiaApagado()
+            }
+        }
+
+        val resultado = RegistroRapido.registrar(
+            valor = "12,34",
+            estabelecimento = "Padaria",
+            usuario = usuario,
+            fila = fila,
+            repositorio = repositorioQueFalhaNaGravacao,
+            semEspaco = { false },
+            agora = agora,
+            fuso = fuso,
+        )
+
+        assertEquals(ResultadoRegistro.Recusado(MotivoRecusa.DiaApagado), resultado)
+        assertEquals(DiaApagado.MENSAGEM, RegistroRapido.texto(resultado))
+        assertTrue(fila.todas().isEmpty())
+    }
+
     // endregion
 
     // region Aviso de diária depois de gravar (D6)

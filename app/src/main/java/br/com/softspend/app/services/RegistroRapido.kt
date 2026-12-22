@@ -18,7 +18,7 @@ import kotlinx.coroutines.flow.first
 // a checagem de moeda (D4): no Android quem digita é a pessoa, não a automação.
 
 /** Por que o registro foi recusado (nada foi gravado). */
-enum class MotivoRecusa { SemUsuario, ValorInvalido, SemEspaco }
+enum class MotivoRecusa { SemUsuario, ValorInvalido, SemEspaco, DiaApagado }
 
 /** O que o registro rápido fez; a tela monta a frase com [RegistroRapido.texto]. */
 sealed interface ResultadoRegistro {
@@ -89,13 +89,17 @@ object RegistroRapido {
         val hoje = DiaDoCalendario.diaDoInstante(agora, fuso)
         val destino = repositorio.destinoNoDia(hoje, fuso)
         if (destino != null) {
-            repositorio.criarGasto(
-                diaId = destino.dia.id,
-                titulo = titulo,
-                valor = quantia,
-                categoria = categoria,
-                criadoEm = agora,
-            )
+            try {
+                repositorio.criarGasto(
+                    diaId = destino.dia.id,
+                    titulo = titulo,
+                    valor = quantia,
+                    categoria = categoria,
+                    criadoEm = agora,
+                )
+            } catch (e: DiaApagado) {
+                return ResultadoRegistro.Recusado(MotivoRecusa.DiaApagado)
+            }
             avisar(avisos, repositorio, destino.viagem.id, hoje)
             return ResultadoRegistro.Gravado(titulo, quantia, destino.viagem.titulo, destino.dia.data)
         }
@@ -127,6 +131,7 @@ object RegistroRapido {
             MotivoRecusa.SemUsuario -> "Abra o SoftSpend e entre na sua conta."
             MotivoRecusa.ValorInvalido -> "Não entendi o valor da compra."
             MotivoRecusa.SemEspaco -> "Sem espaço no celular; libere espaço e lance no app."
+            MotivoRecusa.DiaApagado -> DiaApagado.MENSAGEM
         }
     }
 

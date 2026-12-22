@@ -14,6 +14,7 @@ import br.com.softspend.app.models.gruposViagens
 import br.com.softspend.app.network.APIError
 import br.com.softspend.app.network.FakeListasAPI
 import java.math.BigDecimal
+import java.nio.file.Files
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Collections
@@ -58,12 +59,18 @@ import org.robolectric.annotation.Config
 class RepositorioViagensTest {
 
     /** Banco em memória + API falsa + repositório real, como o `CenarioDeSync` dos testes do motor. */
-    private class Cenario : AutoCloseable {
+    private class Cenario(comNotas: Boolean = false) : AutoCloseable {
         val s = CenarioDeSync()
         val api = FakeListasAPI()
         var conectado = true
         var semEspaco = false
         var envios = 0
+
+        /** Pasta temporária de notas (só nos testes que conferem a limpeza do comprovante). */
+        val raizNotas = if (comNotas) Files.createTempDirectory("notas-test").toFile() else null
+        val notas = raizNotas?.let {
+            NotasCifradas(it, ComprovanteCrypto(ArmazemDeChaveEmMemoria(), registrar = {}), registrar = {})
+        }
 
         /** Cada `Viagem` montada (id + a thread): mede a releitura e onde o mapeamento roda. */
         val viagensMapeadas = Collections.synchronizedList(mutableListOf<UUID>())
@@ -73,6 +80,7 @@ class RepositorioViagensTest {
         val repo = RepositorioViagens(
             banco = s.banco,
             api = api,
+            notas = notas,
             usuarioAtual = { s.usuario.id },
             estaConectado = { conectado },
             semEspaco = { semEspaco },
@@ -86,7 +94,15 @@ class RepositorioViagensTest {
             gastoDaoParaTeste = gastoDao,
         )
 
-        override fun close() = s.close()
+        fun arquivosDeNota(): List<String> {
+            val pasta = notas?.pasta(s.userId) ?: return emptyList()
+            return pasta.list().orEmpty().toList()
+        }
+
+        override fun close() {
+            s.close()
+            raizNotas?.deleteRecursively()
+        }
     }
 
     private lateinit var c: Cenario
@@ -1037,6 +1053,65 @@ class RepositorioViagensTest {
         assertEquals(1, c.envios)
     }
 
+    @Test fun criarEmDiaApagadoLancaDiaApagadoSemGastoTotalOuNota() = runTest {
+        c = Cenario(comNotas = true)
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        c.s.somarAoTotal(ciclo.id, BigDecimal("7"))
+        c.s.apagarDiaComGastos(dia.id)
+
+        val erro = esperarDiaApagado {
+            c.repo.criarGasto(
+                dia.id,
+                "Café",
+                BigDecimal("12.50"),
+                Categoria.ALIMENTACAO,
+                comprovante = ComprovanteParaGravar(byteArrayOf(1, 2, 3)),
+            )
+        }
+
+        assertEquals(DiaApagado.MENSAGEM, erro.message)
+        assertTrue(c.s.gastos().isEmpty())
+        assertValor("7", c.s.ciclo(ciclo.id)!!.gastoTotal)
+        assertTrue(c.arquivosDeNota().isEmpty())
+        assertEquals(0, c.envios)
+    }
+
+    @Test fun criarEmViagemApagadaLancaDiaApagadoSemGastoTotalOuNota() = runTest {
+        c = Cenario(comNotas = true)
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        c.s.somarAoTotal(ciclo.id, BigDecimal("7"))
+        c.s.editarCiclo(ciclo.id) { it.copy(deletadoEm = c.s.agora) }
+
+        val erro = esperarDiaApagado {
+            c.repo.criarGasto(
+                dia.id,
+                "Café",
+                BigDecimal("12.50"),
+                Categoria.ALIMENTACAO,
+                comprovante = ComprovanteParaGravar(byteArrayOf(1, 2, 3)),
+            )
+        }
+
+        assertEquals(DiaApagado.MENSAGEM, erro.message)
+        assertTrue(c.s.gastos().isEmpty())
+        assertValor("7", c.s.ciclo(ciclo.id)!!.gastoTotal)
+        assertTrue(c.arquivosDeNota().isEmpty())
+        assertEquals(0, c.envios)
+    }
+
+    @Test fun criarEmDiaSumidoDoBancoLancaDiaApagado() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        check(c.diaDao.apagar(dia.id, c.s.userId) == 1)
+
+        esperarDiaApagado {
+            c.repo.criarGasto(dia.id, "Café", BigDecimal("12.50"), Categoria.ALIMENTACAO)
+        }
+    }
+
     @Test fun editarGastoAjustaSaldoDoDiaETotal() = runTest {
         c = Cenario()
         val ciclo = cicloServidor(c.s, 10)
@@ -1115,7 +1190,7 @@ class RepositorioViagensTest {
         assertEquals(0, c.envios)
     }
 
-    @Test fun editarParaDiaApagadoLancaGastoApagadoSemMudarNada() = runTest {
+    @Test fun editarParaDiaApagadoLancaDiaApagadoSemMudarNada() = runTest {
         c = Cenario()
         val ciclo = cicloServidor(c.s, 10)
         val dia = diaServidor(c.s, ciclo.id, 100)
@@ -1125,15 +1200,54 @@ class RepositorioViagensTest {
         c.s.apagarDiaComGastos(destino.id)
         val antes = c.s.gasto(gasto.id)!!
 
-        val erro = esperarGastoApagado {
+        val erro = esperarDiaApagado {
             c.repo.editarGasto(gasto.id, destino.id, "Jantar", BigDecimal("40"), Categoria.ALIMENTACAO)
         }
 
-        assertEquals(GastoApagado.MENSAGEM, erro.message)
+        assertEquals(DiaApagado.MENSAGEM, erro.message)
         assertEquals(antes, c.s.gasto(gasto.id))
         assertValor("25", c.s.ciclo(ciclo.id)!!.gastoTotal)
         assertValor("100", c.s.dia(dia.id)!!.saldo)
         assertValor("100", c.s.dia(destino.id)!!.saldo)
+        assertEquals(0, c.envios)
+    }
+
+    @Test fun editarParaDiaSumidoDoBancoLancaDiaApagadoSemMudarNada() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        c.s.somarAoTotal(ciclo.id, BigDecimal("25"))
+        val gasto = gastoServidor(c.s, dia.id, 1000)
+        val antes = c.s.gasto(gasto.id)!!
+
+        val erro = esperarDiaApagado {
+            c.repo.editarGasto(gasto.id, UUID.randomUUID(), "Jantar", BigDecimal("40"), Categoria.ALIMENTACAO)
+        }
+
+        assertEquals(DiaApagado.MENSAGEM, erro.message)
+        assertEquals(antes, c.s.gasto(gasto.id))
+        assertValor("25", c.s.ciclo(ciclo.id)!!.gastoTotal)
+        assertValor("100", c.s.dia(dia.id)!!.saldo)
+        assertEquals(0, c.envios)
+    }
+
+    @Test fun editarComViagemDoDiaApagadaLancaDiaApagadoSemMudarNada() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        c.s.somarAoTotal(ciclo.id, BigDecimal("25"))
+        val gasto = gastoServidor(c.s, dia.id, 1000)
+        c.s.editarCiclo(ciclo.id) { it.copy(deletadoEm = c.s.agora) }
+        val antes = c.s.gasto(gasto.id)!!
+
+        val erro = esperarDiaApagado {
+            c.repo.editarGasto(gasto.id, dia.id, "Jantar", BigDecimal("40"), Categoria.ALIMENTACAO)
+        }
+
+        assertEquals(DiaApagado.MENSAGEM, erro.message)
+        assertEquals(antes, c.s.gasto(gasto.id))
+        assertValor("25", c.s.ciclo(ciclo.id)!!.gastoTotal)
+        assertValor("100", c.s.dia(dia.id)!!.saldo)
         assertEquals(0, c.envios)
     }
 
@@ -1317,6 +1431,16 @@ class RepositorioViagensTest {
             return e
         }
         fail("esperava GastoApagado")
+        throw IllegalStateException()
+    }
+
+    private suspend fun esperarDiaApagado(bloco: suspend () -> Unit): DiaApagado {
+        try {
+            bloco()
+        } catch (e: DiaApagado) {
+            return e
+        }
+        fail("esperava DiaApagado")
         throw IllegalStateException()
     }
 

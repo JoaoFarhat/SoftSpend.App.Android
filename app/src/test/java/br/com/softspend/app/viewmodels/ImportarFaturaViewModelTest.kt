@@ -16,6 +16,7 @@ import br.com.softspend.app.network.FakeFaturaApi
 import br.com.softspend.app.network.jsonDaAPI
 import br.com.softspend.app.services.ArquivoFatura
 import br.com.softspend.app.services.ConsentimentoEmMemoria
+import br.com.softspend.app.services.DiaApagado
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.LeituraComprovante
 import br.com.softspend.app.services.gastoDeTeste
@@ -152,6 +153,7 @@ class ImportarFaturaViewModelTest {
         tetoSync: Duration = 20.seconds,
         salvo: SavedStateHandle = SavedStateHandle(mapOf(ImportarFaturaViewModel.ARG_CICLO_ID to v.id.toString())),
         criarPeloPadrao: Boolean = false,
+        erroDeCriacao: () -> Exception = { APIError.ServerError("falha simulada", "-", 500) },
     ): ImportarFaturaViewModel {
         repo.viagens.value = listOf(v)
         consentimento.leituraAutomatica = true
@@ -169,7 +171,7 @@ class ImportarFaturaViewModelTest {
             escopoDoApp = backgroundScope, salvo = salvo, hoje = { d(30) }, tetoSync = tetoSync,
             criarGasto = { compra, dia ->
                 api.marcar("criarGasto")
-                if (compra.indice in falhandoEm) throw APIError.ServerError("falha simulada", "-", 500)
+                if (compra.indice in falhandoEm) throw erroDeCriacao()
                 repo.criarGasto(dia.id, ImportarFaturaViewModel.tituloDoGasto(compra), compra.valor, compra.categoria)
             },
             registrar = { logs += it },
@@ -723,6 +725,24 @@ class ImportarFaturaViewModelTest {
         assertFalse(logs.any { it.contains("UBER", ignoreCase = true) || it.contains("50") })
     }
 
+    /** Dia que saiu da viagem no meio da importação: o resumo mostra a frase dele, não a genérica. */
+    @Test fun gastoEmDiaApagadoMostraAFraseNoResumo() = runTest {
+        val vm = viewModel(falhandoEm = setOf(1), erroDeCriacao = { DiaApagado() })
+        conferindo(vm)
+        vm.marcarTodas() // compras 1 e 2
+        api.detalhe = detalhePadrao()
+
+        vm.importar()
+
+        assertEquals(EtapaFatura.Pronto, vm.e.etapa)
+        assertTrue(vm.e.resumoImportacao.contains("1 gasto criado"))
+        assertTrue(vm.e.resumoImportacao.contains(DiaApagado.MENSAGEM))
+        assertFalse(vm.e.resumoImportacao.contains("não foi criado"))
+        assertFalse(vm.e.resumoImportacao.contains("não foram criados"))
+        assertEquals(1, repo.gastosGravados.size)
+        assertTrue(logs.any { it == "Gasto da fatura não criado: DiaApagado" })
+    }
+
     /** Sync travado (rede ruim) não segura a leitura: passado o teto, o `ler` segue. */
     @Test fun syncTravadoNaoSeguraALeitura() = runTest {
         var syncTerminou = false
@@ -1112,6 +1132,14 @@ class ImportarFaturaViewModelTest {
         )
         assertEquals("nenhum gasto novo", ImportarFaturaViewModel.resumo(0, 0, 0, false))
         assertEquals("1 gasto não foi criado", ImportarFaturaViewModel.resumo(0, 1, 0, false))
+        assertEquals(
+            DiaApagado.MENSAGEM,
+            ImportarFaturaViewModel.resumo(0, 1, 0, false, falhasDiaApagado = 1),
+        )
+        assertEquals(
+            "1 gasto criado · 1 gasto não foi criado · ${DiaApagado.MENSAGEM}",
+            ImportarFaturaViewModel.resumo(1, 2, 0, false, falhasDiaApagado = 1),
+        )
         assertEquals(
             "nenhum gasto novo · 2 vínculos não foram desfeitos no servidor",
             ImportarFaturaViewModel.resumo(0, 0, 0, false, vinculosNaoDesfeitos = 2),
