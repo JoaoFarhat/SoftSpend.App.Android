@@ -40,15 +40,20 @@ abstract class SoftSpendDatabase : RoomDatabase() {
     abstract fun gastoDao(): GastoDao
 
     companion object {
-        const val VERSAO = 4
+        const val VERSAO = 5
 
         /** As migrações escritas à mão, da mais velha para a mais nova. */
-        val MIGRACOES: Array<Migration> = arrayOf(MigracaoDiaEmUtc, MigracaoDiaEmTexto, MigracaoViagemCompartilhada)
+        val MIGRACOES: Array<Migration> = arrayOf(
+            MigracaoDiaEmUtc,
+            MigracaoDiaEmTexto,
+            MigracaoIndiceCriadoEmGasto,
+            MigracaoViagemCompartilhada,
+        )
     }
 }
 
 /**
- * Versão 3 → 4 (viagem compartilhada, docs/viagem-compartilhada-android.md §2):
+ * Versão 4 → 5 (viagem compartilhada, docs/viagem-compartilhada-android.md §2):
  * só colunas novas, sem refazer tabela —
  * - `ciclo.papel` (TEXT, padrão `'dono'`): toda viagem que já está no
  *   aparelho foi criada por quem a vê;
@@ -59,7 +64,7 @@ abstract class SoftSpendDatabase : RoomDatabase() {
  * pendente. A coluna que já existir não é criada de novo (rodar duas vezes
  * não quebra).
  */
-object MigracaoViagemCompartilhada : Migration(3, 4) {
+object MigracaoViagemCompartilhada : Migration(4, 5) {
     override fun migrate(db: SupportSQLiteDatabase) {
         val doCiclo = colunas(db, "ciclo")
         if ("papel" !in doCiclo) {
@@ -170,6 +175,16 @@ object MigracaoDiaEmTexto : Migration(2, 3) {
 
     private fun chavesEstrangeirasLigadas(db: SupportSQLiteDatabase): Boolean =
         db.query("PRAGMA foreign_keys").use { it.moveToFirst() && it.getInt(0) == 1 }
+}
+
+/**
+ * Versão 3 → 4: índice de `gasto.criadoEm`, da janela curta do registro
+ * rápido (`GastoDao.listarCriadosDepois`). Nenhuma linha muda.
+ */
+object MigracaoIndiceCriadoEmGasto : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_gasto_criadoEm` ON `gasto` (`criadoEm`)")
+    }
 }
 
 /**

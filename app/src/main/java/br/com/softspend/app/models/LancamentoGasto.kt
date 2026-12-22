@@ -145,7 +145,7 @@ data class RascunhoGasto(
     val erroValor: String?
         get() = when {
             textoDeValorPassaDoLimite(valorTexto) -> LimiteValor.MENSAGEM
-            valorDigitado > LimiteValor.MAXIMO_ORIGINAL -> LimiteValor.MENSAGEM_ORIGINAL
+            valorDigitado > LimiteValor.MAXIMO_ORIGINAL && !emReais -> LimiteValor.MENSAGEM_ORIGINAL
             valor > LimiteValor.MAXIMO -> LimiteValor.MENSAGEM
             else -> null
         }
