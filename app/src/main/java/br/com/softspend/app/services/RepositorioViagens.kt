@@ -19,6 +19,7 @@ import br.com.softspend.app.models.GastoDao
 import br.com.softspend.app.models.GastosDia
 import br.com.softspend.app.models.GastosDiaResponse
 import br.com.softspend.app.models.IntervaloDeViagem
+import br.com.softspend.app.models.MembroDaViagem
 import br.com.softspend.app.models.MoedaDoGasto
 import br.com.softspend.app.models.SoftSpendDatabase
 import br.com.softspend.app.models.SyncStatus
@@ -28,6 +29,7 @@ import br.com.softspend.app.models.agoraNoBanco
 import br.com.softspend.app.models.cicloIdDoInicio
 import br.com.softspend.app.models.cicloIdProximoDoPainel
 import br.com.softspend.app.models.comecouAntes
+import br.com.softspend.app.models.copiarLancadoPor
 import br.com.softspend.app.models.copiarMoeda
 import br.com.softspend.app.models.copiarOpenFinance
 import br.com.softspend.app.models.diasValidos
@@ -114,6 +116,15 @@ interface Repositorio {
     suspend fun atualizar(forcar: Boolean = false)
     suspend fun carregarMaisViagens()
     suspend fun abrirViagem(cicloId: UUID)
+
+    /**
+     * Relê a viagem aberta inteira (a viagem, o papel, os membros, os dias e
+     * os gastos): ao abrir o Detalhe e ao voltar o app para o primeiro plano
+     * (viagem compartilhada: os gastos do outro participante aparecem). O
+     * padrão é só o [abrirViagem] (os repositórios falsos das telas).
+     */
+    suspend fun relerViagem(cicloId: UUID) = abrirViagem(cicloId)
+
     /** [moeda]: código ISO 4217 da viagem (padrão "BRL"). */
     suspend fun criarViagem(
         destino: String,
@@ -229,6 +240,12 @@ class ViagemApagada : Exception(MENSAGEM) {
 }
 
 /**
+ * A conta é convidada na viagem e pediu o que só o dono faz (editar ou apagar
+ * a viagem). Nada é gravado; a frase é a do 403 do servidor.
+ */
+class SemPermissaoNaViagem : Exception(ClasseDoErro.SemPermissao.MENSAGEM)
+
+/**
  * Salva a edição do gasto e depois a nota (o `salvar` do `RascunhoGasto` do
  * iOS na edição): o gasto fica salvo mesmo se a nota falhar, e aí sobe
  * [FalhaComprovante]. [GastoApagado] atravessa sem embrulho. [anexar] vale
@@ -288,6 +305,8 @@ class RepositorioViagens(
     private val aoMapearViagem: (UUID) -> Unit = {},
     private val diaDaoParaTeste: DiaDao? = null,
     private val gastoDaoParaTeste: GastoDao? = null,
+    /** Os avisos da viagem compartilhada ("Você não participa mais desta viagem."); `null` nos testes que não os conferem. */
+    private val avisos: AvisosDaViagem? = null,
 ) : Repositorio {
     private val cicloDao get() = banco.cicloDao()
     private val diaDao get() = diaDaoParaTeste ?: banco.diaDao()
@@ -490,6 +509,8 @@ class RepositorioViagens(
             podeTerSidoCriadoNoServidor = ciclo.podeTerSidoCriadoNoServidor,
             dias = dias,
             moeda = ciclo.moeda,
+            papel = ciclo.papel,
+            membros = ciclo.membros,
         )
     }
 
@@ -504,6 +525,7 @@ class RepositorioViagens(
         moedaOriginal = moedaOriginal,
         valorOriginal = valorOriginal,
         cotacao = cotacao,
+        lancadoPor = lancadoPor,
     )
 
     // MARK: Atualizar (leitura do resumo)
@@ -633,6 +655,8 @@ class RepositorioViagens(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            // Viagem de convidado que a API não acha mais: a conta saiu dela.
+            if (naoParticipaMais(e, cicloId, userId)) return
             // Com dias locais na tela, falha de rede não interrompe (offline-first);
             // sem nenhum, a tela ficaria vazia sem aviso.
             if (semDiaLocal(cicloId, userId)) throw ErroLeituraDaViagem(e)
@@ -642,6 +666,47 @@ class RepositorioViagens(
             if (!viagemViva(cicloId, userId)) return@withTransaction
             removerSumidos(ciclo, userId, diasSincronizadosAntes, diasNoServidor, candidatosGastosAntes, gastosNoServidor)
         }
+    }
+
+    /**
+     * A viagem inteira, do servidor: primeiro o `GET /ciclos/{id}` (título,
+     * valores, papel e membros, pela regra de sempre do resumo), depois os
+     * dias e gastos pelo [abrirViagem]. Falha de rede na primeira parte não
+     * impede a segunda (offline-first); 404 numa viagem de convidado tira a
+     * viagem do aparelho e avisa uma vez. O mesmo 404 na viagem do dono não
+     * muda nada aqui (a limpeza do resumo cuida dela, como sempre).
+     */
+    override suspend fun relerViagem(cicloId: UUID) {
+        val userId = usuarioAtual() ?: return
+        val ciclo = cicloDao.buscar(cicloId, userId) ?: return
+        val backendId = ciclo.backendId
+        if (backendId != null && estaConectado()) {
+            val foto = FotoDaLeitura(agoraNoBanco(), ciclos = listOf(ciclo))
+            try {
+                val resposta = api.getCiclo(backendId)
+                banco.withTransaction {
+                    if (viagemViva(cicloId, userId)) salvarOuAtualizarCiclo(resposta, userId, foto)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (naoParticipaMais(e, cicloId, userId)) return
+                // Outra falha: os dias ainda podem vir (e o erro "sem nada para mostrar" sai de lá).
+            }
+        }
+        abrirViagem(cicloId)
+    }
+
+    /**
+     * 404 da API (com `request_id`) numa viagem de **convidado**: a conta não
+     * participa mais. A viagem sai do aparelho com dias e gastos e a tela
+     * avisa uma vez ([AvisoDaViagem.SaiuDaViagem]). Devolve `true` nesse caso.
+     */
+    private suspend fun naoParticipaMais(erro: Exception, cicloId: UUID, userId: String): Boolean {
+        if (PoliticaDeReenvio.classificar(erro) != ClasseDoErro.NaoEncontrado) return false
+        if (cicloDao.buscar(cicloId, userId)?.ehConvidado != true) return false
+        SaidaDaViagem.remover(banco, cicloId, userId)?.let { avisos?.publicar(it) }
+        return true
     }
 
     /** A viagem ainda está no aparelho e não foi apagada (conferido dentro da transação que grava). */
@@ -1008,12 +1073,11 @@ class RepositorioViagens(
         if (existente != null) {
             // Alteração local ainda não enviada vence a versão do servidor; a
             // que mudou durante o `GET` (e talvez já subiu) também: a resposta
-            // é mais velha que ela. Nos dois casos só completa o backendId.
+            // é mais velha que ela. Nos dois casos só completa o backendId — e
+            // o papel e os membros, que são só leitura (nunca sobem).
             if (temAlteracaoLocal(existente.syncStatus, existente.deletadoEm) || foto.mudou(existente)) {
-                if (existente.backendId == null && resp.id != null) {
-                    val comId = existente.copy(backendId = resp.id)
-                    if (cicloDao.atualizar(comId, userId)) foto.registrar(comId)
-                }
+                val lido = existente.copy(backendId = existente.backendId ?: resp.id).comCompartilhamento(resp)
+                if (lido != existente && cicloDao.atualizar(lido, userId)) foto.registrar(lido)
                 return existente
             }
             val comAlteracaoNaViagem = cicloDao.contarAlteracoesNaViagem(existente.id, userId) > 0
@@ -1026,7 +1090,7 @@ class RepositorioViagens(
                 moeda = resp.moedaOuPadrao,
                 backendId = resp.id ?: existente.backendId,
                 syncStatusRaw = SyncStatus.SYNCED.valor, syncError = null,
-            )
+            ).comCompartilhamento(resp)
             if (cicloDao.atualizar(atualizado, userId)) foto.registrar(atualizado)
             return existente
         }
@@ -1035,9 +1099,47 @@ class RepositorioViagens(
             backendId = resp.id, userId = userId, valorTotal = resp.valorTotal,
             gastoTotal = resp.gastoTotal, diaria = resp.diaria, periodo = resp.periodo,
             titulo = resp.titulo, moeda = resp.moedaOuPadrao, syncStatusRaw = SyncStatus.SYNCED.valor,
-        )
+        ).comCompartilhamento(resp)
         if (cicloDao.inserir(novo, userId)) foto.registrar(novo)
         return novo
+    }
+
+    /**
+     * O papel e os membros do servidor (viagem compartilhada). Sem `papel` na
+     * resposta, "dono"; `membros` `null` (o servidor não carregou a lista)
+     * mantém o que o aparelho já sabe.
+     */
+    private fun CicloSoftex.comCompartilhamento(resp: CicloResponse): CicloSoftex = copy(
+        papel = resp.papelOuPadrao,
+        membros = resp.membros?.map { it.paraMembro() } ?: membros,
+    )
+
+    /**
+     * A viagem recebida inteira (a resposta do `POST /convites/aceitar`): grava
+     * a viagem e os dias e gastos que vieram com ela, pelas regras de sempre
+     * (nada é apagado). Devolve o `id` local.
+     */
+    suspend fun gravarViagemRecebida(resp: CicloResponse): UUID? {
+        val userId = usuarioAtual() ?: return null
+        return banco.withTransaction {
+            val foto = FotoDaLeitura(agoraNoBanco(), ciclos = cicloDao.listar(userId))
+            val ciclo = salvarOuAtualizarCiclo(resp, userId, foto)
+            val dias = resp.dias.orEmpty()
+            if (dias.isNotEmpty() && !temAlteracaoLocal(ciclo.syncStatus, ciclo.deletadoEm)) {
+                val contexto = carregarContextoDaViagem(ciclo, userId, dias, foto)
+                for (dia in dias) salvarOuAtualizarDia(dia, ciclo, userId, contexto)
+            }
+            ciclo.id
+        }
+    }
+
+    /** Os membros lidos pelo `GET /ciclos/{id}/participantes` (só leitura: não mexe no estado de envio). */
+    suspend fun gravarMembros(cicloId: UUID, membros: List<MembroDaViagem>) {
+        val userId = usuarioAtual() ?: return
+        banco.withTransaction {
+            val ciclo = cicloDao.buscar(cicloId, userId) ?: return@withTransaction
+            if (ciclo.membros != membros) cicloDao.atualizar(ciclo.copy(membros = membros), userId)
+        }
     }
 
     private suspend fun salvarOuAtualizarDia(
@@ -1173,7 +1275,7 @@ class RepositorioViagens(
                     titulo = resp.titulo, valor = resp.valor, categoriaRaw = resp.categoria,
                     comprovanteUrl = resp.comprovanteUrl, diaId = dia.id,
                     syncStatusRaw = SyncStatus.SYNCED.valor, syncError = null,
-                ).copiarOpenFinance(resp).copiarMoeda(resp),
+                ).copiarOpenFinance(resp).copiarMoeda(resp).copiarLancadoPor(resp),
                 userId,
                 contexto,
             )
@@ -1184,7 +1286,7 @@ class RepositorioViagens(
             backendId = resp.id, valor = resp.valor, titulo = resp.titulo,
             categoriaRaw = resp.categoria, comprovanteUrl = resp.comprovanteUrl,
             syncStatusRaw = SyncStatus.SYNCED.valor,
-        ).copiarOpenFinance(resp).copiarMoeda(resp)
+        ).copiarOpenFinance(resp).copiarMoeda(resp).copiarLancadoPor(resp)
         if (gastoDao.inserir(novo, userId)) contexto.gravarGasto(novo)
     }
 
@@ -1250,6 +1352,8 @@ class RepositorioViagens(
         banco.withTransaction {
             val ciclo = cicloDao.buscar(cicloId, userId)?.takeIf { it.deletadoEm == null }
                 ?: throw ViagemApagada()
+            // Só o dono muda a viagem e as datas (o motor também não enviaria).
+            if (ciclo.ehConvidado) throw SemPermissaoNaViagem()
             var gastoTotal = ciclo.gastoTotal
             val existentes = diaDao.listarDaViagem(cicloId, userId)
             val agora = Instant.now(relogio)
@@ -1287,6 +1391,8 @@ class RepositorioViagens(
         val userId = usuarioAtual() ?: return
         banco.withTransaction {
             val ciclo = cicloDao.buscar(cicloId, userId) ?: return@withTransaction
+            // Só o dono apaga a viagem (sair dela é o `DELETE .../participantes/{id}`).
+            if (ciclo.ehConvidado) throw SemPermissaoNaViagem()
             if (ciclo.backendId != null || ciclo.podeTerSidoCriadoNoServidor) {
                 // T7: pode já existir no servidor (resposta do POST perdida); o DELETE sobe depois.
                 cicloDao.atualizar(

@@ -15,7 +15,9 @@ Implementa o §2 de `docs/sync-android.md`. Referência: `Models/SoftSpendSchema
 
 ## Onde está
 
-- `models/SoftSpendSchema.kt`: `SoftSpendDatabase` (versão 3 desde 11/12, `exportSchema = true`), `Conversores` e `MIGRACOES` (1 → 2 e 2 → 3, ver `docs/fuso-horario.md` §5).
+- `models/SoftSpendSchema.kt`: `SoftSpendDatabase` (versão 4 desde 22/12, `exportSchema = true`), `Conversores` e `MIGRACOES` (1 → 2 e 2 → 3, ver `docs/fuso-horario.md` §5; 3 → 4, viagem compartilhada, ver `docs/viagem-compartilhada-android.md` §2).
+- O `4.json` foi escrito à mão a partir do `3.json` (sem Gradle na sessão), com `identityHash` provisório
+  `000…0004`: o primeiro build o regrava com o hash do Room, e esse arquivo regravado é o que vai para o Git.
 - `models/CicloSoftexModel.kt`, `DiaSoftexModel.kt`, `GastosDiaModel.kt`: tabelas `ciclo`, `dia` e `gasto`.
 - `models/CategoriaEnum.kt`, `SyncStatusEnum.kt`, `OpenFinanceModels.kt`: os enums com o `rawValue` do iOS.
 - `models/SoftSpendDaos.kt`: `CicloDao`, `DiaDao`, `GastoDao` (tudo `suspend` e filtrado por `userId`).

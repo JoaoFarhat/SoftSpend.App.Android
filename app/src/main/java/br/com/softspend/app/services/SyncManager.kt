@@ -7,6 +7,7 @@ import br.com.softspend.app.network.SyncApi
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -84,6 +85,10 @@ class SyncManager(
         banco: SoftSpendDatabase,
         api: SyncApi,
         envioDeComprovante: EnvioDeComprovante = EnvioDeComprovante.NADA_A_ENVIAR,
+        /** Os avisos da viagem compartilhada (o `ContainerDoApp.avisosDaViagem`). */
+        avisos: AvisosDaViagem? = null,
+        /** Relê a viagem depois de desfazer uma alteração de convidado (o `RepositorioViagens.relerViagem`). */
+        relerViagem: suspend (UUID) -> Unit = {},
     ) {
         injetarEngine(
             SyncEngine(
@@ -93,6 +98,8 @@ class SyncManager(
                 usuarioAtual = usuarioAtual,
                 envioDeComprovante = envioDeComprovante,
                 registrar = registrar,
+                avisos = avisos,
+                relerViagem = relerViagem,
             ),
         )
         if (estaConectado()) pedirSync(forcar = true)

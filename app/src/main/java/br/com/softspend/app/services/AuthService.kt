@@ -185,6 +185,8 @@ class AuthService(
      * renovado — um refresh em voo não grava o par novo depois do "Sair".
      */
     private val comTravaDosTokens: (() -> Unit) -> Unit = { bloco -> bloco() },
+    /** Convite e participantes da viagem compartilhada. Em produção é o mesmo `NetworkManager`; `null` nos testes. */
+    val apiDeViagemCompartilhada: br.com.softspend.app.network.ViagemCompartilhadaAPI? = null,
 ) {
     /** Uma limpeza de conta por vez, e nunca no meio da gravação de um login
      *  novo (a limpeza completa apaga o cofre e as preferências). */
@@ -710,6 +712,7 @@ class AuthService(
                 consentimento = ConsentimentoSalvo(contexto),
                 relogio = relogio,
                 comTravaDosTokens = { bloco -> rede.comTravaDosTokens(bloco) },
+                apiDeViagemCompartilhada = rede,
             )
             return auth
         }

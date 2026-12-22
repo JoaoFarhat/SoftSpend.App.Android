@@ -17,6 +17,9 @@ import br.com.softspend.app.services.ArquivoFatura
 import br.com.softspend.app.services.AuthService
 import br.com.softspend.app.services.AvisosDeDiaria
 import br.com.softspend.app.services.AvisadorDoWidget
+import br.com.softspend.app.services.AvisosDaViagem
+import br.com.softspend.app.services.ConvitesDaViagem
+import br.com.softspend.app.services.PrimeiroPlano
 import br.com.softspend.app.services.Biometria
 import br.com.softspend.app.services.BloqueioDoApp
 import br.com.softspend.app.services.ComprasAguardandoViagem
@@ -107,7 +110,21 @@ class ContainerDoApp(
     private val celularTemTrava: () -> Boolean = { Biometria.celularTemTrava(contexto) },
     /** O lembrete de fim do dia (o alarme único); `null` nos testes que não o usam. */
     val lembrete: LembreteFimDoDiaApp? = null,
+    /** Os avisos da viagem compartilhada (o motor e a leitura publicam; as telas mostram uma vez). */
+    val avisosDaViagem: AvisosDaViagem = AvisosDaViagem(),
+    /** As voltas do app ao primeiro plano: o Detalhe da viagem relê a viagem aberta. */
+    val primeiroPlano: PrimeiroPlano = PrimeiroPlano(),
 ) {
+    /**
+     * Convite e participantes da viagem compartilhada (sem tela nesta versão);
+     * `null` enquanto o repositório não está pronto ou sem as rotas no `AuthService`.
+     */
+    fun convites(): ConvitesDaViagem? {
+        val api = authService.apiDeViagemCompartilhada ?: return null
+        val repo = _repositorio.value ?: return null
+        return ConvitesDaViagem(api, repo)
+    }
+
     private var painelHoje: Job? = null
 
     /**
@@ -207,6 +224,7 @@ class ContainerDoApp(
         semEspaco = { semEspacoNoDisco },
         pedirEnvio = { syncManager.pedirSync() },
         notas = notas,
+        avisos = avisosDaViagem,
     )
 
     /**
@@ -272,7 +290,7 @@ class ContainerDoApp(
                 modelClass.isAssignableFrom(TodosGastosViewModel::class.java) ->
                     TodosGastosViewModel(repositorio, relogio, extras.createSavedStateHandle()) as T
                 modelClass.isAssignableFrom(DetalheViagemViewModel::class.java) ->
-                    DetalheViagemViewModel(repositorio, extras.createSavedStateHandle()) as T
+                    DetalheViagemViewModel(repositorio, extras.createSavedStateHandle(), primeiroPlano.voltas) as T
                 modelClass.isAssignableFrom(FecharViagemViewModel::class.java) ->
                     FecharViagemViewModel(
                         repositorio = repositorio,

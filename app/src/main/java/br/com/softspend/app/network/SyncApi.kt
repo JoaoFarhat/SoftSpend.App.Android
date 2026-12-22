@@ -3,6 +3,8 @@ package br.com.softspend.app.network
 import br.com.softspend.app.models.CicloCreateRequest
 import br.com.softspend.app.models.CicloResponse
 import br.com.softspend.app.models.CicloUpdateRequest
+import br.com.softspend.app.models.ConviteResponse
+import br.com.softspend.app.models.MembroResponse
 import br.com.softspend.app.models.DiaLoteRequest
 import br.com.softspend.app.models.DiaSoftexResponse
 import br.com.softspend.app.models.GastoCreateRequest
@@ -60,6 +62,36 @@ interface SyncApi {
 
     /** `DELETE /gastos/{gastoId}/comprovante`. */
     suspend fun deleteComprovante(gastoId: Long): GastosDiaResponse
+
+    /**
+     * `GET /ciclos/{cicloId}` (o mesmo da [ListasAPI]): só para conferir,
+     * depois de um 404 numa viagem de convidado, se a conta ainda participa
+     * dela — o 404 de um gasto apagado pelo outro participante não pode tirar
+     * a viagem inteira do aparelho.
+     */
+    suspend fun getCiclo(cicloId: Long): CicloResponse
+}
+
+/**
+ * Convite e participantes da viagem compartilhada (`docs/viagem-compartilhada.md`
+ * §8 do servidor). Em produção quem implementa é o [NetworkManager].
+ * O código do convite nunca vai para o log.
+ */
+interface ViagemCompartilhadaAPI {
+    /** `POST /ciclos/{cicloId}/convites` (só o dono, com assinatura): um código novo. */
+    suspend fun gerarConvite(cicloId: Long): ConviteResponse
+
+    /** `DELETE /ciclos/{cicloId}/convites`: os códigos em aberto deixam de valer. */
+    suspend fun cancelarConvites(cicloId: Long)
+
+    /** `POST /convites/aceitar {codigo}`: entra na viagem e a recebe com dias e gastos. */
+    suspend fun aceitarConvite(codigo: String): CicloResponse
+
+    /** `GET /ciclos/{cicloId}/participantes`: dono primeiro, depois os convidados. */
+    suspend fun getParticipantes(cicloId: Long): List<MembroResponse>
+
+    /** `DELETE /ciclos/{cicloId}/participantes/{userId}`: o dono tira alguém, ou o convidado sai. */
+    suspend fun removerParticipante(cicloId: Long, userId: String)
 }
 
 /** A leitura por IA de uma foto de comprovante (`extrairGastoDeImagem` do iOS). */
