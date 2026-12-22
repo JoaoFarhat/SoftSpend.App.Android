@@ -25,6 +25,7 @@ import br.com.softspend.app.services.EnvioDeComprovanteDoAparelho
 import br.com.softspend.app.services.NotaRecebida
 import br.com.softspend.app.services.NotasCifradas
 import br.com.softspend.app.services.NotificacoesDoAparelho
+import br.com.softspend.app.services.PrimeiroPlano
 import br.com.softspend.app.services.PastaDeRelatorios
 import br.com.softspend.app.services.RelogioDoDia
 import br.com.softspend.app.services.SyncManager
@@ -56,6 +57,9 @@ class SoftSpendApp : Application() {
      * entrada guardar a nota sem acordar a sessão nem o cofre.
      */
     val notaRecebida = NotaRecebida()
+
+    /** As voltas do app ao primeiro plano (o `onStart` do processo); o container as entrega ao Detalhe da viagem. */
+    private val primeiroPlano = PrimeiroPlano()
 
     /** Sair e apagar a conta desligam o bloqueio e descartam a nota compartilhada que esperava. */
     val authService: AuthService by lazy {
@@ -123,6 +127,8 @@ class SoftSpendApp : Application() {
                 // Abrir o app traz o alarme do lembrete de volta (reiniciar o
                 // celular o apaga; não há receiver de boot) e relê a permissão.
                 escopoDoApp.launch { lembreteFimDoDia.replanejarAgora() }
+                // Viagem compartilhada: o Detalhe aberto relê a viagem (sem push nesta versão).
+                primeiroPlano.voltou()
             }
             override fun onStop(owner: LifecycleOwner) = bloqueio.aoParar()
         })
@@ -226,6 +232,7 @@ class SoftSpendApp : Application() {
             avisadorDoWidget = avisadorDoWidget,
             bloqueio = bloqueio,
             lembrete = lembreteFimDoDia,
+            primeiroPlano = primeiroPlano,
         )
     }
 
@@ -244,7 +251,14 @@ class SoftSpendApp : Application() {
         if (api == null) {
             Log.w(TAG, "prepararSync: o NetworkManager não expõe SyncApi; sync não configurado")
         } else {
-            syncManager.configure(banco, api, EnvioDeComprovanteDoAparelho(api, notas))
+            syncManager.configure(
+                banco,
+                api,
+                EnvioDeComprovanteDoAparelho(api, notas),
+                avisos = container.avisosDaViagem,
+                // O repositório fica pronto logo abaixo; a releitura só roda no fim de um sync.
+                relerViagem = { cicloId -> container.repositorio.value?.relerViagem(cicloId) },
+            )
         }
         container.prepararRepositorio(banco)
         // O resumo do widget passa a seguir as viagens (§3.2 de docs/paridade-android.md).

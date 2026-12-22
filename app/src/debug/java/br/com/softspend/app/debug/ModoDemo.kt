@@ -215,6 +215,8 @@ private object ListasVazias : ListasAPI {
     override suspend fun getDias(cicloId: Long, skip: Int, limit: Int): List<DiaSoftexResponse> =
         erroSemRede()
 
+    override suspend fun getCiclo(cicloId: Long): CicloResponse = erroSemRede()
+
     private fun erroSemRede(): Nothing = throw IllegalStateException("O modo de capturas não usa rede")
 }
 

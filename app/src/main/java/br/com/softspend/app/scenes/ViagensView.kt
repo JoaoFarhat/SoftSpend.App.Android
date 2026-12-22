@@ -164,6 +164,13 @@ fun ViagensView(
                 Icon(Icons.Filled.Add, contentDescription = null, tint = coresTema.marca)
             }
         }
+        // Viagem compartilhada: entra na viagem de outra conta pelo código do convite.
+        TextButton(
+            onClick = { irPara(Rotas.ENTRAR_COM_CODIGO) },
+            modifier = Modifier.heightIn(min = 48.dp),
+        ) {
+            Text("Entrar com código", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = coresTema.marcaTexto)
+        }
 
         val semNenhuma = estado.agora == null && estado.proximas.isEmpty() && estado.anteriores.isEmpty()
         if (estado.leituraFalhou) {
@@ -383,6 +390,14 @@ fun DetalheViagemView(
         },
     ) {
         val viagem = estado.viagem
+        if (viagem != null && estado.podeConvidar) {
+            TextButton(
+                onClick = { irPara("convidar/${viagem.id}") },
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text("Convidar", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = coresTema.marcaTexto)
+            }
+        }
         if (viagem != null) {
             Box {
                 IconButton(

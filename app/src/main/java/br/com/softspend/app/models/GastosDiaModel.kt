@@ -79,6 +79,9 @@ data class GastosDia(
     val moedaOriginal: String? = null,
     val valorOriginal: BigDecimal? = null,
     val cotacao: BigDecimal? = null,
+
+    /** Id da conta que lançou (viagem compartilhada, só leitura); `null` = do dono ou ainda não enviado. */
+    val lancadoPor: String? = null,
 ) {
     /** Cria com a categoria do enum (o caso de sempre). */
     @Ignore
