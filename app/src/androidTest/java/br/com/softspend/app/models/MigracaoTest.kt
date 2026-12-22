@@ -12,7 +12,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * As migrações 1 → 2 e 2 → 3 no aparelho (docs/fuso-horario.md §5), com o
+ * As migrações 1 → 2, 2 → 3 e 3 → 4 no aparelho, com o
  * `MigrationTestHelper` lendo os esquemas de `app/schemas`. O mesmo caso roda
  * no PC pelo `MigracaoTest` do Robolectric (`src/test`); este confere no
  * SQLite de verdade do Android e valida o esquema de cada versão.
@@ -81,6 +81,23 @@ class MigracaoTest {
         }
     }
 
+    /** A migração 3 → 4 cria o índice de `gasto.criadoEm` sem mexer no gasto. */
+    @Test fun versao3ParaVersao4ComIndiceDeCriacao() {
+        val nomeV3 = "migracao-gasto-criadoem-teste.db"
+        ajudante.createDatabase(nomeV3, 3).use { db -> semearV3(db) }
+
+        ajudante.runMigrationsAndValidate(nomeV3, 4, true, MigracaoIndiceCriadoEmGasto).use { db ->
+            assertEquals(
+                listOf("g-v3|d-v3|42.37|pending"),
+                linhas(db, "SELECT id, diaId, valor, syncStatusRaw FROM gasto"),
+            )
+            assertEquals(
+                listOf("index_gasto_criadoEm"),
+                linhas(db, "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'index_gasto_criadoEm'"),
+            )
+        }
+    }
+
     /** O banco da versão 1 chega à 3 pelas duas migrações, com o mesmo dia. */
     @Test fun versao1ParaVersao3() {
         val nomeV1 = "migracao-1-a-3-teste.db"
@@ -121,6 +138,33 @@ class MigracaoTest {
                 put("id", "g1"); put("diaId", "d-paris"); put("clientId", "gasto-1"); put("valor", "42.37")
                 put("titulo", "Almoço"); put("categoria", "ALIMENTACAO"); put("syncStatusRaw", "synced")
                 put("criadoEm", 1L); put("atualizadoEm", 1L)
+            },
+        )
+    }
+
+    private fun semearV3(db: SupportSQLiteDatabase) {
+        db.insert(
+            "ciclo", SQLiteDatabase.CONFLICT_ABORT,
+            ContentValues().apply {
+                put("id", "c-v3"); put("clientId", "ciclo-v3"); put("userId", "u1")
+                put("valorTotal", "300"); put("gastoTotal", "42.37"); put("diaria", "100")
+                put("periodo", "21/07 - 21/07"); put("titulo", "Lisboa"); put("syncStatusRaw", "synced")
+                put("criadoEm", 1L); put("atualizadoEm", 1L)
+            },
+        )
+        db.insert(
+            "dia", SQLiteDatabase.CONFLICT_ABORT,
+            ContentValues().apply {
+                put("id", "d-v3"); put("cicloId", "c-v3"); put("clientId", "dia-v3"); put("data", "2026-07-21")
+                put("saldo", "100"); put("syncStatusRaw", "synced"); put("criadoEm", 1L); put("atualizadoEm", 1L)
+            },
+        )
+        db.insert(
+            "gasto", SQLiteDatabase.CONFLICT_ABORT,
+            ContentValues().apply {
+                put("id", "g-v3"); put("diaId", "d-v3"); put("clientId", "gasto-v3"); put("valor", "42.37")
+                put("titulo", "Almoço"); put("categoria", "ALIMENTACAO"); put("syncStatusRaw", "pending")
+                put("criadoEm", 1700000000000L); put("atualizadoEm", 1700000000000L)
             },
         )
     }

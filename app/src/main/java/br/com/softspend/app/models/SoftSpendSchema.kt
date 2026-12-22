@@ -40,10 +40,14 @@ abstract class SoftSpendDatabase : RoomDatabase() {
     abstract fun gastoDao(): GastoDao
 
     companion object {
-        const val VERSAO = 3
+        const val VERSAO = 4
 
         /** As migrações escritas à mão, da mais velha para a mais nova. */
-        val MIGRACOES: Array<Migration> = arrayOf(MigracaoDiaEmUtc, MigracaoDiaEmTexto)
+        val MIGRACOES: Array<Migration> = arrayOf(
+            MigracaoDiaEmUtc,
+            MigracaoDiaEmTexto,
+            MigracaoIndiceCriadoEmGasto,
+        )
     }
 }
 
@@ -137,6 +141,16 @@ object MigracaoDiaEmTexto : Migration(2, 3) {
 
     private fun chavesEstrangeirasLigadas(db: SupportSQLiteDatabase): Boolean =
         db.query("PRAGMA foreign_keys").use { it.moveToFirst() && it.getInt(0) == 1 }
+}
+
+/**
+ * Versão 3 → 4: índice de `gasto.criadoEm`, da janela curta do registro
+ * rápido (`GastoDao.listarCriadosDepois`). Nenhuma linha muda.
+ */
+object MigracaoIndiceCriadoEmGasto : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_gasto_criadoEm` ON `gasto` (`criadoEm`)")
+    }
 }
 
 /**

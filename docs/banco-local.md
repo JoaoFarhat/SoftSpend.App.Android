@@ -15,7 +15,7 @@ Implementa o §2 de `docs/sync-android.md`. Referência: `Models/SoftSpendSchema
 
 ## Onde está
 
-- `models/SoftSpendSchema.kt`: `SoftSpendDatabase` (versão 3 desde 11/12, `exportSchema = true`), `Conversores` e `MIGRACOES` (1 → 2 e 2 → 3, ver `docs/fuso-horario.md` §5).
+- `models/SoftSpendSchema.kt`: `SoftSpendDatabase` (versão 4 desde 22/12, `exportSchema = true`), `Conversores` e `MIGRACOES` (1 → 2 e 2 → 3, ver `docs/fuso-horario.md` §5; 3 → 4 cria o índice de `gasto.criadoEm`).
 - `models/CicloSoftexModel.kt`, `DiaSoftexModel.kt`, `GastosDiaModel.kt`: tabelas `ciclo`, `dia` e `gasto`.
 - `models/CategoriaEnum.kt`, `SyncStatusEnum.kt`, `OpenFinanceModels.kt`: os enums com o `rawValue` do iOS.
 - `models/SoftSpendDaos.kt`: `CicloDao`, `DiaDao`, `GastoDao` (tudo `suspend` e filtrado por `userId`).
@@ -53,7 +53,7 @@ assets, caminho incerto no Robolectric). Se não rodar no Robolectric, a alterna
 - `ciclo`, `dia` e `gasto`: todas as colunas, tipos, padrões e nulos das tabelas do §2.2 a §2.4 estão nas entidades.
 - Chaves estrangeiras `dia.cicloId → ciclo.id` e `gasto.diaId → dia.id`, as duas com `ON DELETE CASCADE`.
 - Índices do §2.6: `ciclo(userId, syncStatusRaw)`, `ciclo(clientId)`, `dia(cicloId)`, `dia(clientId)`, `gasto(diaId)`,
-  `gasto(clientId)` e `backendId` nas três; nenhum único.
+  `gasto(clientId)`, `gasto(criadoEm)` e `backendId` nas três; nenhum único.
 - Falta conferir contra o `1.json` gerado (o `SoftSpendSchemaTest` checa tipos, chaves e índices no banco aberto).
 
 ## Divergências entre o Swift e o documento (perguntas para o Claude)
