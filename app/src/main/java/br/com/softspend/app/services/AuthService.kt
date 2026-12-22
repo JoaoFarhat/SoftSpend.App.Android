@@ -156,6 +156,11 @@ class AuthService(
      */
     private val cancelarLembrete: () -> Unit = {},
     /**
+     * O aceite da leitura automática por IA (`Consentimento`): toda saída de
+     * sessão zera — a resposta é da conta que saiu, não do aparelho.
+     */
+    private val consentimento: Consentimento = ConsentimentoEmMemoria(),
+    /**
      * O marcador "apagar dados de <userId> pendente" (docs/exclusao-de-conta.md):
      * gravado antes do `DELETE /auth/conta`, só sai quando a limpeza local
      * terminou sem falha. No aparelho é um arquivo em `noBackupFilesDir`
@@ -319,6 +324,8 @@ class AuthService(
         runCatching { cancelarLembrete() }
         // O bloqueio desliga junto (e a cortina abre para a tela de entrada).
         runCatching { desligarBloqueio() }
+        // O aceite da leitura por IA era da conta que saiu: a próxima responde por si.
+        runCatching { consentimento.zerar() }
         _estado.update { it.copy(usuarioAtual = null, autenticado = false) }
         // O resumo do widget sai depois de a sessão já estar sem usuário: um
         // resumo que o atualizador montou antes não é regravado por cima (ele
@@ -700,6 +707,7 @@ class AuthService(
                 desligarBloqueio = desligarBloqueio,
                 esvaziarNotaRecebida = esvaziarNotaRecebida,
                 cancelarLembrete = cancelarLembrete,
+                consentimento = ConsentimentoSalvo(contexto),
                 relogio = relogio,
                 comTravaDosTokens = { bloco -> rede.comTravaDosTokens(bloco) },
             )

@@ -2,6 +2,7 @@ package br.com.softspend.app.services
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import br.com.softspend.app.tema.PreferenciaTema
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -50,6 +51,20 @@ class ConsentimentoTest {
         ConsentimentoSalvo(contexto).leituraAutomatica = true
         preferencias.edit().clear().commit()
         assertNull(ConsentimentoSalvo(contexto).leituraAutomatica)
+    }
+
+    /** Sair zera só as chaves do consentimento; as outras preferências do aparelho ficam. */
+    @Test fun zerarNaoTocaNoTema() {
+        preferencias.edit().putString(PreferenciaTema.chave, PreferenciaTema.escuro.name).commit()
+        val consentimento = ConsentimentoSalvo(contexto)
+        consentimento.leituraAutomatica = true
+        consentimento.avisoFatura = true
+
+        consentimento.zerar()
+
+        assertNull(consentimento.leituraAutomatica)
+        assertFalse(consentimento.avisoFatura)
+        assertEquals(PreferenciaTema.escuro.name, preferencias.getString(PreferenciaTema.chave, null))
     }
 
     @Test fun linhasDoOcrDeCimaParaBaixoESemPosicaoNoFim() {
