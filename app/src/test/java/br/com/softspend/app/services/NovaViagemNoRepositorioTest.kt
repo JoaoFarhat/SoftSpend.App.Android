@@ -1,6 +1,7 @@
 package br.com.softspend.app.services
 
 import br.com.softspend.app.models.FormularioViagem
+import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.cicloDoInicio
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -11,6 +12,8 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -125,5 +128,48 @@ class NovaViagemNoRepositorioTest {
         assertEquals(3 - emRisco, vivosDepois)
     }
 
+    @Test fun editarViagemApagadaLancaENaoMudaNada() = runTest {
+        val ciclo = s.inserirCiclo()
+        s.inserirDia(ciclo.id, data = inst(setembro(1)))
+        s.alterarCiclo(ciclo.id) {
+            it.copy(deletadoEm = s.agora, syncStatusRaw = SyncStatus.SYNCED.valor)
+        }
+        val diasAntes = s.dias()
+
+        val erro = esperarViagemApagada {
+            repo.editarViagem(ciclo.id, "Recife, PE", setembro(1), setembro(4), BigDecimal("400"))
+        }
+
+        assertEquals(ViagemApagada.MENSAGEM, erro.message)
+        val atual = s.ciclo(ciclo.id)!!
+        assertEquals("Cuiabá, MT", atual.titulo)
+        assertEquals(SyncStatus.SYNCED, atual.syncStatus)
+        assertEquals(diasAntes, s.dias())
+    }
+
+    @Test fun editarViagemQueSumiuDoBancoTambemLanca() = runTest {
+        val ciclo = s.inserirCiclo()
+        s.inserirDia(ciclo.id, data = inst(setembro(1)))
+        check(s.banco.cicloDao().apagar(ciclo.id, s.userId) == 1)
+
+        val erro = esperarViagemApagada {
+            repo.editarViagem(ciclo.id, "Recife, PE", setembro(1), setembro(4), BigDecimal("400"))
+        }
+
+        assertEquals(ViagemApagada.MENSAGEM, erro.message)
+        assertTrue(s.ciclos().isEmpty())
+        assertTrue(s.dias().isEmpty())
+    }
+
     // endregion
+
+    private suspend fun esperarViagemApagada(bloco: suspend () -> Unit): ViagemApagada {
+        try {
+            bloco()
+        } catch (e: ViagemApagada) {
+            return e
+        }
+        fail("esperava ViagemApagada")
+        throw IllegalStateException()
+    }
 }
