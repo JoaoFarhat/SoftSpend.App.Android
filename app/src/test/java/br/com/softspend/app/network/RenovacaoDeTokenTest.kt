@@ -3,6 +3,7 @@ package br.com.softspend.app.network
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +70,79 @@ class RenovacaoDeTokenTest {
         val reenvios = servidor.pedidosPara("/api/features").filter { it.getHeader("Authorization") == "Bearer $novo" }
         assertEquals(2, reenvios.size)
         assertEquals(novo, cofre.accessToken)
+        assertEquals(0, deslogar.chamadas)
+    }
+
+    @Test fun segundo401DuranteAGravacaoDoParReenviaComTokenNovo() {
+        val velho = jwt("u1", "velho")
+        val novo = jwt("u1", "novo")
+        val refreshNovo = "refresh-novo"
+        val refreshGravado = CountDownLatch(1)
+        val liberarGravacaoAccess = CountDownLatch(1)
+        val liberarAoRenovar = CountDownLatch(1)
+        val proximaLeituraEhDoY = AtomicBoolean(false)
+        val yLeuAccessApos401 = CountDownLatch(1)
+
+        val cofreEmMemoria = CofreDeTokensFalso(access = velho)
+        val cofre = CofreComGanchos(cofreEmMemoria)
+        cofre.depoisDeGravarRefresh = {
+            refreshGravado.countDown()
+            liberarGravacaoAccess.await(5, TimeUnit.SECONDS)
+        }
+        cofre.aoDevolverAccess = {
+            if (proximaLeituraEhDoY.compareAndSet(true, false)) yLeuAccessApos401.countDown()
+        }
+
+        servidor.rota = { pedido ->
+            val caminho = pedido.path.orEmpty()
+            when {
+                ehRefresh(pedido.path) -> resposta(200, jsonAuth(access = novo, refresh = refreshNovo))
+                pedido.getHeader("Authorization") == "Bearer $velho" && "pedido=y" in caminho -> {
+                    refreshGravado.await(5, TimeUnit.SECONDS)
+                    proximaLeituraEhDoY.set(true)
+                    resposta(401, """{"error":"expirado","request_id":"r"}""")
+                }
+                pedido.getHeader("Authorization") == "Bearer $velho" -> resposta(401, """{"error":"expirado","request_id":"r"}""")
+                else -> resposta(200, "ok")
+            }
+        }
+        val deslogar = Contador()
+        val manager = managerDeTeste(
+            servidor,
+            cofre,
+            deslogar,
+            aoRenovar = { liberarAoRenovar.await(5, TimeUnit.SECONDS) },
+        )
+
+        val corpos = runBlocking {
+            val x = async(Dispatchers.IO) {
+                manager.executar(manager.montarPedido("/api/features?pedido=x")).decodeToString()
+            }
+            val y = async(Dispatchers.IO) {
+                manager.executar(manager.montarPedido("/api/features?pedido=y")).decodeToString()
+            }
+            try {
+                yLeuAccessApos401.await(150, TimeUnit.MILLISECONDS)
+                liberarGravacaoAccess.countDown()
+                val corpoY = try {
+                    y.await()
+                } finally {
+                    liberarAoRenovar.countDown()
+                }
+                listOf(x.await(), corpoY)
+            } finally {
+                liberarGravacaoAccess.countDown()
+                liberarAoRenovar.countDown()
+            }
+        }
+
+        assertEquals(listOf("ok", "ok"), corpos)
+        assertEquals(1, servidor.pedidosPara("/auth/refresh").size)
+        val reenvios = servidor.pedidosPara("/api/features").filter { it.getHeader("Authorization") == "Bearer $novo" }
+        assertEquals(2, reenvios.size)
+        assertTrue(reenvios.any { "pedido=y" in it.path.orEmpty() })
+        assertEquals(novo, cofreEmMemoria.accessToken)
+        assertEquals(refreshNovo, cofreEmMemoria.refreshToken)
         assertEquals(0, deslogar.chamadas)
     }
 
@@ -361,5 +435,28 @@ class RenovacaoDeTokenTest {
         assertTrue(logs.size > 5)
         val segredos = listOf("token-velho", "token-novo", "refresh-velho", "refresh-novo")
         logs.forEach { linha -> segredos.forEach { assertFalse(linha.contains(it)) } }
+    }
+
+    private class CofreComGanchos(private val dentro: CofreDeTokensFalso) : CofreDeTokens {
+        var aoDevolverAccess: () -> Unit = {}
+        var depoisDeGravarRefresh: () -> Unit = {}
+
+        override fun buscarAccessToken(): ResultadoLeituraToken {
+            val resultado = dentro.buscarAccessToken()
+            aoDevolverAccess()
+            return resultado
+        }
+
+        override fun buscarRefreshToken(): ResultadoLeituraToken = dentro.buscarRefreshToken()
+
+        override fun gravarAccessToken(token: String): ResultadoGravacaoToken = dentro.gravarAccessToken(token)
+
+        override fun gravarRefreshToken(token: String): ResultadoGravacaoToken {
+            val resultado = dentro.gravarRefreshToken(token)
+            if (resultado == ResultadoGravacaoToken.Gravou) depoisDeGravarRefresh()
+            return resultado
+        }
+
+        override fun apagarTokens() = dentro.apagarTokens()
     }
 }

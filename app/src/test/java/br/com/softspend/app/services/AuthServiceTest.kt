@@ -56,6 +56,7 @@ class AuthServiceTest {
         val revogadas = mutableListOf<String>()
         val dadosApagados = mutableListOf<String>()
         val notaRecebida = NotaRecebida()
+        val consentimento = ConsentimentoEmMemoria()
         /** Limpezas só da conta excluída (outra conta logada). */
         val dadosDaContaApagados = mutableListOf<String>()
         /** O marcador "apagar dados pendente": sobrevive a um novo [servico] (a "próxima abertura"). */
@@ -98,6 +99,7 @@ class AuthServiceTest {
                 if (falharLimpeza) throw IllegalStateException("disco") else dadosDaContaApagados.add(it)
             },
             esvaziarNotaRecebida = notaRecebida::esvaziar,
+            consentimento = consentimento,
             relogio = { agora },
         )
     }
@@ -270,6 +272,19 @@ class AuthServiceTest {
 
         assertTrue(b.revogadas.isEmpty())
         assertFalse(auth.autenticado)
+    }
+
+    /** O aceite da leitura por IA é da conta que saiu, nunca do aparelho. */
+    @Test fun logoutZeraOConsentimentoDaLeitura() {
+        val b = bancada()
+        b.consentimento.leituraAutomatica = true
+        b.consentimento.avisoFatura = true
+        val auth = b.servico()
+
+        auth.logout()
+
+        assertNull(b.consentimento.leituraAutomatica)
+        assertFalse(b.consentimento.avisoFatura)
     }
 
     /** Regra 8 do compartilhamento: sair da conta apaga a nota que ainda esperava. */
@@ -597,12 +612,16 @@ class AuthServiceTest {
         b.cofre.refreshToken = "refresh-teste"
         b.usuario.salvo = UserDTO("u1", "Teste", "u1", "u1@x.com")
         b.exclusoes.marcar("u1", confirmada = true)
+        b.consentimento.leituraAutomatica = true
+        b.consentimento.avisoFatura = true
         val auth = b.servico()
         assertTrue(auth.autenticado)
 
         assertTrue(auth.concluirExclusoesPendentes())
 
         assertFalse(auth.autenticado)
+        assertNull(b.consentimento.leituraAutomatica)
+        assertFalse(b.consentimento.avisoFatura)
         assertNull(b.usuario.salvo)
         assertNull(b.cofre.accessToken)
         assertTrue(b.revogadas.isEmpty())
@@ -640,11 +659,15 @@ class AuthServiceTest {
 
     @Test fun logoutPorLoginIlegivelDeixaAMensagemNaTelaDeEntrada() {
         val b = bancada()
+        b.consentimento.leituraAutomatica = true
+        b.consentimento.avisoFatura = true
         val auth = b.servico()
 
         auth.logoutPorLoginIlegivel()
 
         assertFalse(auth.autenticado)
+        assertNull(b.consentimento.leituraAutomatica)
+        assertFalse(b.consentimento.avisoFatura)
         assertEquals(APIError.LoginIlegivel().message, auth.mensagemDeErro)
         assertTrue(auth.mensagemDeErro!!.contains("celular"))
     }

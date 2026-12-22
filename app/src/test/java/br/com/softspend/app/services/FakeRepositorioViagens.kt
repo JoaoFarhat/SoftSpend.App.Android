@@ -72,9 +72,22 @@ internal class FakeRepositorioViagens : Repositorio {
 
     var erroNaProximaAtualizacao: Exception? = null
 
+    /**
+     * Com valor, `atualizar` e `abrirViagem` anotam que começaram e param nele
+     * até o teste completar: mede se as duas leituras correm juntas.
+     */
+    var portaoDaLeitura: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+
+    /** "atualizar"/"abrirViagem", na ordem em que começaram e em que terminaram. */
+    val leiturasIniciadas = mutableListOf<String>()
+    val leiturasTerminadas = mutableListOf<String>()
+
     override suspend fun atualizar(forcar: Boolean) {
         chamadasAtualizar++
         if (forcar) chamadasAtualizarForcado++
+        leiturasIniciadas += "atualizar"
+        portaoDaLeitura?.await()
+        leiturasTerminadas += "atualizar"
         erroNaProximaAtualizacao?.let { erroNaProximaAtualizacao = null; throw it }
     }
     override suspend fun carregarMaisViagens() { chamadasCarregarMais++ }
@@ -82,6 +95,9 @@ internal class FakeRepositorioViagens : Repositorio {
     /** Com valor, a próxima `abrirViagem` falha com ele (o `ErroLeituraDaViagem` de "sem dias locais"). */
     var erroNaAbertura: Exception? = null
     override suspend fun abrirViagem(cicloId: UUID) {
+        leiturasIniciadas += "abrirViagem"
+        portaoDaLeitura?.await()
+        leiturasTerminadas += "abrirViagem"
         erroNaAbertura?.let { erroNaAbertura = null; throw it }
         viagensAbertas += cicloId
     }

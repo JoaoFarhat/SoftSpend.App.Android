@@ -156,6 +156,11 @@ class AuthService(
      */
     private val cancelarLembrete: () -> Unit = {},
     /**
+     * O aceite da leitura automática por IA (`Consentimento`): toda saída de
+     * sessão zera — a resposta é da conta que saiu, não do aparelho.
+     */
+    private val consentimento: Consentimento = ConsentimentoEmMemoria(),
+    /**
      * O marcador "apagar dados de <userId> pendente" (docs/exclusao-de-conta.md):
      * gravado antes do `DELETE /auth/conta`, só sai quando a limpeza local
      * terminou sem falha. No aparelho é um arquivo em `noBackupFilesDir`
@@ -173,6 +178,13 @@ class AuthService(
     /** Relógio monotônico (nanossegundos), o mesmo do `NetworkManager`: compara
      *  o começo de uma renovação com o fim do último `DELETE /auth/conta`. */
     private val relogio: () -> Long = System::nanoTime,
+    /**
+     * A trava dos tokens do `NetworkManager` ([NetworkManager.comTravaDosTokens]):
+     * a saída de sessão lê o refresh, descarta o pendente e apaga o cofre aqui
+     * dentro, na mesma região exclusiva da conferência + gravação do par
+     * renovado — um refresh em voo não grava o par novo depois do "Sair".
+     */
+    private val comTravaDosTokens: (() -> Unit) -> Unit = { bloco -> bloco() },
 ) {
     /** Uma limpeza de conta por vez, e nunca no meio da gravação de um login
      *  novo (a limpeza completa apaga o cofre e as preferências). */
@@ -291,10 +303,16 @@ class AuthService(
 
     /** A saída de sessão em si (o corpo do [logout]), sem retomar exclusões. */
     private fun encerrarSessao(revogandoNoServidor: Boolean) {
-        val refreshToken = lerRefreshTokenParaRevogar()
-        descartarTokensEmMemoria()
-
-        apagarTokensDoCofre()
+        // Uma região só com a gravação do par renovado: uma renovação que já
+        // conferiu a sessão termina de gravar antes (e o refresh lido aqui é o
+        // dela, o que vale revogar); uma que confere depois vê a sessão
+        // encerrada, descarta o par e revoga o refresh dele.
+        var refreshToken: String? = null
+        comTravaDosTokens {
+            refreshToken = lerRefreshTokenParaRevogar()
+            descartarTokensEmMemoria()
+            apagarTokensDoCofre()
+        }
         usuario.apagar()
         // A nota compartilhada que ainda esperava era da sessão que terminou.
         runCatching { esvaziarNotaRecebida() }
@@ -306,6 +324,8 @@ class AuthService(
         runCatching { cancelarLembrete() }
         // O bloqueio desliga junto (e a cortina abre para a tela de entrada).
         runCatching { desligarBloqueio() }
+        // O aceite da leitura por IA era da conta que saiu: a próxima responde por si.
+        runCatching { consentimento.zerar() }
         _estado.update { it.copy(usuarioAtual = null, autenticado = false) }
         // O resumo do widget sai depois de a sessão já estar sem usuário: um
         // resumo que o atualizador montou antes não é regravado por cima (ele
@@ -316,8 +336,9 @@ class AuthService(
             registrar("Falha ao apagar o resumo do widget: ${erro::class.simpleName}")
         }
 
-        if (revogandoNoServidor && refreshToken != null) {
-            revogarSessaoNoServidor(refreshToken)
+        val refreshParaRevogar = refreshToken
+        if (revogandoNoServidor && refreshParaRevogar != null) {
+            revogarSessaoNoServidor(refreshParaRevogar)
         }
     }
 
@@ -686,7 +707,9 @@ class AuthService(
                 desligarBloqueio = desligarBloqueio,
                 esvaziarNotaRecebida = esvaziarNotaRecebida,
                 cancelarLembrete = cancelarLembrete,
+                consentimento = ConsentimentoSalvo(contexto),
                 relogio = relogio,
+                comTravaDosTokens = { bloco -> rede.comTravaDosTokens(bloco) },
             )
             return auth
         }
