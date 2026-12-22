@@ -40,8 +40,8 @@ class SoftSpendSchemaTest {
     @Test fun instalacaoNovaAbreDiretoNaVersaoAtual() = runTest {
         val noArquivo = BancoLocal.construir(contexto)
         try {
-            assertEquals(3, noArquivo.openHelper.writableDatabase.version)
-            assertEquals(3, SoftSpendDatabase.VERSAO)
+            assertEquals(4, noArquivo.openHelper.writableDatabase.version)
+            assertEquals(4, SoftSpendDatabase.VERSAO)
             assertTrue(contexto.getDatabasePath(BancoLocal.NOME_ARQUIVO).exists())
 
             val ciclo = CicloSoftex(
