@@ -40,9 +40,9 @@ import org.robolectric.annotation.Config
  * depois de uma migração, valida tabela por tabela: entidade mudada sem
  * versão nova, ou migração que não chega ao schema novo, quebra aqui.
  *
- * **Versão nova (4):** acrescentar a `Migration(3, 4)` em
- * `SoftSpendDatabase.MIGRACOES`, subir `VERSAO` e copiar o teste da 2 → 3
- * ([bancoV2AbreNaV3ComODiaEmTexto]): monta com `criarBancoNaVersao(3)`, grava
+ * **Versão nova (5):** acrescentar a `Migration(4, 5)` em
+ * `SoftSpendDatabase.MIGRACOES`, subir `VERSAO` e copiar o teste da 3 → 4
+ * ([bancoV3AbreNaV4SemPerderNada]): monta com `criarBancoNaVersao(4)`, grava
  * pendentes, abre com o [BancoLocal] e confere que nada se perdeu. O teste da
  * mesma migração no aparelho, com o `MigrationTestHelper`, fica em
  * `src/androidTest/.../models/MigracaoTest.kt`.
@@ -205,7 +205,7 @@ class MigracaoTest {
 
         val banco = BancoLocal.construir(contexto)
         try {
-            assertEquals(3, banco.openHelper.writableDatabase.version)
+            assertEquals(SoftSpendDatabase.VERSAO, banco.openHelper.writableDatabase.version)
             for (id in listOf(diaSaoPaulo, diaParis, diaUtc)) {
                 assertEquals(VINTE_E_UM, banco.diaDao().buscar(id, "u1")!!.data)
             }
@@ -232,6 +232,127 @@ class MigracaoTest {
         } finally {
             banco.close()
         }
+    }
+
+    /**
+     * Versão 3 → 4 (viagem compartilhada): só colunas novas. A viagem que já
+     * estava no aparelho fica "dono" e sem membros, o gasto fica sem
+     * `lancadoPor`, e nada mais muda — pendente continua pendente (com o erro
+     * e o backoff que tinha), enviado continua enviado com o `backendId`, e o
+     * banco continua gravável com os campos novos.
+     */
+    @Test fun bancoV3AbreNaV4SemPerderNada() = runTest {
+        val cicloId = UUID.randomUUID()
+        val diaSaoPaulo = UUID.randomUUID()
+        val diaParis = UUID.randomUUID()
+        val diaUtc = UUID.randomUUID()
+        val gastoEnviado = UUID.randomUUID()
+        val gastoPendente = UUID.randomUUID()
+
+        criarBancoNaVersao(3).use { db ->
+            db.execSQL(
+                "INSERT INTO ciclo (id, clientId, backendId, userId, valorTotal, gastoTotal, diaria, periodo, titulo, " +
+                    "moeda, syncStatusRaw, syncError, tentativas, proximaTentativaEm, criadoEm, atualizadoEm) VALUES " +
+                    "(?, 'ciclo-1', 7, 'u1', '300', '67.37', '100', '21/07 - 23/07', 'Paris', 'EUR', 'failed', " +
+                    "'Sem conexão', 2, 1784600000000, 1, 1)",
+                arrayOf(cicloId.toString()),
+            )
+            val dias = listOf(
+                Triple(diaSaoPaulo, "2026-07-21", 41L),
+                Triple(diaParis, "2026-07-22", 42L),
+                Triple(diaUtc, "2026-07-23", null),
+            )
+            for ((id, data, backendId) in dias) {
+                db.execSQL(
+                    "INSERT INTO dia (id, cicloId, clientId, backendId, data, saldo, syncStatusRaw, criadoEm, atualizadoEm) " +
+                        "VALUES (?, ?, ?, ?, ?, '100', ?, 1, 1)",
+                    arrayOf(id.toString(), cicloId.toString(), "dia-$id", backendId, data, if (backendId == null) "pending" else "synced"),
+                )
+            }
+            db.execSQL(
+                "INSERT INTO gasto (id, diaId, clientId, backendId, valor, titulo, categoria, syncStatusRaw, criadoEm, atualizadoEm, " +
+                    "moedaOriginal, valorOriginal, cotacao) VALUES (?, ?, 'gasto-1', 99, '42.37', 'Almoço', 'ALIMENTACAO', 'synced', 1, 1, " +
+                    "'EUR', '7', '6.0529')",
+                arrayOf(gastoEnviado.toString(), diaParis.toString()),
+            )
+            db.execSQL(
+                "INSERT INTO gasto (id, diaId, clientId, valor, titulo, categoria, syncStatusRaw, deletadoEm, criadoEm, atualizadoEm) " +
+                    "VALUES (?, ?, 'gasto-2', '25', 'Táxi', 'TRANSPORTE', 'pending', 5, 1, 1)",
+                arrayOf(gastoPendente.toString(), diaUtc.toString()),
+            )
+        }
+
+        val banco = BancoLocal.construir(contexto)
+        try {
+            assertEquals(4, banco.openHelper.writableDatabase.version)
+
+            val ciclo = banco.cicloDao().buscar(cicloId, "u1")!!
+            assertEquals(PapelNaViagem.DONO, ciclo.papel)
+            assertTrue(ciclo.membros.isEmpty())
+            assertEquals(7L, ciclo.backendId)
+            assertEquals("EUR", ciclo.moeda)
+            assertEquals(BigDecimal("67.37"), ciclo.gastoTotal)
+            assertEquals(SyncStatus.FAILED, ciclo.syncStatus)
+            assertEquals("Sem conexão", ciclo.syncError)
+            assertEquals(2, ciclo.tentativas)
+            assertEquals(1784600000000L, ciclo.proximaTentativaEm?.toEpochMilli())
+
+            assertEquals(3, banco.diaDao().listarDaViagem(cicloId, "u1").size)
+            assertEquals(SyncStatus.SYNCED, banco.diaDao().buscar(diaSaoPaulo, "u1")!!.syncStatus)
+            assertEquals(42L, banco.diaDao().buscar(diaParis, "u1")!!.backendId)
+            assertEquals(SyncStatus.PENDING, banco.diaDao().buscar(diaUtc, "u1")!!.syncStatus)
+
+            val enviado = banco.gastoDao().buscar(gastoEnviado, "u1")!!
+            assertNull(enviado.lancadoPor)
+            assertEquals(99L, enviado.backendId)
+            assertEquals(SyncStatus.SYNCED, enviado.syncStatus)
+            assertEquals(BigDecimal("6.0529"), enviado.cotacao)
+            val pendente = banco.gastoDao().buscar(gastoPendente, "u1")!!
+            assertNull(pendente.lancadoPor)
+            assertEquals(SyncStatus.PENDING, pendente.syncStatus)
+            assertEquals(5L, pendente.deletadoEm?.toEpochMilli())
+            assertEquals(Categoria.TRANSPORTE, pendente.categoria)
+
+            // Gravável com os campos novos.
+            val membros = listOf(MembroDaViagem("u-dono", "ana", PapelNaViagem.DONO), MembroDaViagem("u1", "bia", PapelNaViagem.CONVIDADO))
+            assertTrue(banco.cicloDao().atualizar(ciclo.copy(papel = PapelNaViagem.CONVIDADO, membros = membros), "u1"))
+            assertTrue(banco.gastoDao().atualizar(enviado.copy(lancadoPor = "u-dono"), "u1"))
+            val relido = banco.cicloDao().buscar(cicloId, "u1")!!
+            assertTrue(relido.ehConvidado)
+            assertEquals(membros, relido.membros)
+            assertEquals("u-dono", banco.gastoDao().buscar(gastoEnviado, "u1")!!.lancadoPor)
+        } finally {
+            banco.close()
+        }
+    }
+
+    /** A migração 3 → 4 rodada duas vezes não quebra nem cria coluna repetida. */
+    @Test fun migracaoDaViagemCompartilhadaEIdempotente() {
+        criarBancoNaVersao(3).close()
+
+        rodarMigracao(versaoDoArquivo = 3, MigracaoViagemCompartilhada)
+        rodarMigracao(versaoDoArquivo = 3, MigracaoViagemCompartilhada)
+
+        val colunasDoCiclo = consultar("PRAGMA table_info(ciclo)") { it.getString(it.getColumnIndexOrThrow("name")) }
+        assertEquals(1, colunasDoCiclo.count { it == "papel" })
+        assertEquals(1, colunasDoCiclo.count { it == "membros" })
+        val colunasDoGasto = consultar("PRAGMA table_info(gasto)") { it.getString(it.getColumnIndexOrThrow("name")) }
+        assertEquals(1, colunasDoGasto.count { it == "lancadoPor" })
+    }
+
+    /** O esquema exportado da versão 4 tem as três colunas da viagem compartilhada, com os padrões da migração. */
+    @Test fun esquemaV4TemAsColunasDaViagemCompartilhada() {
+        val entidades = schema(4)["entities"]!!.jsonArray.map { it.jsonObject }
+        fun coluna(tabela: String, nome: String) = entidades
+            .single { it["tableName"]!!.jsonPrimitive.content == tabela }["fields"]!!.jsonArray
+            .map { it.jsonObject }
+            .firstOrNull { it["columnName"]!!.jsonPrimitive.content == nome }
+
+        assertEquals("'dono'", coluna("ciclo", "papel")!!["defaultValue"]!!.jsonPrimitive.content)
+        assertEquals("'[]'", coluna("ciclo", "membros")!!["defaultValue"]!!.jsonPrimitive.content)
+        val lancadoPor = coluna("gasto", "lancadoPor")
+        assertNotNull(lancadoPor)
+        assertNull(lancadoPor!!["notNull"])
     }
 
     /**

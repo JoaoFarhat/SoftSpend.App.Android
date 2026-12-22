@@ -40,7 +40,9 @@ class PoliticaDeReenvioTest {
         CasoErro("429 por minuto sem request_id", APIError.ServerError("Too Many Requests", "-", 429), ClasseDoErro.LimitePorMinuto, true),
         CasoErro("429 teto diário de IA", APIError.ServerError(APIError.CODIGO_LIMITE_DIARIO_IA, "r1", 429), null, false),
         CasoErro("403 sem assinatura", APIError.ServerError(APIError.CODIGO_ASSINATURA_NECESSARIA, "r1", 403), ClasseDoErro.AssinaturaNecessaria, false),
-        CasoErro("403 outro", APIError.ServerError("forbidden", "r1", 403), null, false),
+        // Viagem compartilhada: o 403 que não é de assinatura é o "só o dono" (o motor decide pelo papel).
+        CasoErro("403 outro", APIError.ServerError("forbidden", "r1", 403), ClasseDoErro.SemPermissao, false),
+        CasoErro("403 só o dono", APIError.ServerError("Só quem criou a viagem pode fazer isso", "r1", 403), ClasseDoErro.SemPermissao, false),
         CasoErro("404 da API", APIError.ServerError("Não encontrado", "r1", 404), ClasseDoErro.NaoEncontrado, false),
         CasoErro("404 de rota inexistente", APIError.ServerError("Erro no servidor", "-", 404), null, false),
         CasoErro("500", APIError.ServerError("Falha", "r1", 500), null, false),
@@ -64,6 +66,7 @@ class PoliticaDeReenvioTest {
         assertEquals("Sem conexão com o servidor. O app tenta de novo sozinho.", PoliticaDeReenvio.MENSAGEM_SEM_CONEXAO)
         assertEquals("Não foi possível enviar. O app tenta de novo sozinho.", PoliticaDeReenvio.MENSAGEM_GENERICA_DE_ENVIO)
         assertEquals("Não foi possível enviar o gasto. Vamos tentar de novo.", SyncEngine.ERRO_GASTO_NAO_ENCONTRADO)
+        assertEquals("Só quem criou a viagem pode fazer isso.", ClasseDoErro.SemPermissao.MENSAGEM)
     }
 
     @Test fun erroDeTransporteViraFraseDeConexao() {

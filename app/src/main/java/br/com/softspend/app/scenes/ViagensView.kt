@@ -51,12 +51,15 @@ import br.com.softspend.app.componentes.BotaoPrincipal
 import br.com.softspend.app.componentes.DialogoDeErro
 import br.com.softspend.app.componentes.FalhaDeLeitura
 import br.com.softspend.app.models.EstadoViagem
+import br.com.softspend.app.models.MembroDaViagem
 import br.com.softspend.app.models.ResumoViagem
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.codigoCidade
 import br.com.softspend.app.models.intervaloViagem
 import br.com.softspend.app.models.nomeCidade
 import br.com.softspend.app.models.periodoPorExtenso
+import br.com.softspend.app.models.rotuloCompartilhada
+import br.com.softspend.app.models.rotuloDoPapel
 import br.com.softspend.app.services.AcessoAssinatura
 import br.com.softspend.app.services.AcessoSemPlanos
 import br.com.softspend.app.services.fusoDoCelular
@@ -65,6 +68,7 @@ import br.com.softspend.app.tema.Raio
 import br.com.softspend.app.tema.coresTema
 import br.com.softspend.app.tema.formatarBRLCurto
 import br.com.softspend.app.viewmodels.DetalheViagemViewModel
+import br.com.softspend.app.viewmodels.EstadoDetalheViagem
 import br.com.softspend.app.viewmodels.TodosGastosViewModel
 import br.com.softspend.app.viewmodels.ViagensViewModel
 import java.math.BigDecimal
@@ -100,7 +104,8 @@ private fun rotuloAgora(viagem: Viagem, hoje: LocalDate): String {
     } ?: ""
     val gasto = formatarBRLCurto(viagem.gastoTotal)
     val total = formatarBRLCurto(viagem.valorTotal)
-    return "${nomeCidade(viagem.titulo)}, $periodo${if (posicao.isEmpty()) "" else ", $posicao"}. Gastou $gasto de $total"
+    val frase = "${nomeCidade(viagem.titulo)}, $periodo${if (posicao.isEmpty()) "" else ", $posicao"}. Gastou $gasto de $total"
+    return listOfNotNull(frase, rotuloCompartilhada(viagem)).joinToString(". ")
 }
 
 /** Linha de texto da viagem (Próximas/Anteriores): "{Cidade}, {20 a 25 de julho}". */
@@ -163,6 +168,13 @@ fun ViagensView(
             ) {
                 Icon(Icons.Filled.Add, contentDescription = null, tint = coresTema.marca)
             }
+        }
+        // Viagem compartilhada: entra na viagem de outra conta pelo código do convite.
+        TextButton(
+            onClick = { irPara(Rotas.ENTRAR_COM_CODIGO) },
+            modifier = Modifier.heightIn(min = 48.dp),
+        ) {
+            Text("Entrar com código", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = coresTema.marcaTexto)
         }
 
         val semNenhuma = estado.agora == null && estado.proximas.isEmpty() && estado.anteriores.isEmpty()
@@ -277,6 +289,9 @@ private fun CartaoAgora(
                 Text(estadoCurto(viagem, hoje), fontSize = 15.sp, color = coresTema.textoFraco)
             }
             Text(linhaDeViagem(viagem), fontSize = 15.sp, color = coresTema.textoFraco, modifier = Modifier.padding(top = 2.dp))
+            rotuloCompartilhada(viagem)?.let {
+                Text(it, fontSize = 13.sp, color = coresTema.textoFraco, modifier = Modifier.padding(top = 2.dp))
+            }
             LinearProgressIndicator(
                 progress = { progresso },
                 color = coresTema.marca,
@@ -320,7 +335,7 @@ private fun LinhaDeViagem(
                 .clip(RoundedCornerShape(Raio.lista))
                 .background(coresTema.superficie)
                 .semantics(mergeDescendants = true) {
-                    contentDescription = rotulo
+                    contentDescription = listOfNotNull(rotulo, rotuloCompartilhada(viagem)).joinToString(". ")
                     customActions = listOf(
                         CustomAccessibilityAction("Abrir viagem") { aoAbrir(); true },
                         CustomAccessibilityAction("Fechar viagem e PDF") { aoFechar(); true },
@@ -332,6 +347,7 @@ private fun LinhaDeViagem(
             Column(Modifier.weight(1f)) {
                 Text(linhaDeViagem(viagem), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = coresTema.texto)
                 Text(valor, fontSize = 13.sp, color = coresTema.textoFraco)
+                rotuloCompartilhada(viagem)?.let { Text(it, fontSize = 13.sp, color = coresTema.textoFraco) }
             }
             if (mostrarPdf) {
                 TextButton(
@@ -368,8 +384,21 @@ fun DetalheViagemView(
     val estado by vm.estado.collectAsState()
     var menuAberto by remember { mutableStateOf(false) }
 
-    // Excluiu: volta.
+    // Excluiu ou saiu da viagem: volta.
     LaunchedEffect(estado.concluido) { if (estado.concluido) aoVoltar() }
+
+    // Viagem compartilhada: "Quem está na viagem" (e o "Sair" do convidado); só do dono, nada muda.
+    val cabecalho: (@Composable () -> Unit)? = if (estado.participantes.isNotEmpty()) {
+        @Composable {
+            QuemEstaNaViagem(
+                estado = estado,
+                aoRemover = { vm.pedirRemover(it) },
+                aoSair = { vm.pedirSair() },
+            )
+        }
+    } else {
+        null
+    }
 
     TodosGastosView(
         vm = lista,
@@ -381,8 +410,17 @@ fun DetalheViagemView(
             vm.tentarLerDeNovo()
             lista.tentarLerDeNovo()
         },
+        cabecalho = cabecalho,
     ) {
         val viagem = estado.viagem
+        if (viagem != null && estado.podeConvidar) {
+            TextButton(
+                onClick = { irPara("convidar/${viagem.id}") },
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text("Convidar", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = coresTema.marcaTexto)
+            }
+        }
         if (viagem != null) {
             Box {
                 IconButton(
@@ -405,14 +443,35 @@ fun DetalheViagemView(
                             text = { Text("Fechar viagem e PDF") },
                             onClick = { menuAberto = false; irPara("fechar_viagem/${viagem.id}") },
                         )
-                        DropdownMenuItem(
-                            text = { Text("Editar viagem") },
-                            onClick = { menuAberto = false; irPara("editar_viagem/${viagem.id}") },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Excluir viagem", color = coresTema.estouro) },
-                            onClick = { menuAberto = false; vm.pedirExcluir() },
-                        )
+                        // Editar (datas = criar/apagar dias) e excluir são só do dono.
+                        if (estado.podeEditar) {
+                            DropdownMenuItem(
+                                text = { Text("Editar viagem") },
+                                onClick = { menuAberto = false; irPara("editar_viagem/${viagem.id}") },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Excluir viagem", color = coresTema.estouro) },
+                                onClick = { menuAberto = false; vm.pedirExcluir() },
+                            )
+                        }
+                        // O convidado sai (o dono nunca vê); sem conexão fica desligado.
+                        if (estado.podeSair) {
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(
+                                            "Sair da viagem",
+                                            color = if (estado.acoesDeMembrosLigadas) coresTema.estouro else coresTema.textoFraco,
+                                        )
+                                        if (!estado.conectado) {
+                                            Text(EstadoDetalheViagem.AVISO_SEM_CONEXAO, fontSize = 13.sp, color = coresTema.textoFraco)
+                                        }
+                                    }
+                                },
+                                enabled = estado.acoesDeMembrosLigadas,
+                                onClick = { menuAberto = false; vm.pedirSair() },
+                            )
+                        }
                     }
                 }
             }
@@ -439,5 +498,134 @@ fun DetalheViagemView(
         }
     }
 
+    estado.confirmandoRemover?.let {
+        QuandoDestrancado {
+            AlertDialog(
+                onDismissRequest = { vm.cancelarRemover() },
+                title = { Text(estado.tituloRemover) },
+                text = { Text(EstadoDetalheViagem.TEXTO_REMOVER) },
+                confirmButton = {
+                    TextButton(onClick = { vm.confirmarRemover() }) {
+                        Text("Remover", color = coresTema.estouro)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { vm.cancelarRemover() }) {
+                        Text("Cancelar", color = coresTema.marcaTexto)
+                    }
+                },
+            )
+        }
+    }
+
+    if (estado.confirmandoSair) {
+        QuandoDestrancado {
+            AlertDialog(
+                onDismissRequest = { vm.cancelarSair() },
+                title = { Text(EstadoDetalheViagem.TITULO_SAIR) },
+                text = { Text(EstadoDetalheViagem.TEXTO_SAIR) },
+                confirmButton = {
+                    TextButton(onClick = { vm.confirmarSair() }) {
+                        Text("Sair da viagem", color = coresTema.estouro)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { vm.cancelarSair() }) {
+                        Text("Cancelar", color = coresTema.marcaTexto)
+                    }
+                },
+            )
+        }
+    }
+
     DialogoDeErro(erro = estado.erro, aoFechar = { vm.erroLido() })
+}
+
+/**
+ * "Quem está na viagem" (só na viagem com convidados): dono primeiro, cada um
+ * com o nome de usuário (nunca o e-mail) e "Dono"/"Convidado"; o dono tem
+ * "Remover" em cada convidado e o convidado tem "Sair da viagem". Sem
+ * conexão, os dois ficam desligados com "Precisa de conexão.".
+ */
+@Composable
+private fun QuemEstaNaViagem(
+    estado: EstadoDetalheViagem,
+    aoRemover: (MembroDaViagem) -> Unit,
+    aoSair: () -> Unit,
+) {
+    val ligado = estado.acoesDeMembrosLigadas
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Espaco.g + 2.dp)
+            .padding(top = Espaco.m),
+    ) {
+        Text(
+            EstadoDetalheViagem.TITULO_PARTICIPANTES,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = coresTema.texto,
+            modifier = Modifier.semantics { heading() },
+        )
+        Column(
+            modifier = Modifier
+                .padding(top = Espaco.p)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(Raio.lista))
+                .background(coresTema.superficie),
+        ) {
+            estado.participantes.forEach { membro ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .padding(horizontal = Espaco.g, vertical = Espaco.p),
+                ) {
+                    Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
+                        Text(membro.username, fontSize = 17.sp, color = coresTema.texto)
+                        Text(rotuloDoPapel(membro.papel), fontSize = 13.sp, color = coresTema.textoFraco)
+                    }
+                    if (estado.podeRemover(membro)) {
+                        TextButton(
+                            onClick = { aoRemover(membro) },
+                            enabled = ligado,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics { contentDescription = "Remover ${membro.username}" },
+                        ) {
+                            Text(
+                                "Remover",
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (ligado) coresTema.estouro else coresTema.textoFraco,
+                                modifier = Modifier.clearAndSetSemantics {},
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (estado.podeSair) {
+            TextButton(
+                onClick = aoSair,
+                enabled = ligado,
+                modifier = Modifier.heightIn(min = 48.dp).padding(top = Espaco.p),
+            ) {
+                Text(
+                    "Sair da viagem",
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (ligado) coresTema.estouro else coresTema.textoFraco,
+                )
+            }
+        }
+        val temAcao = estado.podeSair || estado.participantes.any { estado.podeRemover(it) }
+        if (temAcao && !estado.conectado) {
+            Text(
+                EstadoDetalheViagem.AVISO_SEM_CONEXAO,
+                fontSize = 13.sp,
+                color = coresTema.textoFraco,
+                modifier = Modifier.padding(top = Espaco.p),
+            )
+        }
+    }
 }

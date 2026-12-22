@@ -15,6 +15,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -93,6 +94,24 @@ class DetalheViagemViewModelTest {
         assertEquals(listOf(viagem.id), repo.viagensAbertas)
         assertEquals(viagem.id, vm.estado.value.viagem?.id)
         assertFalse(vm.estado.value.carregando)
+    }
+
+    /** Viagem compartilhada: cada volta do app ao primeiro plano relê a viagem aberta (a regra do iPhone). */
+    @Test fun voltarParaOPrimeiroPlanoReleAViagem() {
+        val voltas = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        repo.viagens.value = listOf(viagem)
+        DetalheViagemViewModel(
+            repo,
+            SavedStateHandle(mapOf(DetalheViagemViewModel.ARG_CICLO_ID to viagem.id.toString())),
+            voltas,
+        )
+        scheduler.advanceUntilIdle()
+        assertEquals(listOf(viagem.id), repo.viagensAbertas)
+
+        voltas.tryEmit(Unit)
+        scheduler.advanceUntilIdle()
+
+        assertEquals(listOf(viagem.id, viagem.id), repo.viagensAbertas)
     }
 
     @Test fun erroDoBancoNaPrimeiraLeituraLigaFalhaETentaDeNovo() {

@@ -288,6 +288,8 @@ private fun RodapeInicio(estado: EstadoInicio, irPara: (String) -> Unit) {
         viagem == null && estado.carregando -> false
         viagem == null || resumo == null -> true
         resumo.estado == EstadoViagem.SemViagem -> false
+        // Viagem compartilhada: o convidado não edita a viagem (o "Editar viagem" de antes da ida some).
+        resumo.estado is EstadoViagem.Antes && viagem.ehConvidado -> false
         else -> true
     }
     if (mostrar) {

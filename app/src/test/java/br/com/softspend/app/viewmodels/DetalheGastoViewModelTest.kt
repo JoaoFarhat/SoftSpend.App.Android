@@ -8,6 +8,8 @@ import br.com.softspend.app.models.ComprovanteCifrado
 import br.com.softspend.app.models.ERRO_LER_DADOS
 import br.com.softspend.app.models.Gasto
 import br.com.softspend.app.models.GastoComViagem
+import br.com.softspend.app.models.MembroDaViagem
+import br.com.softspend.app.models.PapelNaViagem
 import br.com.softspend.app.models.ResultadoComprovante
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.Viagem
@@ -627,4 +629,55 @@ class DetalheGastoViewModelTest {
         scheduler.advanceUntilIdle()
         assertEquals("Não foi possível descartar a nota. Tente novamente.", vm.estado.value.erro?.mensagem)
     }
+
+    // region Viagem compartilhada: "Lançado por"
+
+    private fun viagemCompartilhadaComGasto(lancadoPor: String?): Pair<Viagem, UUID> {
+        val base = viagemDeTeste(ida = d(1), volta = d(3)).copy(
+            backendId = 42,
+            papel = PapelNaViagem.CONVIDADO,
+            membros = listOf(
+                MembroDaViagem("dono-1", "ana", PapelNaViagem.DONO),
+                MembroDaViagem("conv-1", "bia", PapelNaViagem.CONVIDADO),
+            ),
+        )
+        val gasto = gastoDeTeste(titulo = "Almoço", diaId = base.dias[1].id).copy(backendId = 900, lancadoPor = lancadoPor)
+        return base.comGasto(gasto) to gasto.id
+    }
+
+    private fun abrirComConta(gastoId: UUID, meuId: String): DetalheGastoViewModel =
+        DetalheGastoViewModel(
+            repo,
+            SavedStateHandle(mapOf(DetalheGastoViewModel.ARG_GASTO_ID to gastoId.toString())),
+            decodificar = { bitmap },
+            trabalho = dispatcher,
+            relogio = relogioNoDia(2),
+            usuarioId = { meuId },
+        ).also { scheduler.advanceUntilIdle() }
+
+    @Test fun lancadoPorOutraContaMostraONomeDeUsuario() {
+        val (viagem, id) = viagemCompartilhadaComGasto(lancadoPor = "dono-1")
+        repo.viagens.value = listOf(viagem)
+        assertEquals("Lançado por ana", abrirComConta(id, meuId = "conv-1").estado.value.lancadoPor)
+    }
+
+    @Test fun lancadoPelaContaLogadaMostraVoce() {
+        val (viagem, id) = viagemCompartilhadaComGasto(lancadoPor = "conv-1")
+        repo.viagens.value = listOf(viagem)
+        assertEquals("Lançado por você", abrirComConta(id, meuId = "conv-1").estado.value.lancadoPor)
+    }
+
+    @Test fun gastoAntigoNaoMostraLancadoPor() {
+        val (viagem, id) = viagemCompartilhadaComGasto(lancadoPor = null)
+        repo.viagens.value = listOf(viagem)
+        assertNull(abrirComConta(id, meuId = "conv-1").estado.value.lancadoPor)
+    }
+
+    @Test fun viagemSoDoDonoNaoMostraLancadoPor() {
+        val (viagem, id) = viagemComGasto()
+        repo.viagens.value = listOf(viagem)
+        assertNull(abrirComConta(id, meuId = "dono-1").estado.value.lancadoPor)
+    }
+
+    // endregion
 }

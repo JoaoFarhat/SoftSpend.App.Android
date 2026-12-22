@@ -94,6 +94,8 @@ fun TodosGastosView(
     leituraFalhouExterna: Boolean = false,
     aoTentarDeNovo: () -> Unit = { vm.tentarLerDeNovo() },
     acoes: @Composable RowScope.() -> Unit = {},
+    /** Bloco antes da busca (o "Quem está na viagem" do Detalhe da viagem compartilhada). */
+    cabecalho: (@Composable () -> Unit)? = null,
 ) {
     val estado by vm.estado.collectAsState()
     val foco = LocalFocusManager.current
@@ -125,6 +127,9 @@ fun TodosGastosView(
                     }
                 }
             } else {
+                if (cabecalho != null) {
+                    item(key = "cabecalho") { cabecalho() }
+                }
                 item(key = "busca") {
                     CampoBusca(
                         texto = estado.busca,
