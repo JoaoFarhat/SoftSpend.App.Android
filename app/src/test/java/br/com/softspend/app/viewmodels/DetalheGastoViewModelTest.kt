@@ -12,6 +12,7 @@ import br.com.softspend.app.models.ResultadoComprovante
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.services.FakeRepositorioViagens
+import br.com.softspend.app.services.GastoApagado
 import br.com.softspend.app.services.NotaFiscal
 import br.com.softspend.app.services.Repositorio
 import br.com.softspend.app.services.ResultadoLeitura
@@ -544,6 +545,19 @@ class DetalheGastoViewModelTest {
         assertEquals("Não foi possível anexar o comprovante. Tente novamente.", vm.estado.value.erro?.mensagem)
     }
 
+    @Test fun anexarEmGastoApagadoMostraAFrase() {
+        val (viagem, id) = viagemComGasto()
+        repo.viagens.value = listOf(viagem)
+        val vm = abrir(id)
+        repo.erroAoAnexar = GastoApagado()
+
+        vm.receberComprovante(ResultadoComprovante.Foto(bitmap))
+        scheduler.advanceUntilIdle()
+
+        assertEquals("Não deu certo", vm.estado.value.erro?.titulo)
+        assertEquals(GastoApagado.MENSAGEM, vm.estado.value.erro?.mensagem)
+    }
+
     @Test fun removerComprovanteChamaORepositorio() {
         val (viagem, id) = viagemComGasto()
         repo.viagens.value = listOf(viagem)
@@ -561,6 +575,19 @@ class DetalheGastoViewModelTest {
         vm.removerComprovante()
         scheduler.advanceUntilIdle()
         assertEquals("Não foi possível remover o comprovante. Tente novamente.", vm.estado.value.erro?.mensagem)
+    }
+
+    @Test fun removerEmGastoApagadoMostraAFrase() {
+        val (viagem, id) = viagemComGasto()
+        repo.viagens.value = listOf(viagem)
+        val vm = abrir(id)
+        repo.erroNaProximaEscrita = GastoApagado()
+
+        vm.removerComprovante()
+        scheduler.advanceUntilIdle()
+
+        assertEquals("Não deu certo", vm.estado.value.erro?.titulo)
+        assertEquals(GastoApagado.MENSAGEM, vm.estado.value.erro?.mensagem)
     }
 
     @Test fun descartarPedeConfirmacao() {

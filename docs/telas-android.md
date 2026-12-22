@@ -436,7 +436,8 @@ abas. Voltar: **"Cancelar"** com seta (editando também "Cancelar"; na fase 5, c
 - Botão fixo **"Salvar gasto"** (editando: **"Salvar alterações"**), desligado (opacidade 0,45) até `podeSalvar` = descrição não
   vazia + valor > 0 + valor ≤ teto + dia escolhido + não salvando.
 - Salvar: `iniciarSalvamento()` (síncrono) → `criarGasto`/`editarGasto` → fecha. Falha: `ErroSemEspaco` mostra a frase dele no
-  `aviso`; outra: **"Não foi possível salvar o gasto. Tente novamente."**; o formulário fica aberto com o que foi digitado.
+  `aviso`; `GastoApagado` mostra **"Este gasto foi apagado. A edição não foi salva."**; outra: **"Não foi possível salvar o
+  gasto. Tente novamente."**; o formulário fica aberto com o que foi digitado.
 - O que o usuário digita nunca é sobrescrito (`marcarEditado` do iOS) — na fase 5, a leitura do comprovante respeita isso.
 - O valor aceita "43,10", "43.10", "R$ 1.183" (`lerValorDigitado`); inválido vale 0 (e o botão fica desligado).
 
@@ -580,8 +581,9 @@ Android e por serem as lacunas do iOS:
    escreve mais no estado. (Mesmos casos de `ExportarComPendenciasTests`, sem o ramo "sem acesso", que é da fase 8.)
 5. **Lançar**: `podeSalvar` em cada combinação (descrição vazia, valor 0, valor acima do teto, sem dia); duplo toque cria **um** gasto; a
    faixa "Hoje ainda sobra" e "Passa" (com e sem o desconto do `valorOriginal` na edição); editar trocando de dia; `diasValidos` com
-   duplicata antiga.
-6. **Detalhe do gasto**: gasto apagado em outro aparelho durante a tela → "Gasto não encontrado"; apagar com falha → "Não deu certo".
+   duplicata antiga; `GastoApagado` ao salvar mostra a frase e não fecha.
+6. **Detalhe do gasto**: gasto apagado em outro aparelho durante a tela → "Gasto não encontrado"; apagar com falha → "Não deu certo";
+   anexar/remover num gasto apagado mostram a frase do `GastoApagado`.
 7. **Todos os gastos**: filtro `sem_comprovante` conta remoção pendente; busca sem acento e sem maiúscula; total do dia é do dia
    inteiro, não só do filtrado; seção sem gasto filtrado some; "Nenhum gasto aqui" × "Nenhum gasto encontrado".
 8. **Perfil**: excluir conta sobrevive à destruição do ViewModel (escopo do `AuthService`); "Sair" desligado enquanto `carregando`;
