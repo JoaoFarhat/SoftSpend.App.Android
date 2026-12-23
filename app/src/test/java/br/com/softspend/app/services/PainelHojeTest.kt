@@ -8,7 +8,9 @@ import br.com.softspend.app.models.CicloSoftex
 import br.com.softspend.app.models.DiaPainel
 import br.com.softspend.app.models.DiaSoftex
 import br.com.softspend.app.models.GastosDia
+import br.com.softspend.app.models.MembroDaViagem
 import br.com.softspend.app.models.PainelHoje
+import br.com.softspend.app.models.PapelNaViagem
 import br.com.softspend.app.models.ResumoViagem
 import br.com.softspend.app.models.SituacaoHoje
 import br.com.softspend.app.models.SoftSpendDatabase
@@ -131,9 +133,10 @@ class PainelHojeTest {
         return c
     }
 
-    private suspend fun gasto(valor: String, em: DiaSoftex, deletado: Boolean = false) {
+    private suspend fun gasto(valor: String, em: DiaSoftex, deletado: Boolean = false, lancadoPor: String? = null) {
         var g = GastosDia(diaId = em.id, valor = BigDecimal(valor), titulo = "x", categoria = Categoria.ALIMENTACAO)
         if (deletado) g = g.copy(deletadoEm = d("11/07", 20))
+        if (lancadoPor != null) g = g.copy(lancadoPor = lancadoPor)
         check(banco.gastoDao().inserir(g, userId))
     }
 
@@ -196,6 +199,41 @@ class PainelHojeTest {
         assertEquals(0, painel.dias[1].gasto.compareTo(dec("96")))
 
         assertEquals(durante("84", "96", 2, 3, "444"), painel.situacao(d("11/07"), fuso))
+    }
+
+    /** Na viagem de convidado, gasto lançado por outra conta vale igual na diária e no total. */
+    @Test fun gastosDeOutrasContasEntramNaDiariaENoTotalDeConvidado() = runTest {
+        val v = viagem()
+        val convidada = v.ciclo.copy(
+            papel = PapelNaViagem.CONVIDADO,
+            membros = listOf(
+                MembroDaViagem("dono-1", "ana", PapelNaViagem.DONO),
+                MembroDaViagem("conv-1", "bia", PapelNaViagem.CONVIDADO),
+                MembroDaViagem("conv-2", "caio", PapelNaViagem.CONVIDADO),
+            ),
+        )
+        check(banco.cicloDao().atualizar(convidada, userId))
+        gasto("20", v.dias.getValue(10), lancadoPor = "dono-1")
+        gasto("10", v.dias.getValue(10), lancadoPor = "conv-2")
+        gasto("70", v.dias.getValue(11), lancadoPor = "dono-1")
+        gasto("26", v.dias.getValue(11), lancadoPor = "conv-2")
+
+        val viagemLida = repositorio().observarViagens().first().first { it.id == v.ciclo.id }
+        assertEquals(PapelNaViagem.CONVIDADO, viagemLida.papel)
+        assertEquals(
+            setOf("dono-1", "conv-2"),
+            viagemLida.dias.flatMap { it.gastos }.mapNotNull { it.lancadoPor }.toSet(),
+        )
+        assertEquals(0, dec("126").compareTo(ResumoViagem(viagemLida, data("11/07")).gastoTotal))
+
+        val painel = montar()!!
+        assertEquals(0, painel.diaria.compareTo(dec("180")))
+        assertEquals(0, painel.total!!.compareTo(dec("540")))
+        assertEquals(0, painel.dias[0].gasto.compareTo(dec("30")))
+        assertEquals(0, painel.dias[1].gasto.compareTo(dec("96")))
+        val totalDosDias = painel.dias.fold(BigDecimal.ZERO) { acc, dia -> acc.add(dia.gasto) }
+        assertEquals(0, dec("126").compareTo(totalDosDias))
+        assertEquals(durante("84", "96", 2, 3, "384"), painel.situacao(d("11/07"), fuso))
     }
 
     /** Gasto apagado não entra no dia (o repositório já o tira da lista). */

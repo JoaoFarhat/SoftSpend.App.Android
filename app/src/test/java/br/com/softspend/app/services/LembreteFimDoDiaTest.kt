@@ -1,5 +1,7 @@
 package br.com.softspend.app.services
 
+import br.com.softspend.app.models.MembroDaViagem
+import br.com.softspend.app.models.PapelNaViagem
 import br.com.softspend.app.models.Viagem
 import java.time.Instant
 import java.time.LocalDate
@@ -27,11 +29,15 @@ class LembreteFimDoDiaTest {
     private fun viagem(titulo: String = "Cuiabá, MT", de: Int, ate: Int): Viagem =
         viagemDeTeste(titulo = titulo, ida = d(de), volta = d(ate))
 
-    private fun comGastoNoDia(viagem: Viagem, diaDoMes: Int): Viagem {
+    private fun comGastoNoDia(viagem: Viagem, diaDoMes: Int, lancadoPor: String? = null): Viagem {
         val data = d(diaDoMes)
         return viagem.copy(
             dias = viagem.dias.map { dia ->
-                if (dia.data == data) dia.copy(gastos = listOf(gastoDeTeste(diaId = dia.id))) else dia
+                if (dia.data == data) {
+                    dia.copy(gastos = listOf(gastoDeTeste(diaId = dia.id).copy(lancadoPor = lancadoPor)))
+                } else {
+                    dia
+                }
             },
         )
     }
@@ -78,6 +84,26 @@ class LembreteFimDoDiaTest {
             listOf(id(v, "2026-07-22"), id(v, "2026-07-23"), id(v, "2026-07-24")),
             r.map { it.id },
         )
+    }
+
+    /** Na viagem de convidado, o gasto de outra pessoa já marca o dia como lançado. */
+    @Test fun gastoDeOutraContaEmViagemDeConvidadoTiraOLembreteDoDia() {
+        val convidada = viagem(de = 20, ate = 24).copy(
+            papel = PapelNaViagem.CONVIDADO,
+            membros = listOf(
+                MembroDaViagem("dono-1", "ana", PapelNaViagem.DONO),
+                MembroDaViagem("conv-1", "bia", PapelNaViagem.CONVIDADO),
+            ),
+        )
+        val v = comGastoNoDia(convidada, 21, lancadoPor = "dono-1")
+
+        val r = planejar(listOf(v), agora(21, hora = 10))
+
+        assertEquals(
+            listOf(id(v, "2026-07-22"), id(v, "2026-07-23"), id(v, "2026-07-24")),
+            r.map { it.id },
+        )
+        assertTrue(r.none { it.dia == d(21) })
     }
 
     @Test fun gastoEmDiaFuturoTiraSoEsseDia() {
