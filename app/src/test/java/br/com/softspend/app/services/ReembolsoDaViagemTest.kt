@@ -1,6 +1,7 @@
 package br.com.softspend.app.services
 
 import br.com.softspend.app.models.Categoria
+import br.com.softspend.app.models.Gasto
 import br.com.softspend.app.models.GastosDia
 import br.com.softspend.app.models.QuemPagou
 import java.math.BigDecimal
@@ -59,6 +60,43 @@ class ReembolsoDaViagemTest {
     @Test fun marcaDesconhecidaNaoEntra() {
         val desconhecida = gasto("30", null).copy(pagoPor = "proprio")
         assertSoma("0", listOf(desconhecida))
+    }
+
+    // MARK: A versão para o Gasto do domínio (a da tela)
+
+    private fun doDominio(valor: String, quemPagou: QuemPagou?) =
+        gastoDeTeste(valor = BigDecimal(valor), diaId = diaId).copy(quemPagou = quemPagou)
+
+    private fun assertSomaDominio(esperado: String, gastos: List<Gasto>) {
+        val soma = ReembolsoDaViagem.aReembolsar(gastos)
+        assertEquals("esperava $esperado, veio $soma", 0, BigDecimal(esperado).compareTo(soma))
+    }
+
+    @Test fun dominioSomaSoOsDoProprioBolso() {
+        assertSomaDominio(
+            "37.80",
+            listOf(
+                doDominio("25.30", QuemPagou.PROPRIO),
+                doDominio("12.50", QuemPagou.PROPRIO),
+                doDominio("100", QuemPagou.EMPRESA),
+                doDominio("200", QuemPagou.ADIANTAMENTO),
+                doDominio("40", null),
+            ),
+        )
+        assertSomaDominio("0", listOf(doDominio("100", QuemPagou.EMPRESA)))
+        assertSomaDominio("0", emptyList())
+    }
+
+    @Test fun dominioGastoEmOutraMoedaEntraPeloValorEmReais() {
+        val emEuro = doDominio("55", QuemPagou.PROPRIO)
+            .copy(moedaOriginal = "EUR", valorOriginal = BigDecimal("10"), cotacao = BigDecimal("5.5"))
+        assertSomaDominio("65", listOf(emEuro, doDominio("10", QuemPagou.PROPRIO)))
+    }
+
+    @Test fun temMarcaComQualquerMarca() {
+        assertEquals(false, ReembolsoDaViagem.temMarca(emptyList()))
+        assertEquals(false, ReembolsoDaViagem.temMarca(listOf(doDominio("10", null))))
+        assertEquals(true, ReembolsoDaViagem.temMarca(listOf(doDominio("10", null), doDominio("5", QuemPagou.ADIANTAMENTO))))
     }
 
     @Test fun rotulosSaoOsDoRelatorio() {

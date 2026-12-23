@@ -387,14 +387,21 @@ fun DetalheViagemView(
     // Excluiu ou saiu da viagem: volta.
     LaunchedEffect(estado.concluido) { if (estado.concluido) aoVoltar() }
 
-    // Viagem compartilhada: "Quem está na viagem" (e o "Sair" do convidado); só do dono, nada muda.
-    val cabecalho: (@Composable () -> Unit)? = if (estado.participantes.isNotEmpty()) {
+    // "A reembolsar" (só com gasto marcado em "Quem pagou") e, na viagem compartilhada,
+    // "Quem está na viagem" (e o "Sair" do convidado); sem nenhum dos dois, nada muda.
+    val aReembolsar = estado.textoAReembolsar
+    val cabecalho: (@Composable () -> Unit)? = if (estado.participantes.isNotEmpty() || aReembolsar != null) {
         @Composable {
-            QuemEstaNaViagem(
-                estado = estado,
-                aoRemover = { vm.pedirRemover(it) },
-                aoSair = { vm.pedirSair() },
-            )
+            Column {
+                aReembolsar?.let { LinhaAReembolsar(it) }
+                if (estado.participantes.isNotEmpty()) {
+                    QuemEstaNaViagem(
+                        estado = estado,
+                        aoRemover = { vm.pedirRemover(it) },
+                        aoSair = { vm.pedirSair() },
+                    )
+                }
+            }
         }
     } else {
         null
@@ -572,6 +579,23 @@ fun DetalheViagemView(
     }
 
     DialogoDeErro(erro = estado.erro, aoFechar = { vm.erroLido() })
+}
+
+/** "A reembolsar: R$ 123,45", no topo do Detalhe da viagem (fora do saldo, da diária e do teto). */
+@Composable
+private fun LinhaAReembolsar(texto: String) {
+    Text(
+        texto,
+        fontSize = 17.sp,
+        color = coresTema.texto,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Espaco.g + 2.dp)
+            .padding(top = Espaco.m)
+            .clip(RoundedCornerShape(Raio.lista))
+            .background(coresTema.superficie)
+            .padding(horizontal = Espaco.g, vertical = Espaco.m),
+    )
 }
 
 /**

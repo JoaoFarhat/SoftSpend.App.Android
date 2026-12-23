@@ -22,6 +22,7 @@ import java.io.IOException
 import java.math.BigDecimal
 import java.net.SocketTimeoutException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -776,6 +777,14 @@ class SyncEngineTest {
         assertEquals(SyncStatus.SYNCED, depois.syncStatus)
         assertEquals(QuemPagou.PROPRIO, depois.quemPagou)
         assertFalse("a marca enviada não volta a subir", depois.pagoPorMexido)
+    }
+
+    /** A tela lê a marca pelo `Gasto` do domínio (o `paraGasto`). */
+    @Test fun gastoDoDominioTrazAMarca() = runTest {
+        val g = criarGastoComMarca(MarcaQuemPagou.Marcar(QuemPagou.EMPRESA))
+        assertEquals(QuemPagou.EMPRESA, repo.observarGasto(g.gastoId).first()?.gasto?.quemPagou)
+        editarTitulo(g, "Almoço", MarcaQuemPagou.Marcar(null))
+        assertNull(repo.observarGasto(g.gastoId).first()?.gasto?.quemPagou)
     }
 
     @Test fun gastoNovoSemMarcaSobeSemAChave() = runTest {

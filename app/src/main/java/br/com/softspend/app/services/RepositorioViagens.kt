@@ -279,8 +279,9 @@ suspend fun Repositorio.editarGastoComComprovante(
     anexar: ComprovanteParaGravar?,
     remover: Boolean,
     moeda: MoedaDoGasto = MoedaDoGasto.Manter,
+    quemPagou: MarcaQuemPagou = MarcaQuemPagou.NaoMexeu,
 ) {
-    editarGasto(gastoId, diaId, titulo, valor, categoria, moeda)
+    editarGasto(gastoId, diaId, titulo, valor, categoria, moeda, quemPagou)
     try {
         if (anexar != null) {
             anexarComprovante(gastoId, anexar.bytes, anexar.mime)
@@ -547,6 +548,7 @@ class RepositorioViagens(
         valorOriginal = valorOriginal,
         cotacao = cotacao,
         lancadoPor = lancadoPor,
+        quemPagou = quemPagou,
     )
 
     // MARK: Atualizar (leitura do resumo)
