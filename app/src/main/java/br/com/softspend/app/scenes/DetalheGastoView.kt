@@ -77,6 +77,7 @@ import br.com.softspend.app.componentes.ValorMonetario
 import br.com.softspend.app.componentes.larguraLegivel
 import br.com.softspend.app.models.EstadoEnvio
 import br.com.softspend.app.models.GastoComViagem
+import br.com.softspend.app.models.QuemPagou
 import br.com.softspend.app.models.dataCurta
 import br.com.softspend.app.tema.Espaco
 import br.com.softspend.app.tema.Raio
@@ -97,6 +98,9 @@ internal fun mensagemApagarGasto(item: GastoComViagem): String =
 /** Valor da linha "Data": "23/07, 13:42" (a data do dia + a hora do `criadoEm` no [fuso]). */
 internal fun textoDataDoGasto(item: GastoComViagem, fuso: ZoneId): String =
     "${dataCurta(item.dia.data)}, ${horaCurta(item.gasto.criadoEm, fuso)}"
+
+/** "Pago: Do próprio bolso" embaixo do valor; `null` (nenhuma linha) sem marca. */
+internal fun textoPagoPor(quemPagou: QuemPagou?): String? = quemPagou?.let { "Pago: ${it.rotulo}" }
 
 /** A linha "Comprovante" com nota boa também é o jeito de "Trocar/Remover" (§7.5). */
 private const val ROTULO_OPCOES = "Trocar ou remover comprovante"
@@ -274,6 +278,10 @@ private fun Conteudo(
             }
             // Viagem compartilhada: quem lançou ("Lançado por Ana" / "Lançado por você"); gasto antigo, nada.
             lancadoPor?.let { texto ->
+                Text(texto, fontSize = 15.sp, color = coresTema.textoFraco)
+            }
+            // Quem pagou ("Pago: Do próprio bolso"); sem marca, nada.
+            textoPagoPor(item.gasto.quemPagou)?.let { texto ->
                 Text(texto, fontSize = 15.sp, color = coresTema.textoFraco)
             }
         }

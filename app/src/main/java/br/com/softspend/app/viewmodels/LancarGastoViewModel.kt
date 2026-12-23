@@ -13,6 +13,7 @@ import br.com.softspend.app.models.FaixaDiaria
 import br.com.softspend.app.models.Gasto
 import br.com.softspend.app.models.MensagemDeErro
 import br.com.softspend.app.models.MoedaDoGasto
+import br.com.softspend.app.models.QuemPagou
 import br.com.softspend.app.network.CotacaoApi
 import br.com.softspend.app.network.lerDiaDaCotacao
 import br.com.softspend.app.services.GastoEmMoeda
@@ -264,6 +265,9 @@ class LancarGastoViewModel(
     fun escolherCategoria(categoria: Categoria) = editar { it.comCategoria(categoria) }
     fun escolherDia(diaId: UUID) = editar { it.copy(diaId = diaId) }
 
+    /** O seletor "Quem pagou"; `null` = "Não informado". */
+    fun escolherQuemPagou(quemPagou: QuemPagou?) = editar { it.comQuemPagou(quemPagou) }
+
     // MARK: Moeda e cotação
 
     /**
@@ -442,19 +446,21 @@ class LancarGastoViewModel(
         val nota = atual.nota
         val removerSalva = atual.removerNotaSalva
         val emOutraMoeda = moeda as? MoedaDoGasto.Definir
+        val marca = pronto.marcaQuemPagou
         viewModelScope.launch {
             try {
                 val id = pronto.gastoId
                 if (nota == null && !removerSalva) {
                     // Sem mudança de nota: o caminho da fase 4, sem trocar de thread.
                     if (id != null) {
-                        repositorio.editarGasto(id, diaId, titulo, valor, pronto.categoria, moeda)
+                        repositorio.editarGasto(id, diaId, titulo, valor, pronto.categoria, moeda, quemPagou = marca)
                     } else {
                         repositorio.criarGasto(
                             diaId, titulo, valor, pronto.categoria,
                             moedaOriginal = emOutraMoeda?.moeda,
                             valorOriginal = emOutraMoeda?.valor,
                             cotacao = emOutraMoeda?.cotacao,
+                            quemPagou = marca,
                         )
                     }
                 } else {
@@ -465,6 +471,7 @@ class LancarGastoViewModel(
                             repositorio.editarGastoComComprovante(
                                 id, diaId, titulo, valor, pronto.categoria, anexar = anexo, remover = removerSalva,
                                 moeda = moeda,
+                                quemPagou = marca,
                             )
                         } else {
                             repositorio.criarGasto(
@@ -472,6 +479,7 @@ class LancarGastoViewModel(
                                 moedaOriginal = emOutraMoeda?.moeda,
                                 valorOriginal = emOutraMoeda?.valor,
                                 cotacao = emOutraMoeda?.cotacao,
+                                quemPagou = marca,
                             )
                         }
                     }
@@ -680,6 +688,9 @@ class LancarGastoViewModel(
                         valorOriginal = doBanco.valorOriginal,
                         dataOriginal = doBanco.dataOriginal,
                         moedaGuardada = doBanco.moedaGuardada,
+                        quemPagouInicial = doBanco.quemPagouInicial,
+                        // Rascunho de antes do seletor: abre na marca gravada.
+                        quemPagou = if (salvo.contains(K_QUEM_PAGOU)) rascunho.quemPagou else doBanco.quemPagou,
                     )
                 } else {
                     doBanco
@@ -749,7 +760,9 @@ class LancarGastoViewModel(
         val atual = _estado.value.rascunho
         if (atual.salvando) return
         copiaAplicada = gasto != null
-        var novo = (gasto?.let(RascunhoGasto::copiando) ?: RascunhoGasto()).copy(diaId = atual.diaId)
+        // "Quem pagou" não é copiado: fica o que a pessoa já escolheu (o padrão é "Não informado").
+        var novo = (gasto?.let(RascunhoGasto::copiando) ?: RascunhoGasto())
+            .copy(diaId = atual.diaId, quemPagou = atual.quemPagou)
         if (RascunhoGasto.Campo.TITULO in atual.camposEditados) novo = novo.copy(titulo = atual.titulo)
         if (RascunhoGasto.Campo.VALOR in atual.camposEditados) novo = novo.copy(valorTexto = atual.valorTexto)
         if (RascunhoGasto.Campo.CATEGORIA in atual.camposEditados) novo = novo.copy(categoria = atual.categoria)
@@ -811,12 +824,14 @@ class LancarGastoViewModel(
             null -> null
         }
         salvo[K_DATA_COTACAO] = (r.origemCotacao as? RascunhoGasto.OrigemCotacao.BancoCentral)?.data?.toString()
+        // "" = "Não informado" (a chave presente separa da falta de escolha guardada).
+        salvo[K_QUEM_PAGOU] = r.quemPagou?.valorServidor.orEmpty()
     }
 
     private fun limparSalvo() {
         for (k in listOf(
             K_TITULO, K_VALOR, K_CATEGORIA, K_DIA, K_EDITADOS, K_ETAPA,
-            K_MOEDA, K_COTACAO, K_COTACAO_FIXADA, K_ORIGEM_COTACAO, K_DATA_COTACAO,
+            K_MOEDA, K_COTACAO, K_COTACAO_FIXADA, K_ORIGEM_COTACAO, K_DATA_COTACAO, K_QUEM_PAGOU,
         )) {
             salvo.remove<Any>(k)
         }
@@ -846,6 +861,7 @@ class LancarGastoViewModel(
                 ORIGEM_GUARDADA -> RascunhoGasto.OrigemCotacao.Guardada
                 else -> null
             },
+            quemPagou = QuemPagou.deValorServidor(salvo.get<String>(K_QUEM_PAGOU)),
         )
     }
 
@@ -873,6 +889,7 @@ class LancarGastoViewModel(
         private const val K_COTACAO_FIXADA = "rascunho_cotacao_fixada"
         private const val K_ORIGEM_COTACAO = "rascunho_origem_cotacao"
         private const val K_DATA_COTACAO = "rascunho_data_cotacao"
+        private const val K_QUEM_PAGOU = "rascunho_quem_pagou"
 
         private const val ORIGEM_BANCO_CENTRAL = "BANCO_CENTRAL"
         private const val ORIGEM_ULTIMA_USADA = "ULTIMA_USADA"

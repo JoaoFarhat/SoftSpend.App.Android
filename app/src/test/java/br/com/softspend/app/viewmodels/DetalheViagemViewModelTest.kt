@@ -3,8 +3,10 @@ package br.com.softspend.app.viewmodels
 import android.database.sqlite.SQLiteException
 import androidx.lifecycle.SavedStateHandle
 import br.com.softspend.app.models.ERRO_LER_DADOS
+import br.com.softspend.app.models.Gasto
 import br.com.softspend.app.models.MembroDaViagem
 import br.com.softspend.app.models.PapelNaViagem
+import br.com.softspend.app.models.QuemPagou
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.rotuloCompartilhada
 import br.com.softspend.app.services.AuthService
@@ -12,7 +14,9 @@ import br.com.softspend.app.services.ErroLeituraDaViagem
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.ParticipantesDaViagem
 import br.com.softspend.app.services.Repositorio
+import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
+import java.math.BigDecimal
 import java.time.LocalDate
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
@@ -291,4 +295,64 @@ class DetalheViagemViewModelTest {
         assertEquals("Só você está nesta viagem.", estado.avisoSozinho)
         assertNull(rotuloCompartilhada(estado.viagem!!))
     }
+
+    // region A reembolsar
+
+    /** A [viagem] com estes gastos espalhados pelos dias (um por dia, em ordem). */
+    private fun comGastos(vararg gastos: (UUID) -> Gasto): Viagem = viagem.copy(
+        dias = viagem.dias.mapIndexed { i, dia ->
+            dia.copy(gastos = gastos.filterIndexed { j, _ -> j % viagem.dias.size == i }.map { it(dia.id) })
+        },
+    )
+
+    private fun marcado(valor: String, marca: QuemPagou?): (UUID) -> Gasto =
+        { diaId -> gastoDeTeste(valor = BigDecimal(valor), diaId = diaId).copy(quemPagou = marca) }
+
+    private fun abrirCom(v: Viagem): DetalheViagemViewModel {
+        repo.viagens.value = listOf(v)
+        return DetalheViagemViewModel(repo, SavedStateHandle(mapOf(DetalheViagemViewModel.ARG_CICLO_ID to v.id.toString())))
+            .also { scheduler.advanceUntilIdle() }
+    }
+
+    @Test fun aReembolsarApareceComMarcasESomaSoOProprioBolso() {
+        val v = comGastos(
+            marcado("100.50", QuemPagou.PROPRIO),
+            marcado("22.95", QuemPagou.PROPRIO),
+            marcado("300", QuemPagou.EMPRESA),
+            marcado("40", null),
+        )
+        assertEquals("A reembolsar: R$ 123,45", abrirCom(v).estado.value.textoAReembolsar)
+    }
+
+    @Test fun aReembolsarSomeSemNenhumaMarca() {
+        val v = comGastos(marcado("100", null), marcado("50", null))
+        assertNull(abrirCom(v).estado.value.textoAReembolsar)
+        assertNull("viagem sem gastos", abrirCom(viagem).estado.value.textoAReembolsar)
+    }
+
+    @Test fun aReembolsarSoComEmpresaMostraZero() {
+        val v = comGastos(marcado("300", QuemPagou.EMPRESA))
+        assertEquals("A reembolsar: R$ 0,00", abrirCom(v).estado.value.textoAReembolsar)
+    }
+
+    /** Gasto em euro entra pelo valor em reais (o que conta no total), nunca pelo valor em euro. */
+    @Test fun aReembolsarSomaOValorEmReaisDeGastoEmEuro() {
+        val emEuro: (UUID) -> Gasto = { diaId ->
+            gastoDeTeste(valor = BigDecimal("62.10"), diaId = diaId, moedaOriginal = "EUR")
+                .copy(valorOriginal = BigDecimal("10"), cotacao = BigDecimal("6.21"), quemPagou = QuemPagou.PROPRIO)
+        }
+        val v = comGastos(emEuro, marcado("10", QuemPagou.PROPRIO))
+        assertEquals("A reembolsar: R$ 72,10", abrirCom(v).estado.value.textoAReembolsar)
+    }
+
+    /** Viagem compartilhada (convidado): a soma é a de todos os gastos que o aparelho tem, de quem quer que tenha lançado. */
+    @Test fun aReembolsarNaViagemCompartilhadaSomaTodosOsGastos() {
+        val v = comGastos(
+            { diaId -> gastoDeTeste(valor = BigDecimal("20"), diaId = diaId).copy(quemPagou = QuemPagou.PROPRIO, lancadoPor = "dono-1") },
+            { diaId -> gastoDeTeste(valor = BigDecimal("5"), diaId = diaId).copy(quemPagou = QuemPagou.PROPRIO, lancadoPor = "conv-1") },
+        ).copy(papel = PapelNaViagem.CONVIDADO)
+        assertEquals("A reembolsar: R$ 25,00", abrirCom(v).estado.value.textoAReembolsar)
+    }
+
+    // endregion
 }

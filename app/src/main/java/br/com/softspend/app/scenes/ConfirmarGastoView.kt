@@ -85,6 +85,7 @@ import br.com.softspend.app.componentes.icone
 import br.com.softspend.app.componentes.larguraLegivel
 import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.FaixaDiaria
+import br.com.softspend.app.models.QuemPagou
 import br.com.softspend.app.models.RascunhoGasto
 import br.com.softspend.app.services.GastoEmMoeda
 import br.com.softspend.app.services.MoedaNaTela
@@ -300,6 +301,8 @@ fun ConfirmarGastoView(
                 CampoData(estado, aoEscolher = { vm.escolherDia(it) })
 
                 Categorias(escolhida = rascunho.categoria, aoEscolher = { vm.escolherCategoria(it) })
+
+                CampoQuemPagou(estado, aoEscolher = { vm.escolherQuemPagou(it) })
 
                 estado.faixa?.let { FaixaSobra(it) }
             }
@@ -726,6 +729,82 @@ private fun Categorias(escolhida: Categoria, aoEscolher: (Categoria) -> Unit) {
         }
     }
 }
+
+/**
+ * "Quem pagou": menu com "Não informado" (o padrão) e as três marcas; a
+ * escolhida tem check. Embaixo, o texto de ajuda do iPhone. Ao editar, abre
+ * na marca gravada.
+ */
+@Composable
+private fun CampoQuemPagou(estado: EstadoLancarGasto, aoEscolher: (QuemPagou?) -> Unit) {
+    var aberto by remember { mutableStateOf(false) }
+    val forma = RoundedCornerShape(Raio.lista)
+    val escolhida = estado.rascunho.quemPagou
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(forma)
+                    .background(coresTema.superficie)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = "escolher quem pagou",
+                        enabled = !estado.rascunho.salvando,
+                    ) { aberto = true }
+                    .semantics(mergeDescendants = true) { contentDescription = rotuloCampoQuemPagou(escolhida) }
+                    .padding(horizontal = Espaco.g, vertical = Espaco.m),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clearAndSetSemantics { }) {
+                    Text("Quem pagou", fontSize = 17.sp, color = coresTema.textoFraco)
+                    Spacer(Modifier.weight(1f).width(Espaco.p))
+                    Text(rotuloQuemPagou(escolhida), fontSize = 17.sp, color = coresTema.texto)
+                    Icon(
+                        Icons.Filled.UnfoldMore,
+                        contentDescription = null,
+                        tint = coresTema.textoFraco,
+                        modifier = Modifier.padding(start = Espaco.p).size(18.dp),
+                    )
+                }
+            }
+            QuandoDestrancado {
+                DropdownMenu(expanded = aberto, onDismissRequest = { aberto = false }) {
+                    for (opcao in OPCOES_QUEM_PAGOU) {
+                        val marcada = opcao == escolhida
+                        DropdownMenuItem(
+                            text = { Text(rotuloQuemPagou(opcao)) },
+                            trailingIcon = if (marcada) {
+                                { Icon(Icons.Filled.Check, contentDescription = null) }
+                            } else {
+                                null
+                            },
+                            onClick = {
+                                aberto = false
+                                aoEscolher(opcao)
+                            },
+                            modifier = Modifier.semantics { selected = marcada },
+                        )
+                    }
+                }
+            }
+        }
+        Text(AJUDA_QUEM_PAGOU, fontSize = 13.sp, color = coresTema.textoFraco, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+/** As opções do seletor "Quem pagou", nessa ordem; `null` = "Não informado". */
+internal val OPCOES_QUEM_PAGOU: List<QuemPagou?> = listOf(null) + QuemPagou.entries
+
+/** O texto de ajuda embaixo do seletor (letra por letra igual ao do iPhone). */
+internal const val AJUDA_QUEM_PAGOU = "Só o que você pagou do próprio bolso entra no total a reembolsar."
+
+/** "Do próprio bolso" / "Não informado". */
+internal fun rotuloQuemPagou(quemPagou: QuemPagou?): String = quemPagou?.rotulo ?: "Não informado"
+
+/** Rótulo do TalkBack do seletor: "Quem pagou, Cartão da empresa". */
+internal fun rotuloCampoQuemPagou(quemPagou: QuemPagou?): String = "Quem pagou, ${rotuloQuemPagou(quemPagou)}"
 
 /** "Hoje ainda sobra **R$ 40,00** depois deste" / "Passa **R$ 10,00** da diária". */
 @Composable
