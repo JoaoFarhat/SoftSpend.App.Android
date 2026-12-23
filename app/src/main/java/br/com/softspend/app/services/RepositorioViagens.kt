@@ -1293,11 +1293,16 @@ class RepositorioViagens(
             ?: resp.clientId?.let { contexto.gastosPorClientIdNoDia(it, dia.id).firstOrNull() }
         if (existente != null) {
             // Pendente ou mudou durante o `GET` (edição que já subiu e voltou a
-            // `synced`): a resposta é mais velha; só completa o backendId.
+            // `synced`): a resposta é mais velha; fora o backendId, só entra o
+            // `lancadoPor` (só leitura, nunca disputado pela alteração local).
             if (temAlteracaoLocal(existente.syncStatus, existente.deletadoEm) || contexto.mudouNaLeitura(existente)) {
-                if (existente.backendId == null && resp.id != null) {
-                    atualizarGastoSeMudou(existente, existente.copy(backendId = resp.id), userId, contexto)
+                val comLancadoPor = existente.copiarLancadoPor(resp)
+                val atualizado = if (comLancadoPor.backendId == null && resp.id != null) {
+                    comLancadoPor.copy(backendId = resp.id)
+                } else {
+                    comLancadoPor
                 }
+                atualizarGastoSeMudou(existente, atualizado, userId, contexto)
                 return
             }
             atualizarGastoSeMudou(

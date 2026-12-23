@@ -7,6 +7,7 @@ import br.com.softspend.app.models.DiaSoftex
 import br.com.softspend.app.models.DiaSoftexResponse
 import br.com.softspend.app.models.GastosDia
 import br.com.softspend.app.models.GastosDiaResponse
+import br.com.softspend.app.models.QuemPagou
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.contar
@@ -463,6 +464,63 @@ class RepositorioViagensTest {
         )))
         c.repo.abrirViagem(ciclo.id)
         val atual = c.s.gasto(gasto.id)!!
+        assertNotNull(atual.deletadoEm)
+        assertEquals(SyncStatus.PENDING, atual.syncStatus)
+    }
+
+    @Test fun gastoPendenteGravaLancadoPorSemTrocarOResto() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        val gasto = gastoServidor(c.s, dia.id, 1000)
+        c.s.editarGasto(gasto.id) {
+            it.copy(
+                titulo = "Local", valor = BigDecimal("30"),
+                pagoPor = QuemPagou.PROPRIO.valorServidor, pagoPorMexido = true,
+            )
+        }
+        c.api.diasPorCiclo = mapOf(10L to listOf(listOf(
+            diaResp(100, data = dia.data, gastos = listOf(
+                gastoResp(1000, valor = "99", titulo = "Servidor").copy(
+                    pagoPor = QuemPagou.EMPRESA.valorServidor, lancadoPor = "dono-1",
+                ),
+            )),
+        )))
+        c.repo.abrirViagem(ciclo.id)
+        val atual = c.s.gasto(gasto.id)!!
+        assertEquals("dono-1", atual.lancadoPor)
+        assertEquals("Local", atual.titulo)
+        assertValor("30", atual.valor)
+        assertEquals(QuemPagou.PROPRIO.valorServidor, atual.pagoPor)
+        assertTrue(atual.pagoPorMexido)
+        assertEquals(SyncStatus.PENDING, atual.syncStatus)
+    }
+
+    @Test fun gastoComExclusaoPendenteGravaLancadoPorSemTrocarOResto() = runTest {
+        c = Cenario()
+        val ciclo = cicloServidor(c.s, 10)
+        val dia = diaServidor(c.s, ciclo.id, 100)
+        val gasto = gastoServidor(c.s, dia.id, 1000)
+        c.s.editarGasto(gasto.id) {
+            it.copy(
+                deletadoEm = c.s.agora,
+                pagoPor = QuemPagou.PROPRIO.valorServidor, pagoPorMexido = true,
+            )
+        }
+        c.api.diasPorCiclo = mapOf(10L to listOf(listOf(
+            diaResp(100, data = dia.data, gastos = listOf(
+                gastoResp(1000, valor = "99", titulo = "Servidor").copy(
+                    pagoPor = QuemPagou.EMPRESA.valorServidor, lancadoPor = "dono-1",
+                ),
+            )),
+        )))
+        c.repo.abrirViagem(ciclo.id)
+        val atual = c.s.gasto(gasto.id)!!
+        assertEquals("dono-1", atual.lancadoPor)
+        assertEquals("Almoço", atual.titulo)
+        assertValor("25", atual.valor)
+        assertEquals(QuemPagou.PROPRIO.valorServidor, atual.pagoPor)
+        assertTrue(atual.pagoPorMexido)
         assertNotNull(atual.deletadoEm)
         assertEquals(SyncStatus.PENDING, atual.syncStatus)
     }
