@@ -1,5 +1,7 @@
 package br.com.softspend.app.services
 
+import br.com.softspend.app.models.MembroDaViagem
+import br.com.softspend.app.models.PapelNaViagem
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.diaDaSemana
 import java.math.BigDecimal
@@ -150,12 +152,54 @@ class AvisoDiariaTest {
         )
     }
 
+    /** Viagem de convidado com gastos de hoje lançados pelas contas dos pares valor → `lancadoPor`. */
+    private fun viagemDeConvidado(gastosHoje: List<Pair<String, String>>): Viagem {
+        val base = viagemDeTeste(ida = LocalDate.of(2025, 7, 20), volta = LocalDate.of(2025, 7, 25)).copy(
+            id = cicloA,
+            papel = PapelNaViagem.CONVIDADO,
+            membros = listOf(
+                MembroDaViagem("dono-1", "ana", PapelNaViagem.DONO),
+                MembroDaViagem("conv-1", "bia", PapelNaViagem.CONVIDADO),
+                MembroDaViagem("conv-2", "caio", PapelNaViagem.CONVIDADO),
+            ),
+        )
+        return base.copy(
+            dias = base.dias.map { dia ->
+                if (dia.data != hoje) return@map dia
+                dia.copy(
+                    gastos = gastosHoje.map { (valor, autor) ->
+                        gastoDeTeste(valor = dec(valor), diaId = dia.id).copy(lancadoPor = autor)
+                    },
+                )
+            },
+        )
+    }
+
     private fun TestScope.bancada(permissao: PermissaoFalsa = PermissaoFalsa(permitidaAgora = true), ativos: Boolean = true) =
         BancadaDeAvisos(this, guarda = GuardaAvisosEmMemoria(ativos), permissao = permissao)
 
     @Test fun verificarNotificaOs80PorCentoComOTextoDaViagem() = runTest {
         val b = bancada()
         b.avisos.verificar(viagem("360"), hoje)
+        advanceUntilIdle()
+
+        val (enviada, conteudo) = b.notificador.enviadas.single()
+        assertEquals(chave("80", cicloA, "2025-07-21"), enviada)
+        assertEquals("Ainda dá para gastar R$ 90,00 em Cuiabá.", conteudo.corpo)
+        assertEquals(setOf(chave("80", cicloA, "2025-07-21")), b.guarda.chaves)
+    }
+
+    /** Separados os gastos não chegam a 80%; somados, os lançamentos das outras contas avisam. */
+    @Test fun verificarEmViagemDeConvidadoSomaGastosDeOutrasContas() = runTest {
+        val v = viagemDeConvidado(listOf("300" to "dono-1", "60" to "conv-2"))
+        assertEquals(PapelNaViagem.CONVIDADO, v.papel)
+        assertEquals(
+            setOf("dono-1", "conv-2"),
+            v.dias.first { it.data == hoje }.gastos.mapNotNull { it.lancadoPor }.toSet(),
+        )
+        val b = bancada()
+
+        b.avisos.verificar(v, hoje)
         advanceUntilIdle()
 
         val (enviada, conteudo) = b.notificador.enviadas.single()

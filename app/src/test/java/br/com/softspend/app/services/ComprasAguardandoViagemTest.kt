@@ -6,6 +6,9 @@ import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.CicloSoftex
 import br.com.softspend.app.models.Dia
 import br.com.softspend.app.models.DiaSoftex
+import br.com.softspend.app.models.GastosDia
+import br.com.softspend.app.models.MembroDaViagem
+import br.com.softspend.app.models.PapelNaViagem
 import br.com.softspend.app.models.SoftSpendDatabase
 import br.com.softspend.app.models.bancoEmMemoria
 import br.com.softspend.app.models.comoLocalDate
@@ -91,10 +94,15 @@ class ComprasAguardandoViagemTest {
     )
 
     /** Viagem viva de 13 a 15/11 no banco (datas de calendário). */
-    private suspend fun viagemNoBanco(userId: String = this.userId): CicloSoftex {
+    private suspend fun viagemNoBanco(
+        userId: String = this.userId,
+        papel: String = PapelNaViagem.DONO,
+        membros: List<MembroDaViagem> = emptyList(),
+    ): CicloSoftex {
         val ciclo = CicloSoftex(
             userId = userId, valorTotal = BigDecimal("700"), gastoTotal = BigDecimal.ZERO,
             diaria = BigDecimal("100"), periodo = "13/11 - 15/11", titulo = "Cuiabá, MT",
+            papel = papel, membros = membros,
         )
         check(banco().cicloDao().inserir(ciclo, userId))
         for (d in 13..15) {
@@ -396,6 +404,43 @@ class ComprasAguardandoViagemTest {
         val viagens = repositorio().observarViagens().first()
         val destino = ViagemDoDia.viagemEDia(LocalDate.of(2026, 11, 14), viagens, fuso)
         assertEquals(viagens.single().id, destino?.viagem?.id)
+        assertEquals(LocalDate.of(2026, 11, 14), destino?.dia?.data)
+    }
+
+    /** A viagem de convidado é destino do lançamento como qualquer outra, mesmo com gastos de outras contas. */
+    @Test fun viagemEDiaComConvidadoDevolveODiaMesmoComGastosDeOutrasContas() = runTest {
+        val ciclo = viagemNoBanco(
+            papel = PapelNaViagem.CONVIDADO,
+            membros = listOf(
+                MembroDaViagem("dono-1", "ana", PapelNaViagem.DONO),
+                MembroDaViagem("conv-1", "bia", PapelNaViagem.CONVIDADO),
+                MembroDaViagem("conv-2", "caio", PapelNaViagem.CONVIDADO),
+            ),
+        )
+        val dia14 = banco().diaDao().listarDaViagem(ciclo.id, userId).first {
+            it.data == LocalDate.of(2026, 11, 14)
+        }
+        for ((valor, autor) in listOf("30" to "dono-1", "12" to "conv-2")) {
+            val gasto = GastosDia(
+                diaId = dia14.id,
+                valor = BigDecimal(valor),
+                titulo = "x",
+                categoria = Categoria.ALIMENTACAO,
+            ).copy(lancadoPor = autor)
+            check(banco().gastoDao().inserir(gasto, userId))
+        }
+
+        val viagens = repositorio().observarViagens().first()
+        val viagem = viagens.single()
+        assertEquals(PapelNaViagem.CONVIDADO, viagem.papel)
+        assertEquals(
+            setOf("dono-1", "conv-2"),
+            viagem.dias.flatMap { it.gastos }.mapNotNull { it.lancadoPor }.toSet(),
+        )
+
+        val destino = ViagemDoDia.viagemEDia(LocalDate.of(2026, 11, 14), viagens, fuso)
+        assertEquals(viagem.id, destino?.viagem?.id)
+        assertEquals(dia14.id, destino?.dia?.id)
         assertEquals(LocalDate.of(2026, 11, 14), destino?.dia?.data)
     }
 
