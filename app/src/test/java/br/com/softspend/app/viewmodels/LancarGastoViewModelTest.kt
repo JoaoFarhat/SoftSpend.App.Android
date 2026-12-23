@@ -696,6 +696,7 @@ class LancarGastoViewModelTest {
         scheduler.advanceUntilIdle()
         assertFalse(salvo.contains("rascunho_titulo"))
         assertFalse(salvo.contains("rascunho_quem_pagou"))
+        assertFalse(salvo.contains("rascunho_quem_pagou_inicial"))
     }
 
     // endregion
@@ -709,6 +710,17 @@ class LancarGastoViewModelTest {
             dias = base.dias.map { dia -> dia.copy(gastos = dia.gastos.map { it.copy(quemPagou = marca) }) },
         )
         return viagem to viagem.dias.first { it.data == d(5) }.gastos.single()
+    }
+
+    /** O sync trouxe uma marca posta em outro aparelho: o repositório passa a emitir o gasto com ela. */
+    private fun trocarMarcaNoRepositorio(viagem: Viagem, gastoId: UUID, marca: QuemPagou?) {
+        repo.viagens.value = listOf(
+            viagem.copy(
+                dias = viagem.dias.map { dia ->
+                    dia.copy(gastos = dia.gastos.map { if (it.id == gastoId) it.copy(quemPagou = marca) else it })
+                },
+            ),
+        )
     }
 
     private fun salvarEPegarMarca(vm: LancarGastoViewModel): MarcaQuemPagou {
@@ -830,6 +842,52 @@ class LancarGastoViewModelTest {
         assertNull(r.quemPagou)
         assertEquals(QuemPagou.PROPRIO, r.quemPagouInicial)
         assertEquals(MarcaQuemPagou.Marcar(null), salvarEPegarMarca(recriado))
+    }
+
+    @Test fun processoMortoSemMexerNoSeletorNaoApagaAMarcaDeOutraPessoa() {
+        val (viagem, gasto) = viagemComMarca(QuemPagou.PROPRIO)
+        val salvo = SavedStateHandle()
+        val vm = editar(viagem, gasto.id, salvo)
+        vm.mudarTitulo("Padaria do centro")
+        trocarMarcaNoRepositorio(viagem, gasto.id, QuemPagou.EMPRESA)
+
+        val recriado = LancarGastoViewModel(repo, relogio, salvo).also { scheduler.advanceUntilIdle() }
+        val r = recriado.estado.value.rascunho
+        assertEquals("Padaria do centro", r.titulo)
+        assertEquals(QuemPagou.PROPRIO, r.quemPagou)
+        assertEquals(QuemPagou.PROPRIO, r.quemPagouInicial)
+        assertEquals(MarcaQuemPagou.NaoMexeu, salvarEPegarMarca(recriado))
+    }
+
+    @Test fun processoMortoComMarcaEscolhidaMandaAEscolhaMesmoComOutraNoBanco() {
+        val (viagem, gasto) = viagemComMarca(QuemPagou.PROPRIO)
+        val salvo = SavedStateHandle()
+        val vm = editar(viagem, gasto.id, salvo)
+        vm.mudarTitulo("Padaria do centro")
+        vm.escolherQuemPagou(QuemPagou.ADIANTAMENTO)
+        trocarMarcaNoRepositorio(viagem, gasto.id, QuemPagou.EMPRESA)
+
+        val recriado = LancarGastoViewModel(repo, relogio, salvo).also { scheduler.advanceUntilIdle() }
+        val r = recriado.estado.value.rascunho
+        assertEquals(QuemPagou.ADIANTAMENTO, r.quemPagou)
+        assertEquals(QuemPagou.PROPRIO, r.quemPagouInicial)
+        assertEquals(MarcaQuemPagou.Marcar(QuemPagou.ADIANTAMENTO), salvarEPegarMarca(recriado))
+    }
+
+    /** Estado guardado por versão anterior, sem a chave da marca inicial: vale a do banco, como antes. */
+    @Test fun estadoSalvoSemAChaveDaMarcaInicialUsaADoBanco() {
+        val (viagem, gasto) = viagemComMarca(QuemPagou.PROPRIO)
+        val salvo = SavedStateHandle()
+        val vm = editar(viagem, gasto.id, salvo)
+        vm.mudarTitulo("Padaria do centro")
+        salvo.remove<Any>("rascunho_quem_pagou_inicial")
+        trocarMarcaNoRepositorio(viagem, gasto.id, QuemPagou.EMPRESA)
+
+        val recriado = LancarGastoViewModel(repo, relogio, salvo).also { scheduler.advanceUntilIdle() }
+        val r = recriado.estado.value.rascunho
+        assertEquals(QuemPagou.PROPRIO, r.quemPagou)
+        assertEquals(QuemPagou.EMPRESA, r.quemPagouInicial)
+        assertEquals(MarcaQuemPagou.Marcar(QuemPagou.PROPRIO), salvarEPegarMarca(recriado))
     }
 
     // endregion
