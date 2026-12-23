@@ -6,7 +6,9 @@ import br.com.softspend.app.models.ERRO_LER_DADOS
 import br.com.softspend.app.models.FaixaDiaria
 import br.com.softspend.app.models.Gasto
 import br.com.softspend.app.models.GastoComViagem
+import br.com.softspend.app.models.MarcaQuemPagou
 import br.com.softspend.app.models.MoedaDoGasto
+import br.com.softspend.app.models.QuemPagou
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.network.CotacaoApi
 import br.com.softspend.app.network.CotacaoSugerida
@@ -693,6 +695,141 @@ class LancarGastoViewModelTest {
         vm.salvar()
         scheduler.advanceUntilIdle()
         assertFalse(salvo.contains("rascunho_titulo"))
+        assertFalse(salvo.contains("rascunho_quem_pagou"))
+    }
+
+    // endregion
+
+    // region Quem pagou
+
+    /** A viagem com o gasto de hoje ("Padaria") marcado com [marca]. */
+    private fun viagemComMarca(marca: QuemPagou?): Pair<Viagem, Gasto> {
+        val base = viagemComGastoHoje()
+        val viagem = base.copy(
+            dias = base.dias.map { dia -> dia.copy(gastos = dia.gastos.map { it.copy(quemPagou = marca) }) },
+        )
+        return viagem to viagem.dias.first { it.data == d(5) }.gastos.single()
+    }
+
+    private fun salvarEPegarMarca(vm: LancarGastoViewModel): MarcaQuemPagou {
+        vm.salvar()
+        scheduler.advanceUntilIdle()
+        assertTrue(vm.estado.value.concluido)
+        return repo.marcasGravadas.single()
+    }
+
+    @Test fun lancarComCadaMarcaChegaComoMarcar() {
+        for (marca in QuemPagou.entries) {
+            repo.marcasGravadas.clear()
+            val vm = lancar(viagemComGastoHoje())
+            preencher(vm)
+            vm.escolherQuemPagou(marca)
+            assertEquals(marca.name, MarcaQuemPagou.Marcar(marca), salvarEPegarMarca(vm))
+        }
+    }
+
+    @Test fun lancarSemTocarNoSeletorChegaComoNaoMexeu() {
+        val vm = lancar(viagemComGastoHoje())
+        assertNull("o padrão é \"Não informado\"", vm.estado.value.rascunho.quemPagou)
+        preencher(vm)
+        assertEquals(MarcaQuemPagou.NaoMexeu, salvarEPegarMarca(vm))
+    }
+
+    @Test fun lancarEscolhendoNaoInformadoChegaComoNaoMexeu() {
+        val vm = lancar(viagemComGastoHoje())
+        preencher(vm)
+        vm.escolherQuemPagou(QuemPagou.PROPRIO)
+        vm.escolherQuemPagou(null)
+        assertEquals(MarcaQuemPagou.NaoMexeu, salvarEPegarMarca(vm))
+    }
+
+    @Test fun editarAbreNaMarcaGravada() {
+        val (viagem, gasto) = viagemComMarca(QuemPagou.EMPRESA)
+        val r = editar(viagem, gasto.id).estado.value.rascunho
+        assertEquals(QuemPagou.EMPRESA, r.quemPagou)
+        assertEquals(QuemPagou.EMPRESA, r.quemPagouInicial)
+    }
+
+    @Test fun editarSemMexerChegaComoNaoMexeu() {
+        val (viagem, gasto) = viagemComMarca(QuemPagou.PROPRIO)
+        val vm = editar(viagem, gasto.id)
+        vm.mudarTitulo("Padaria do centro")
+        assertEquals(MarcaQuemPagou.NaoMexeu, salvarEPegarMarca(vm))
+    }
+
+    @Test fun editarTrocandoAMarcaChegaComoMarcarNova() {
+        val (viagem, gasto) = viagemComMarca(QuemPagou.PROPRIO)
+        val vm = editar(viagem, gasto.id)
+        vm.escolherQuemPagou(QuemPagou.ADIANTAMENTO)
+        assertEquals(MarcaQuemPagou.Marcar(QuemPagou.ADIANTAMENTO), salvarEPegarMarca(vm))
+    }
+
+    @Test fun editarVoltandoANaoInformadoChegaComoMarcarNull() {
+        val (viagem, gasto) = viagemComMarca(QuemPagou.EMPRESA)
+        val vm = editar(viagem, gasto.id)
+        vm.escolherQuemPagou(null)
+        assertEquals(MarcaQuemPagou.Marcar(null), salvarEPegarMarca(vm))
+    }
+
+    @Test fun escolherAMesmaOpcaoChegaComoNaoMexeu() {
+        val (viagem, gasto) = viagemComMarca(QuemPagou.PROPRIO)
+        val vm = editar(viagem, gasto.id)
+        vm.escolherQuemPagou(QuemPagou.PROPRIO)
+        assertEquals(MarcaQuemPagou.NaoMexeu, salvarEPegarMarca(vm))
+    }
+
+    @Test fun trocarEVoltarParaAMarcaGravadaChegaComoNaoMexeu() {
+        val (viagem, gasto) = viagemComMarca(null)
+        val vm = editar(viagem, gasto.id)
+        vm.escolherQuemPagou(QuemPagou.EMPRESA)
+        vm.escolherQuemPagou(null)
+        assertEquals(MarcaQuemPagou.NaoMexeu, salvarEPegarMarca(vm))
+    }
+
+    /** Com mudança de nota o caminho é o `editarGastoComComprovante`: a marca vai junto. */
+    @Test fun editarRemovendoANotaLevaAMarca() {
+        val (viagem, gasto) = viagemComMarca(QuemPagou.PROPRIO)
+        repo.viagens.value = listOf(viagem)
+        val salvo = SavedStateHandle(
+            mapOf(
+                LancarGastoViewModel.ARG_CICLO_ID to viagem.id.toString(),
+                LancarGastoViewModel.ARG_GASTO_ID to gasto.id.toString(),
+            ),
+        )
+        // O trabalho pesado (com nota) no agendador do teste, para o `advanceUntilIdle` esperar.
+        val vm = LancarGastoViewModel(repo, relogio, salvo, trabalho = StandardTestDispatcher(scheduler))
+            .also { scheduler.advanceUntilIdle() }
+        assertTrue(vm.estado.value.notaSalva)
+        vm.removerComprovante()
+        vm.escolherQuemPagou(QuemPagou.EMPRESA)
+        assertEquals(MarcaQuemPagou.Marcar(QuemPagou.EMPRESA), salvarEPegarMarca(vm))
+        assertEquals(listOf(gasto.id), repo.comprovantesRemovidos)
+    }
+
+    /** "Lançar de novo" copia só descrição, categoria e valor (o `init(copiando:)` do iPhone): nasce "Não informado". */
+    @Test fun lancarDeNovoNaoCopiaQuemPagou() {
+        val (base, origem) = viagemComOrigem()
+        val marcado = origem.copy(quemPagou = QuemPagou.PROPRIO)
+        val viagem = base.copy(
+            dias = base.dias.map { dia -> dia.copy(gastos = dia.gastos.map { if (it.id == origem.id) marcado else it }) },
+        )
+        val vm = copiar(viagem, origem.id, repositorio = RepositorioComCopia(repo, copiaDaViagem(viagem, marcado)))
+        assertEquals("Táxi", vm.estado.value.rascunho.titulo)
+        assertNull(vm.estado.value.rascunho.quemPagou)
+        assertEquals(MarcaQuemPagou.NaoMexeu, salvarEPegarMarca(vm))
+    }
+
+    @Test fun processoMortoGuardaAMarcaEscolhida() {
+        val (viagem, gasto) = viagemComMarca(QuemPagou.PROPRIO)
+        val salvo = SavedStateHandle()
+        val vm = editar(viagem, gasto.id, salvo)
+        vm.escolherQuemPagou(null)
+
+        val recriado = LancarGastoViewModel(repo, relogio, salvo).also { scheduler.advanceUntilIdle() }
+        val r = recriado.estado.value.rascunho
+        assertNull(r.quemPagou)
+        assertEquals(QuemPagou.PROPRIO, r.quemPagouInicial)
+        assertEquals(MarcaQuemPagou.Marcar(null), salvarEPegarMarca(recriado))
     }
 
     // endregion

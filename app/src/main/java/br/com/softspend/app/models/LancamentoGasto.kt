@@ -69,6 +69,10 @@ data class RascunhoGasto(
     val origemCotacao: OrigemCotacao? = null,
     /** Moeda, valor nela e cotação do gasto em edição, como estavam (só gasto em outra moeda). */
     val moedaGuardada: MoedaGuardada? = null,
+    /** Quem pagou quando o formulário abriu: a do gasto ao editar; `null` ao lançar. */
+    val quemPagouInicial: QuemPagou? = null,
+    /** O que está escolhido no seletor "Quem pagou"; `null` = "Não informado". */
+    val quemPagou: QuemPagou? = null,
 ) {
     enum class Campo { TITULO, VALOR, CATEGORIA }
 
@@ -156,6 +160,16 @@ data class RascunhoGasto(
     fun comTitulo(texto: String): RascunhoGasto = copy(titulo = LimiteTexto.cortarTitulo(texto)).marcarEditado(Campo.TITULO)
     fun comValor(texto: String): RascunhoGasto = copy(valorTexto = texto).marcarEditado(Campo.VALOR)
     fun comCategoria(nova: Categoria): RascunhoGasto = copy(categoria = nova).marcarEditado(Campo.CATEGORIA)
+    fun comQuemPagou(nova: QuemPagou?): RascunhoGasto = copy(quemPagou = nova)
+
+    /**
+     * O que vai para o repositório: [MarcaQuemPagou.Marcar] só quando a
+     * escolha é diferente da que o formulário abriu; escolher a mesma opção
+     * (ou não tocar no seletor) é [MarcaQuemPagou.NaoMexeu], e o `PUT` sai
+     * sem `pago_por`.
+     */
+    val marcaQuemPagou: MarcaQuemPagou
+        get() = if (quemPagou == quemPagouInicial) MarcaQuemPagou.NaoMexeu else MarcaQuemPagou.Marcar(quemPagou)
 
     /**
      * O que a leitura do comprovante pode preencher (o `aplicar` do iOS,
@@ -243,6 +257,8 @@ data class RascunhoGasto(
                 gastoId = gasto.id,
                 valorOriginal = gasto.valor,
                 dataOriginal = dataDoDia,
+                quemPagouInicial = gasto.quemPagou,
+                quemPagou = gasto.quemPagou,
             )
             val codigo = GastoEmMoeda.moeda(gasto.moedaOriginal)?.codigo
             val original = gasto.valorOriginal

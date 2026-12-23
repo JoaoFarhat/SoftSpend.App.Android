@@ -32,7 +32,7 @@ internal fun AnunciarErroDeEntrada(
     tentativa: Int,
     anunciar: (String) -> Unit,
 ) {
-    var anterior by remember { mutableStateOf<Pair<String?, Int>>(null to 0) }
+    var anterior by remember { mutableStateOf(texto to tentativa) }
     val atual = texto to tentativa
     LaunchedEffect(atual) {
         if (deveAnunciar(anterior, atual)) anunciar(atual.first.orEmpty())

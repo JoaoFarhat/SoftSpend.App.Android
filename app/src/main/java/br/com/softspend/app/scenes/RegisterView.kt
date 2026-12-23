@@ -16,6 +16,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -98,6 +99,10 @@ fun RegisterView(
 ) {
     val estado by authService.estado.collectAsState()
     val escopo = rememberCoroutineScope()
+
+    DisposableEffect(Unit) {
+        onDispose { authService.limparErro() }
+    }
 
     var nome by rememberSaveable { mutableStateOf(nomeInicial) }
     var email by rememberSaveable { mutableStateOf(emailInicial) }

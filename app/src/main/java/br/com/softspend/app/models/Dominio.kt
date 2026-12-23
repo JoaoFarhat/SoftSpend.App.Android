@@ -82,6 +82,8 @@ data class Gasto(
     val cotacao: BigDecimal? = null,
     /** Id da conta que lançou (viagem compartilhada); `null` = do dono ou ainda não enviado. */
     val lancadoPor: String? = null,
+    /** Quem pagou (o `pago_por`); `null` = "não informado". */
+    val quemPagou: QuemPagou? = null,
 ) {
     /** "€ 12,50 a 6,21" do gasto em outra moeda; `null` no gasto em reais. */
     val textoConversao: String?

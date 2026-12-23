@@ -15,7 +15,9 @@ import br.com.softspend.app.models.nomeCidade
 import br.com.softspend.app.models.paraErro
 import br.com.softspend.app.network.APIError
 import br.com.softspend.app.services.ParticipantesDaViagem
+import br.com.softspend.app.services.ReembolsoDaViagem
 import br.com.softspend.app.services.Repositorio
+import br.com.softspend.app.tema.formatarBRL
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Job
@@ -91,6 +93,19 @@ data class EstadoDetalheViagem(
     /** A explicação da lista que acabou de ficar só com o dono. */
     val avisoSozinho: String?
         get() = if (mostrarSozinho) SO_VOCE_NA_VIAGEM else null
+
+    /**
+     * "A reembolsar: R$ 123,45": só quando algum gasto vivo da viagem tem
+     * marca de "Quem pagou" (com marca mas sem `PROPRIO`, "R$ 0,00"). Soma o
+     * valor em reais dos gastos do próprio bolso que o aparelho tem (na viagem
+     * compartilhada, de todos); não entra no saldo, na diária nem no teto.
+     */
+    val textoAReembolsar: String?
+        get() {
+            val gastos = viagem?.dias.orEmpty().flatMap { it.gastos }
+            if (!ReembolsoDaViagem.temMarca(gastos)) return null
+            return "A reembolsar: ${formatarBRL(ReembolsoDaViagem.aReembolsar(gastos))}"
+        }
 
     /** O dono tira convidados; nunca a si mesmo. */
     fun podeRemover(membro: MembroDaViagem): Boolean =
