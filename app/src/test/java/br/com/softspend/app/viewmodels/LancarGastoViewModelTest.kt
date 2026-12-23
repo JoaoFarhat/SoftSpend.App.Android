@@ -806,6 +806,19 @@ class LancarGastoViewModelTest {
         assertEquals(listOf(gasto.id), repo.comprovantesRemovidos)
     }
 
+    /** "Lançar de novo" copia só descrição, categoria e valor (o `init(copiando:)` do iPhone): nasce "Não informado". */
+    @Test fun lancarDeNovoNaoCopiaQuemPagou() {
+        val (base, origem) = viagemComOrigem()
+        val marcado = origem.copy(quemPagou = QuemPagou.PROPRIO)
+        val viagem = base.copy(
+            dias = base.dias.map { dia -> dia.copy(gastos = dia.gastos.map { if (it.id == origem.id) marcado else it }) },
+        )
+        val vm = copiar(viagem, origem.id, repositorio = RepositorioComCopia(repo, copiaDaViagem(viagem, marcado)))
+        assertEquals("Táxi", vm.estado.value.rascunho.titulo)
+        assertNull(vm.estado.value.rascunho.quemPagou)
+        assertEquals(MarcaQuemPagou.NaoMexeu, salvarEPegarMarca(vm))
+    }
+
     @Test fun processoMortoGuardaAMarcaEscolhida() {
         val (viagem, gasto) = viagemComMarca(QuemPagou.PROPRIO)
         val salvo = SavedStateHandle()
