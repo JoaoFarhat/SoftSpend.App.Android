@@ -688,7 +688,12 @@ class LancarGastoViewModel(
                         valorOriginal = doBanco.valorOriginal,
                         dataOriginal = doBanco.dataOriginal,
                         moedaGuardada = doBanco.moedaGuardada,
-                        quemPagouInicial = doBanco.quemPagouInicial,
+                        // A marca de quando o formulário abriu; sem a chave (estado de versão anterior), a do banco.
+                        quemPagouInicial = if (salvo.contains(K_QUEM_PAGOU_INICIAL)) {
+                            QuemPagou.deValorServidor(salvo.get<String>(K_QUEM_PAGOU_INICIAL))
+                        } else {
+                            doBanco.quemPagouInicial
+                        },
                         // Rascunho de antes do seletor: abre na marca gravada.
                         quemPagou = if (salvo.contains(K_QUEM_PAGOU)) rascunho.quemPagou else doBanco.quemPagou,
                     )
@@ -826,12 +831,14 @@ class LancarGastoViewModel(
         salvo[K_DATA_COTACAO] = (r.origemCotacao as? RascunhoGasto.OrigemCotacao.BancoCentral)?.data?.toString()
         // "" = "Não informado" (a chave presente separa da falta de escolha guardada).
         salvo[K_QUEM_PAGOU] = r.quemPagou?.valorServidor.orEmpty()
+        salvo[K_QUEM_PAGOU_INICIAL] = r.quemPagouInicial?.valorServidor.orEmpty()
     }
 
     private fun limparSalvo() {
         for (k in listOf(
             K_TITULO, K_VALOR, K_CATEGORIA, K_DIA, K_EDITADOS, K_ETAPA,
             K_MOEDA, K_COTACAO, K_COTACAO_FIXADA, K_ORIGEM_COTACAO, K_DATA_COTACAO, K_QUEM_PAGOU,
+            K_QUEM_PAGOU_INICIAL,
         )) {
             salvo.remove<Any>(k)
         }
@@ -890,6 +897,7 @@ class LancarGastoViewModel(
         private const val K_ORIGEM_COTACAO = "rascunho_origem_cotacao"
         private const val K_DATA_COTACAO = "rascunho_data_cotacao"
         private const val K_QUEM_PAGOU = "rascunho_quem_pagou"
+        private const val K_QUEM_PAGOU_INICIAL = "rascunho_quem_pagou_inicial"
 
         private const val ORIGEM_BANCO_CENTRAL = "BANCO_CENTRAL"
         private const val ORIGEM_ULTIMA_USADA = "ULTIMA_USADA"
