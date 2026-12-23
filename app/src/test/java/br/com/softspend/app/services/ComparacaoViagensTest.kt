@@ -6,6 +6,8 @@ import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.CicloSoftex
 import br.com.softspend.app.models.DiaSoftex
 import br.com.softspend.app.models.GastosDia
+import br.com.softspend.app.models.MembroDaViagem
+import br.com.softspend.app.models.PapelNaViagem
 import br.com.softspend.app.models.ResumoViagem
 import br.com.softspend.app.models.SoftSpendDatabase
 import br.com.softspend.app.models.Viagem
@@ -84,6 +86,8 @@ class ComparacaoViagensTest {
         ate: Int,
         mes: Int = 7,
         diaria: BigDecimal = dec("450"),
+        papel: String = PapelNaViagem.DONO,
+        membros: List<MembroDaViagem> = emptyList(),
     ): CicloSoftex {
         val c = CicloSoftex(
             userId = userId,
@@ -92,6 +96,8 @@ class ComparacaoViagensTest {
             diaria = diaria,
             periodo = "",
             titulo = titulo,
+            papel = papel,
+            membros = membros,
         )
         check(banco().cicloDao().inserir(c, userId))
         for (n in de..ate) {
@@ -111,9 +117,11 @@ class ComparacaoViagensTest {
         em: DiaSoftex,
         categoria: Categoria = Categoria.ALIMENTACAO,
         deletado: Boolean = false,
+        lancadoPor: String? = null,
     ): GastosDia {
         var g = GastosDia(diaId = em.id, valor = dec(valor), titulo = "x", categoria = categoria)
         if (deletado) g = g.copy(deletadoEm = apagadoEm)
+        if (lancadoPor != null) g = g.copy(lancadoPor = lancadoPor)
         check(banco().gastoDao().inserir(g, userId))
         return g
     }
@@ -171,6 +179,39 @@ class ComparacaoViagensTest {
         val lista = comparar()
         assertEquals(listOf(valida.id), lista.map { it.cicloId })
         assertEquals("Válida", lista.first().titulo)
+    }
+
+    /** Viagem de convidado entra na comparação e os gastos valem independentemente de quem lançou. */
+    @Test fun viagemDeConvidadoSomaGastosDeOutrasContas() = runTest {
+        val c = ciclo(
+            titulo = "Convidada",
+            de = 1,
+            ate = 4,
+            papel = PapelNaViagem.CONVIDADO,
+            membros = listOf(
+                MembroDaViagem("dono-1", "ana", PapelNaViagem.DONO),
+                MembroDaViagem("conv-1", "bia", PapelNaViagem.CONVIDADO),
+                MembroDaViagem("conv-2", "caio", PapelNaViagem.CONVIDADO),
+            ),
+        )
+        gasto("100", em = dia(c, 1), categoria = Categoria.ALIMENTACAO, lancadoPor = "dono-1")
+        gasto("50", em = dia(c, 2), categoria = Categoria.TRANSPORTE, lancadoPor = "conv-2")
+
+        val viagens = repositorio().observarViagens().first()
+        val lida = viagens.single()
+        assertEquals(PapelNaViagem.CONVIDADO, lida.papel)
+        assertEquals(
+            setOf("dono-1", "conv-2"),
+            lida.dias.flatMap { it.gastos }.mapNotNull { it.lancadoPor }.toSet(),
+        )
+
+        val v = ComparacaoViagens.comparar(viagens, d("20/07")).single()
+        assertEquals(c.id, v.cicloId)
+        assertEquals(4, v.dias)
+        assertValor("150", v.gastoTotal)
+        assertValor("37.50", v.mediaPorDia)
+        assertValor("100", v.porCategoria[Categoria.ALIMENTACAO])
+        assertValor("50", v.porCategoria[Categoria.TRANSPORTE])
     }
 
     @Test fun ordemDoFimMaisRecenteParaAMaisAntiga() = runTest {

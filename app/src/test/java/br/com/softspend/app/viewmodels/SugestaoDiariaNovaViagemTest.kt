@@ -1,6 +1,8 @@
 package br.com.softspend.app.viewmodels
 
 import br.com.softspend.app.models.FormularioViagem
+import br.com.softspend.app.models.MembroDaViagem
+import br.com.softspend.app.models.PapelNaViagem
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.services.gastoDeTeste
 import br.com.softspend.app.services.viagemDeTeste
@@ -49,6 +51,30 @@ class SugestaoDiariaNovaViagemTest {
         )
     }
 
+    /** Dois dias, R$ 300 somados: R$ 200 da dona e R$ 100 de outra convidada. */
+    private fun viagemDeConvidadoComGastosDeOutrasContas(ida: LocalDate, volta: LocalDate): Viagem {
+        val base = viagemDeTeste(titulo = "Convidada", ida = ida, volta = volta, diaria = dec("100")).copy(
+            gastoTotal = dec("300"),
+            papel = PapelNaViagem.CONVIDADO,
+            membros = listOf(
+                MembroDaViagem("dono-1", "ana", PapelNaViagem.DONO),
+                MembroDaViagem("conv-1", "bia", PapelNaViagem.CONVIDADO),
+                MembroDaViagem("conv-2", "caio", PapelNaViagem.CONVIDADO),
+            ),
+        )
+        return base.copy(
+            dias = base.dias.mapIndexed { indice, dia ->
+                if (indice != 0) return@mapIndexed dia
+                dia.copy(
+                    gastos = listOf(
+                        gastoDeTeste(valor = dec("200"), diaId = dia.id).copy(lancadoPor = "dono-1"),
+                        gastoDeTeste(valor = dec("100"), diaId = dia.id).copy(lancadoPor = "conv-2"),
+                    ),
+                )
+            },
+        )
+    }
+
     private fun formulario(): FormularioViagem =
         FormularioViagem.novo(ida = d(20), volta = d(25), hoje = d(20))
 
@@ -59,6 +85,24 @@ class SugestaoDiariaNovaViagemTest {
         val v150 = viagem(ida = d(1), volta = d(2), totalGasto = dec("300"))
         val v200 = viagem(ida = d(4), volta = d(5), totalGasto = dec("400"))
         val sugestao = carregada(v150, v200)
+
+        assertValor("175", sugestao.diaria)
+        assertEquals(
+            "Nas suas últimas viagens: R$ 175 por dia",
+            sugestao.texto(criando = true, diariaTexto = ""),
+        )
+    }
+
+    @Test fun viagemDeConvidadoEntraNaSugestaoComGastosDeOutrasContas() {
+        val convidada = viagemDeConvidadoComGastosDeOutrasContas(ida = d(1), volta = d(2))
+        val outra = viagem(ida = d(4), volta = d(5), totalGasto = dec("400"))
+        assertEquals(PapelNaViagem.CONVIDADO, convidada.papel)
+        assertEquals(
+            setOf("dono-1", "conv-2"),
+            convidada.dias.flatMap { it.gastos }.mapNotNull { it.lancadoPor }.toSet(),
+        )
+
+        val sugestao = carregada(convidada, outra)
 
         assertValor("175", sugestao.diaria)
         assertEquals(
