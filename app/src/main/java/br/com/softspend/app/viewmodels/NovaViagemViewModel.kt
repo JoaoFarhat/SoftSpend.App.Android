@@ -187,13 +187,8 @@ class NovaViagemViewModel(
                 _estado.update { it.copy(erroSalvar = DIAS_CARREGANDO, campoErro = null) }
                 return
             }
-            // Antes do aviso de encurtar: sem o id do servidor o gravar trava em
-            // "ainda está sincronizando" — abrir o diálogo faria a pessoa
-            // confirmar "Salvar e excluir" para só então descobrir que não salva.
-            if (v.backendId == null) {
-                _estado.update { it.copy(erroSalvar = SINCRONIZANDO, campoErro = null) }
-                return
-            }
+            // Viagem que ainda não subiu (sem `backendId`) também é editada aqui:
+            // fica pendente e o motor a envia num POST só, já com os campos novos.
             val emRisco = EncurtarViagem.gastosForaDoPeriodo(v.dias, form.ida, form.volta)
             if (emRisco > 0) {
                 _estado.update { it.copy(gastosEmRisco = emRisco) }
@@ -228,11 +223,6 @@ class NovaViagemViewModel(
             val v = viagem
             if (v == null) {
                 _estado.update { it.copy(erroSalvar = DIAS_CARREGANDO, campoErro = null) }
-                return
-            }
-            if (v.backendId == null) {
-                // O envio da viagem nova ainda não voltou com o id do servidor.
-                _estado.update { it.copy(erroSalvar = SINCRONIZANDO, campoErro = null) }
                 return
             }
             if (v.dias.isEmpty()) {
@@ -387,7 +377,6 @@ class NovaViagemViewModel(
         const val ARG_CICLO_ID = "cicloId"
 
         private const val DIAS_CARREGANDO = "Os dias da viagem ainda estão carregando. Tente de novo em instantes."
-        private const val SINCRONIZANDO = "A viagem ainda está sincronizando. Tente editar daqui a pouco."
 
         private const val K_DESTINO = "form_destino"
         private const val K_IDA = "form_ida"

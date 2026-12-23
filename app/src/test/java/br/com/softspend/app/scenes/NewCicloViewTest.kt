@@ -297,15 +297,16 @@ class NewCicloViewTest {
         assertEquals(d(8), repo.viagensGravadas.single().volta)
     }
 
-    @Test fun travaDeSincronizacaoApareceNoFormulario() {
+    /** Viagem que ainda não subiu (sem `backendId`) salva pelo formulário, sem trava. */
+    @Test fun viagemQueAindaNaoSubiuSalvaPeloFormulario() {
         val repo = FakeRepositorioViagens()
         val viagem = viagemDeTeste(ida = d(1), volta = d(10)) // sem backendId
         repo.viagens.value = listOf(viagem)
         desenhar(editar(repo, viagem))
         regra.onNodeWithText("Salvar alterações").performClick()
-        regra.waitForIdle()
-        regra.onNodeWithText("A viagem ainda está sincronizando. Tente editar daqui a pouco.")
-            .performScrollTo().assertIsDisplayed()
+        regra.waitUntil(30_000) { repo.viagensGravadas.isNotEmpty() }
+        assertEquals(viagem.id, repo.viagensGravadas.single().cicloId)
+        assertTrue(regra.onAllNodes(hasText("A viagem ainda está sincronizando", substring = true)).fetchSemanticsNodes().isEmpty())
     }
 
     @Test fun fonte200PorCentoNaoQuebraNemEncolheToque() {

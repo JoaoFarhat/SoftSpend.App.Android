@@ -39,8 +39,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * §9.3 de `docs/telas-android.md`: as três travas de editar ("ainda está
- * sincronizando", "dias ainda estão carregando", encurtar com N gastos),
+ * §9.3 de `docs/telas-android.md`: as travas de editar ("dias ainda estão
+ * carregando", encurtar com N gastos; viagem que ainda não subiu edita normal),
  * `salvando` impedindo o segundo toque, `ErroSemEspaco` mantendo o
  * formulário e o `SavedStateHandle` restaurando o que foi digitado.
  */
@@ -378,19 +378,27 @@ class NovaViagemViewModelTest {
         assertTrue(vm.estado.value.concluido)
     }
 
-    @Test fun travaViagemAindaSincronizando() {
+    /** Viagem criada sem internet (sem `backendId`): editar grava no aparelho, como todo o resto. */
+    @Test fun editarViagemQueAindaNaoSubiuGravaNoAparelho() {
         val viagem = viagemDeTeste(ida = d(1), volta = d(10)) // sem backendId
         repo.viagens.value = listOf(viagem)
         val vm = editar(viagem)
+        vm.mudarDestino("Recife, PE")
+        vm.mudarVolta(d(9))
+
         vm.salvar()
         scheduler.advanceUntilIdle()
-        assertEquals("A viagem ainda está sincronizando. Tente editar daqui a pouco.", vm.estado.value.erroSalvar)
-        assertFalse(vm.estado.value.salvando)
-        assertTrue(repo.viagensGravadas.isEmpty())
+
+        val gravada = repo.viagensGravadas.single()
+        assertEquals(viagem.id, gravada.cicloId)
+        assertEquals("Recife, PE", gravada.destino)
+        assertEquals(d(9), gravada.volta)
+        assertNull(vm.estado.value.erroSalvar)
+        assertTrue(vm.estado.value.concluido)
     }
 
-    /** Sem o id do servidor a trava vem antes: nem abre o "Encurtar a viagem?". */
-    @Test fun encurtarSemBackendIdMostraATravaENaoOAviso() {
+    /** Sem `backendId` o encurtar com gastos fora das datas ainda pergunta antes de gravar. */
+    @Test fun encurtarViagemQueAindaNaoSubiuPedeAConfirmacao() {
         val base = viagemDeTeste(ida = d(1), volta = d(10)) // sem backendId
         val viagem = base.copy(
             dias = base.dias.map { dia ->
@@ -399,14 +407,18 @@ class NovaViagemViewModelTest {
         )
         repo.viagens.value = listOf(viagem)
         val vm = editar(viagem)
-        vm.mudarVolta(d(8)) // encurtaria e poria 2 gastos em risco
+        vm.mudarVolta(d(8)) // encurta e põe 2 gastos em risco
 
         vm.salvar()
         scheduler.advanceUntilIdle()
-        assertEquals("A viagem ainda está sincronizando. Tente editar daqui a pouco.", vm.estado.value.erroSalvar)
-        assertEquals(0, vm.estado.value.gastosEmRisco)
-        assertFalse(vm.estado.value.salvando)
+        assertEquals(2, vm.estado.value.gastosEmRisco)
+        assertNull(vm.estado.value.erroSalvar)
         assertTrue(repo.viagensGravadas.isEmpty())
+
+        vm.confirmarEncurtar()
+        scheduler.advanceUntilIdle()
+        assertEquals(d(8), repo.viagensGravadas.single().volta)
+        assertTrue(vm.estado.value.concluido)
     }
 
     @Test fun travaDiasAindaCarregandoEPedeOsDias() {

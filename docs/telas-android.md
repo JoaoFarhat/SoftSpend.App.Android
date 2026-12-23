@@ -374,8 +374,11 @@ no meio (cabeçalho de acessibilidade). Campos, nesta ordem:
 - Regra de ouro dos campos ligados (`FormularioViagem`): o campo que a pessoa digitou por último **fica**, o outro acompanha;
   mudar as datas mantém o último campo digitado e recalcula o outro; o campo em edição nunca é reescrito.
 
-**Editar** — três travas do iOS, com os mesmos textos:
-- Viagem ainda sem `backendId`: **"A viagem ainda está sincronizando. Tente editar daqui a pouco."**
+**Editar** — duas travas do iOS, com os mesmos textos:
+- Viagem ainda sem `backendId` (criada sem internet, ou parada em "Assinatura necessária"): **edita normal** (23/12; a
+  gêmea do iOS tira a mesma trava, "A viagem ainda está sincronizando"). A viagem fica pendente e sobe num
+  `POST` só, já com os campos novos; se um `POST` anterior chegou ao servidor e a resposta se perdeu, a resposta
+  deduplicada pelo `client_id` não bate com o pedido e o motor manda o `PUT` na passada seguinte.
 - Viagem com `backendId` e sem dias locais: pede `abrirViagem(id)` ao abrir a tela; se ainda não chegaram:
   **"Os dias da viagem ainda estão carregando. Tente de novo em instantes."**
 - **Encurtar** com gastos fora das novas datas (`EncurtarViagem.gastosForaDoPeriodo`): diálogo **"Encurtar a viagem?"**, texto
@@ -578,7 +581,7 @@ Android e por serem as lacunas do iOS:
    virar o dia (o `RelogioDoDia` emite) recalcula o estado; gasto lançado entra na lista de hoje; puxar para atualizar chama
    `sync(forcar = true)` e **não** mostra erro sem internet; apagar gasto com falha mostra o erro; **sessão que cai cancela os fluxos**.
 2. **Viagens**: separa agora/próximas/anteriores; viagem apagada some; ao chegar ao fim chama `carregarMaisViagens` uma vez só.
-3. **Nova viagem**: os 3 erros de trava ("ainda está sincronizando", "dias ainda estão carregando", encurtar com N gastos); `salvando`
+3. **Nova viagem**: as travas ("dias ainda estão carregando", encurtar com N gastos; viagem sem `backendId` edita normal); `salvando`
    impede o segundo toque; `ErroSemEspaco` mostra a frase e mantém o formulário; recriar o ViewModel com `SavedStateHandle` restaura
    o que foi digitado.
 4. **Fechar viagem**: `fraseFechamento` nos 3 saldos e nos 3 casos de dias; com pendências e sync que resolve exporta **uma vez**;
