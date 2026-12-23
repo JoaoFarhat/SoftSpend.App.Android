@@ -410,6 +410,7 @@ class LancarGastoViewModel(
     fun removerComprovante() {
         if (_estado.value.rascunho.salvando) return
         abertura?.cancel()
+        cancelarLeitura()
         _estado.update {
             it.copy(nota = null, preparandoNota = false, removerNotaSalva = it.notaSalva || it.removerNotaSalva)
         }
@@ -577,8 +578,10 @@ class LancarGastoViewModel(
     private fun anexarArquivoLido(arquivo: NotaFiscal.Arquivo, ler: Boolean) {
         _estado.update { it.copy(preparandoNota = false) }
         when (arquivo) {
-            is NotaFiscal.Arquivo.Pdf ->
+            is NotaFiscal.Arquivo.Pdf -> {
+                cancelarLeitura()
                 _estado.update { it.copy(nota = NotaDoRascunho.Pdf(arquivo.bytes), removerNotaSalva = false) }
+            }
             is NotaFiscal.Arquivo.Imagem -> receberImagem(arquivo.bitmap, ler)
             is NotaFiscal.Arquivo.Erro -> mudarRascunho(_estado.value.rascunho.copy(aviso = arquivo.frase))
         }
@@ -622,8 +625,10 @@ class LancarGastoViewModel(
             val aviso = try {
                 ler(imagem) { titulo, valor, categoria ->
                     // A leitura nunca escreve por cima do que a pessoa digitou (`camposEditados`).
-                    val r = _estado.value.rascunho
-                    if (!r.salvando) mudarRascunho(r.aplicarLeitura(titulo, valor, categoria))
+                    if (isActive) {
+                        val r = _estado.value.rascunho
+                        if (!r.salvando) mudarRascunho(r.aplicarLeitura(titulo, valor, categoria))
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e

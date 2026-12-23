@@ -74,11 +74,31 @@ class LancarComFotoViewModelTest {
         null
     }
 
+    private class LeituraSegurada(
+        private val titulo: String,
+        private val valor: BigDecimal,
+    ) {
+        val resposta = CompletableDeferred<Unit>()
+        var aplicar: AplicarLeitura? = null
+            private set
+
+        val ler: suspend (Bitmap, AplicarLeitura) -> String? = { _, aplicar ->
+            this.aplicar = aplicar
+            resposta.await()
+            aplicar(titulo, valor, Categoria.COMPRAS)
+            null
+        }
+
+        fun aplicarAgora() {
+            aplicar?.invoke(titulo, valor, Categoria.COMPRAS)
+        }
+    }
+
     @Before fun preparar() = Dispatchers.setMain(dispatcher)
     @After fun limpar() = Dispatchers.resetMain()
 
     private fun d(n: Int) = LocalDate.of(2026, 7, n)
-    private fun foto(): Bitmap = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888)
+    private fun foto(largura: Int = 800): Bitmap = Bitmap.createBitmap(largura, 600, Bitmap.Config.ARGB_8888)
     private fun viagem(): Viagem = viagemDeTeste(ida = d(1), volta = d(10))
 
     private fun lancar(
@@ -90,6 +110,7 @@ class LancarComFotoViewModelTest {
         copiarDe: UUID? = null,
         abrir: suspend (Uri) -> NotaFiscal.Arquivo = { NotaFiscal.Arquivo.Erro(NotaFiscal.ERRO_LER) },
         codificar: (Bitmap) -> ByteArray? = { byteArrayOf(1, 2, 3) },
+        lerComprovante: (suspend (Bitmap, AplicarLeitura) -> String?)? = leitor,
     ): LancarGastoViewModel {
         repo.viagens.value = listOf(viagem)
         salvo[LancarGastoViewModel.ARG_CICLO_ID] = viagem.id.toString()
@@ -101,7 +122,7 @@ class LancarComFotoViewModelTest {
             relogio = relogio,
             salvo = salvo,
             consentimento = consentimento,
-            lerComprovante = leitor,
+            lerComprovante = lerComprovante,
             abrirArquivo = abrir,
             codificar = codificar,
             trabalho = dispatcher,
@@ -265,6 +286,78 @@ class LancarComFotoViewModelTest {
         scheduler.advanceUntilIdle()
         assertEquals(LeituraComprovante.AVISO_SEM_LEITURA, vm.estado.value.rascunho.aviso)
         assertFalse(vm.estado.value.lendo)
+    }
+
+    @Test fun removerDuranteALeituraNaoPreencheMais() {
+        val leitura = LeituraSegurada("Nota removida", BigDecimal("43.10"))
+        val vm = lancar(lerComprovante = leitura.ler)
+        vm.receberDaCamera(ResultadoComprovante.Foto(foto()))
+        scheduler.advanceUntilIdle()
+        assertTrue(vm.estado.value.lendo)
+
+        vm.removerComprovante()
+        assertNull(vm.estado.value.nota)
+        assertFalse(vm.estado.value.lendo)
+
+        leitura.resposta.complete(Unit)
+        scheduler.advanceUntilIdle()
+        leitura.aplicarAgora()
+
+        val r = vm.estado.value.rascunho
+        assertEquals("", r.titulo)
+        assertEquals("", r.valorTexto)
+        assertFalse(vm.estado.value.lendo)
+    }
+
+    @Test fun trocarPorPdfDuranteALeituraNaoPreencheMais() {
+        val leitura = LeituraSegurada("Nota trocada", BigDecimal("43.10"))
+        val vm = lancar(
+            abrir = { NotaFiscal.Arquivo.Pdf(byteArrayOf(0x25, 0x50, 0x44, 0x46)) },
+            lerComprovante = leitura.ler,
+        )
+        vm.receberDaCamera(ResultadoComprovante.Foto(foto()))
+        scheduler.advanceUntilIdle()
+        assertTrue(vm.estado.value.lendo)
+
+        vm.anexarPeloConfirmar(ResultadoComprovante.Arquivo(Uri.parse("content://teste/pdf")))
+        scheduler.advanceUntilIdle()
+        assertTrue(vm.estado.value.nota is NotaDoRascunho.Pdf)
+        assertFalse(vm.estado.value.lendo)
+
+        leitura.resposta.complete(Unit)
+        scheduler.advanceUntilIdle()
+        leitura.aplicarAgora()
+
+        val r = vm.estado.value.rascunho
+        assertEquals("", r.titulo)
+        assertEquals("", r.valorTexto)
+    }
+
+    @Test fun trocarAFotoDuranteALeituraSoValeANova() {
+        val leituraA = LeituraSegurada("Nota A", BigDecimal("11.00"))
+        val leituraB = LeituraSegurada("Nota B", BigDecimal("22.00"))
+        val lerPorFoto: suspend (Bitmap, AplicarLeitura) -> String? = { imagem, aplicar ->
+            if (imagem.width == 700) leituraA.ler(imagem, aplicar) else leituraB.ler(imagem, aplicar)
+        }
+        val vm = lancar(lerComprovante = lerPorFoto)
+        vm.receberDaCamera(ResultadoComprovante.Foto(foto(700)))
+        scheduler.advanceUntilIdle()
+        assertTrue(vm.estado.value.lendo)
+
+        vm.anexarPeloConfirmar(ResultadoComprovante.Foto(foto(701)))
+        scheduler.advanceUntilIdle()
+        leituraB.resposta.complete(Unit)
+        scheduler.advanceUntilIdle()
+        assertEquals("Nota B", vm.estado.value.rascunho.titulo)
+        assertEquals("22,00", vm.estado.value.rascunho.valorTexto)
+        assertFalse(vm.estado.value.lendo)
+
+        leituraA.resposta.complete(Unit)
+        scheduler.advanceUntilIdle()
+        leituraA.aplicarAgora()
+
+        assertEquals("Nota B", vm.estado.value.rascunho.titulo)
+        assertEquals("22,00", vm.estado.value.rascunho.valorTexto)
     }
 
     // MARK: Anexar pelo Confirmar
