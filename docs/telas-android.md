@@ -439,6 +439,9 @@ abas. Voltar: **"Cancelar"** com seta (editando também "Cancelar"; na fase 5, c
 - **"Categoria"** (cabeçalho): `FlowRow` de chips, um por `Categoria`: "Alimentação", "Transporte", "Lazer", "Compras",
   "Outros" (ícones `fork.knife` → `Restaurant`, `car` → `DirectionsCar`, `gamecontroller` → `SportsEsports`, `bag` →
   `ShoppingBag`, `ellipsis` → `MoreHoriz`); o escolhido na cor da categoria, `selected = true`. Padrão: Alimentação.
+- **"Quem pagou"**: menu depois da Categoria com **"Não informado"** (padrão), **"Do próprio bolso"**, **"Cartão da empresa"**
+  e **"Adiantamento"** (a escolhida tem check; rótulo "Quem pagou, {opção}"); embaixo, "Só o que você pagou do próprio bolso
+  entra no total a reembolsar." Ao editar, abre na marca gravada.
 - **Faixa da diária**, só durante a viagem e só se o dia é o de hoje: "Hoje ainda sobra **{BRL}** depois deste" (`ok`/`okFundo`)
   ou "Passa **{BRL}** da diária" (`alertaTexto`/`alertaFundo`). Na edição, o valor antigo já está no total de hoje: desconta
   `valorOriginal` se o dia original também era hoje (`sobraDepois`).
@@ -455,6 +458,8 @@ abas. Voltar: **"Cancelar"** com seta (editando também "Cancelar"; na fase 5, c
 Título curto na barra e o botão **"Editar"** (abre `lancar/{cicloId}/{gastoId}`). Corpo, de cima para baixo:
 - (Fase 5: foto grande.) Na fase 4 não há bloco de foto; começa pelo nome.
 - Nome do gasto (cabeçalho) e o valor em destaque (`ValorMonetario`, rótulo com o BRL completo).
+- Com marca de "Quem pagou", embaixo do valor (depois de "Lançado por …" quando houver): **"Pago: {rótulo}"** (por exemplo,
+  "Pago: Do próprio bolso"); sem marca, nenhuma linha.
 - Lista de 4 linhas (cada uma um único elemento de acessibilidade, "rótulo valor"): **"Data"** ("23/07, 13:42": `dataCurta` +
   `horaCurta` do `criadoEm`), **"Categoria"**, **"Comprovante"** ("anexado" com check em `ok`; sem foto: "sem foto" em
   `textoFraco` na fase 4; a fase 5 põe o botão "Adicionar comprovante"), **"Envio"** (§6.2, com o texto de detalhe embaixo).
@@ -494,6 +499,9 @@ daquela viagem.
   "Importar fatura do cartão" entra na fase 5). Excluir pede: título **"Excluir {Cidade}?"** (ou "Excluir viagem?"), mensagem **"A
   viagem e todos os gastos dela serão apagados."**, botões **"Excluir viagem"** e **"Cancelar"**; sucesso volta; falha: diálogo
   de erro. Ao abrir, `abrirViagem(id)` (sem trocar a do Início).
+- No topo do **Detalhe da viagem**, quando algum gasto vivo tem marca de "Quem pagou": **"A reembolsar: R$ …"**, acima de
+  "Quem está na viagem" quando as duas aparecem; soma só os gastos "Do próprio bolso" em reais (sem nenhum deles, aparece
+  "R$ 0,00") e é só informativo — não entra no saldo, na diária nem no teto.
 
 ### 7.8 Perfil e ajustes (`PerfilView`, de verdade)
 
