@@ -149,6 +149,9 @@ internal class FakeRepositorioViagens : Repositorio {
     /** A moeda de cada gasto gravado, na mesma ordem de [gastosGravados] (criar: `Reais` ou `Definir`). */
     val moedasGravadas = mutableListOf<br.com.softspend.app.models.MoedaDoGasto>()
 
+    /** A marca de "quem pagou" de cada `criarGasto`/`editarGasto`, na ordem. */
+    val marcasGravadas = mutableListOf<br.com.softspend.app.models.MarcaQuemPagou>()
+
     /** Com valor, a próxima escrita de gasto espera ele completar (para testar o "salvando"/"apagando"). */
     var segurarEscrita: kotlinx.coroutines.CompletableDeferred<Unit>? = null
 
@@ -162,10 +165,12 @@ internal class FakeRepositorioViagens : Repositorio {
         moedaOriginal: String?,
         valorOriginal: BigDecimal?,
         cotacao: BigDecimal?,
+        quemPagou: br.com.softspend.app.models.MarcaQuemPagou,
     ) {
         segurarEscrita?.await()
         falharSePreciso()
         gastosGravados += GastoGravado(null, diaId, titulo, valor, categoria, criadoEm)
+        marcasGravadas += quemPagou
         moedasGravadas += if (moedaOriginal != null && valorOriginal != null && cotacao != null) {
             br.com.softspend.app.models.MoedaDoGasto.Definir(moedaOriginal, valorOriginal, cotacao)
         } else {
@@ -239,11 +244,13 @@ internal class FakeRepositorioViagens : Repositorio {
         valor: BigDecimal,
         categoria: Categoria,
         moeda: br.com.softspend.app.models.MoedaDoGasto,
+        quemPagou: br.com.softspend.app.models.MarcaQuemPagou,
     ) {
         segurarEscrita?.await()
         falharSePreciso()
         gastosGravados += GastoGravado(gastoId, diaId, titulo, valor, categoria)
         moedasGravadas += moeda
+        marcasGravadas += quemPagou
     }
     override suspend fun apagarGasto(gastoId: UUID) {
         segurarEscrita?.await()

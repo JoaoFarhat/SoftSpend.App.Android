@@ -12,7 +12,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * As migrações 1 → 2, 2 → 3 e 3 → 4 no aparelho, com o
+ * As migrações 1 → 2, 2 → 3, 3 → 4, 4 → 5 (quem pagou) e 5 → 6 (viagem
+ * compartilhada) no aparelho, com o
  * `MigrationTestHelper` lendo os esquemas de `app/schemas`. O mesmo caso roda
  * no PC pelo `MigracaoTest` do Robolectric (`src/test`); este confere no
  * SQLite de verdade do Android e valida o esquema de cada versão.
@@ -106,6 +107,63 @@ class MigracaoTest {
         ajudante.runMigrationsAndValidate(nomeV1, 3, true, *SoftSpendDatabase.MIGRACOES).use { db ->
             assertEquals(List(3) { "2026-07-21" }, linhas(db, "SELECT data FROM dia ORDER BY id"))
             assertEquals(listOf("g1|d-paris"), linhas(db, "SELECT id, diaId FROM gasto"))
+        }
+    }
+
+    /**
+     * A migração 4 → 5 (quem pagou) no SQLite do aparelho: o gasto continua
+     * igual, com `pagoPor` nulo e `pagoPorMexido` 0, e o esquema bate com o da
+     * versão 5.
+     */
+    @Test fun versao4ParaVersao5ComQuemPagouVazio() {
+        val nomeV4 = "migracao-quem-pagou-teste.db"
+        ajudante.createDatabase(nomeV4, 4).use { db -> semearV3(db) }
+
+        ajudante.runMigrationsAndValidate(nomeV4, 5, true, MigracaoQuemPagou).use { db ->
+            assertEquals(
+                listOf("g-v3|d-v3|42.37|pending|null|0"),
+                linhas(db, "SELECT id, diaId, valor, syncStatusRaw, pagoPor, pagoPorMexido FROM gasto"),
+            )
+            assertEquals(listOf("c-v3|Lisboa|synced"), linhas(db, "SELECT id, titulo, syncStatusRaw FROM ciclo"))
+        }
+    }
+
+    /**
+     * A migração 5 → 6 (viagem compartilhada): a viagem fica "dono" e sem
+     * membros, o gasto fica sem `lancadoPor` e com a marca de quem pagou que
+     * tinha. Rodar de novo não muda nada.
+     */
+    @Test fun versao5ParaVersao6ComViagemCompartilhada() {
+        val nomeV5 = "migracao-viagem-compartilhada-teste.db"
+        ajudante.createDatabase(nomeV5, 5).use { db ->
+            semearV3(db)
+            db.execSQL("UPDATE gasto SET pagoPor = 'PROPRIO', pagoPorMexido = 1")
+        }
+
+        ajudante.runMigrationsAndValidate(nomeV5, 6, true, MigracaoViagemCompartilhada).use { db ->
+            MigracaoViagemCompartilhada.migrate(db)
+            assertEquals(
+                listOf("g-v3|d-v3|42.37|pending|PROPRIO|1|null"),
+                linhas(db, "SELECT id, diaId, valor, syncStatusRaw, pagoPor, pagoPorMexido, lancadoPor FROM gasto"),
+            )
+            assertEquals(
+                listOf("c-v3|Lisboa|synced|dono|[]"),
+                linhas(db, "SELECT id, titulo, syncStatusRaw, papel, membros FROM ciclo"),
+            )
+        }
+    }
+
+    /** O banco publicado (versão 4) chega à 6 pelas duas migrações, sem perder nada. */
+    @Test fun versao4ParaVersao6() {
+        val nomeV4 = "migracao-4-a-6-teste.db"
+        ajudante.createDatabase(nomeV4, 4).use { db -> semearV3(db) }
+
+        ajudante.runMigrationsAndValidate(nomeV4, 6, true, *SoftSpendDatabase.MIGRACOES).use { db ->
+            assertEquals(
+                listOf("g-v3|d-v3|42.37|pending|null|0|null"),
+                linhas(db, "SELECT id, diaId, valor, syncStatusRaw, pagoPor, pagoPorMexido, lancadoPor FROM gasto"),
+            )
+            assertEquals(listOf("c-v3|dono|[]"), linhas(db, "SELECT id, papel, membros FROM ciclo"))
         }
     }
 

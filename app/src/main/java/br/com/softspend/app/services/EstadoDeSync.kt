@@ -140,7 +140,9 @@ data class FotoDia(val data: LocalDate, val cicloId: UUID, val deletadoEm: Insta
  * O que o servidor recebeu de um gasto, inclusive o comprovante (bytes
  * cifrados comparados pelo conteúdo: um anexo novo, mesmo da mesma imagem,
  * sai com outro nonce e conta como mudança) e a moeda: trocar a cotação
- * durante o envio deixa o gasto pendente.
+ * durante o envio deixa o gasto pendente. Quem pagou entra com a marca e com
+ * o "mexeu": marcar durante o envio (mesmo repetindo o valor) deixa pendente,
+ * e o `pagoPorMexido` só volta a `false` quando a foto não mudou.
  */
 class FotoGasto(
     val titulo: String,
@@ -153,6 +155,8 @@ class FotoGasto(
     val moedaOriginal: String?,
     val valorOriginal: BigDecimal?,
     val cotacao: BigDecimal?,
+    val pagoPor: String? = null,
+    val pagoPorMexido: Boolean = false,
 ) {
     constructor(gasto: GastosDia) : this(
         gasto.titulo,
@@ -165,6 +169,8 @@ class FotoGasto(
         gasto.moedaOriginal,
         gasto.valorOriginal,
         gasto.cotacao,
+        gasto.pagoPor,
+        gasto.pagoPorMexido,
     )
 
     override fun equals(other: Any?): Boolean = other is FotoGasto &&
@@ -173,8 +179,11 @@ class FotoGasto(
         comprovanteDataCriptografado == other.comprovanteDataCriptografado &&
         comprovanteParaRemover == other.comprovanteParaRemover &&
         moedaOriginal == other.moedaOriginal &&
-        mesmoValor(valorOriginal, other.valorOriginal) && mesmoValor(cotacao, other.cotacao)
+        mesmoValor(valorOriginal, other.valorOriginal) && mesmoValor(cotacao, other.cotacao) &&
+        pagoPor == other.pagoPor && pagoPorMexido == other.pagoPorMexido
 
-    override fun hashCode(): Int =
-        Objects.hash(titulo, categoria, diaId, deletadoEm, comprovanteDataCriptografado, comprovanteParaRemover, moedaOriginal)
+    override fun hashCode(): Int = Objects.hash(
+        titulo, categoria, diaId, deletadoEm, comprovanteDataCriptografado, comprovanteParaRemover, moedaOriginal,
+        pagoPor, pagoPorMexido,
+    )
 }

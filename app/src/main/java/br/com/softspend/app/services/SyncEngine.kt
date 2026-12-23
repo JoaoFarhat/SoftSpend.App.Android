@@ -14,6 +14,7 @@ import br.com.softspend.app.models.GastoUpdateRequest
 import br.com.softspend.app.models.GastosDia
 import br.com.softspend.app.models.SoftSpendDatabase
 import br.com.softspend.app.models.SyncStatus
+import br.com.softspend.app.models.copiarLancadoPor
 import br.com.softspend.app.models.copiarOpenFinance
 import br.com.softspend.app.network.SyncApi
 import br.com.softspend.app.services.PoliticaDeReenvio.AlvoDoEnvio
@@ -58,6 +59,14 @@ class SyncEngine(
     private val envioDeComprovante: EnvioDeComprovante = EnvioDeComprovante.NADA_A_ENVIAR,
     private val sorteio: () -> Double = { Random.Default.nextDouble(0.0, 0.2) },
     private val registrar: (String) -> Unit = { Log.i(TAG, it) },
+    /** Os avisos da viagem compartilhada (sem permissão, saiu da viagem); `null` nos testes que não os conferem. */
+    private val avisos: AvisosDaViagem? = null,
+    /**
+     * Relê do servidor a viagem (o `id` local) depois de desfazer uma
+     * alteração de convidado (produção: o `RepositorioViagens.relerViagem`).
+     * Roda no fim do [sync], uma vez por viagem.
+     */
+    private val relerViagem: suspend (UUID) -> Unit = {},
 ) {
     private val cicloDao = banco.cicloDao()
     private val diaDao = banco.diaDao()
@@ -116,6 +125,7 @@ class SyncEngine(
             if (rodada.mudouDuranteEnvio) continue
             if (pendentesDepois == 0 || pendentesDepois >= pendentesAntes) break
         }
+        rodada.concluirViagensCompartilhadas()
         pendentesDepois
     }
 
@@ -161,6 +171,15 @@ class SyncEngine(
          * o PUT. Não é erro nem backoff: o gasto segue `pending`.
          */
         private val esperandoComprovante = mutableSetOf<UUID>()
+
+        /** Viagens de convidado com alteração desfeita neste `sync`: relidas do servidor no fim. */
+        private val viagensParaReler = LinkedHashSet<UUID>()
+
+        /** Alguma alteração de convidado foi desfeita: a tela diz "Só quem criou a viagem pode fazer isso." uma vez. */
+        private var houveSemPermissao = false
+
+        /** Viagens tiradas do aparelho neste `sync` (a conta não participa mais): os itens delas não sobem. */
+        private val viagensQueSairam = mutableSetOf<UUID>()
 
         private val deveParar: Boolean get() = limiteAtingido || servidorFora || usuarioTrocou
 
@@ -358,6 +377,172 @@ class SyncEngine(
 
         // endregion
 
+        // region Viagem compartilhada (docs/viagem-compartilhada-android.md §4 e §5)
+
+        /** A viagem do dia [diaId] (para saber o papel), ou `null` se ela não está no aparelho. */
+        private suspend fun cicloDoDia(diaId: UUID): CicloSoftex? =
+            diaDao.buscar(diaId, userId)?.let { cicloDao.buscar(it.cicloId, userId) }
+
+        /** O item já saiu do aparelho junto com uma viagem de que a conta não participa mais. */
+        private suspend fun gastoSaiuComAViagem(id: UUID): Boolean =
+            viagensQueSairam.isNotEmpty() && gastoDao.buscar(id, userId) == null
+
+        /**
+         * 403 que não é de assinatura numa viagem de **convidado**: o pedido era
+         * só do dono. Na viagem do dono, o mesmo 403 segue como falha comum.
+         */
+        private fun semPermissao(erro: Exception, ciclo: CicloSoftex?): Boolean =
+            ciclo?.ehConvidado == true && classificar(erro) == ClasseDoErro.SemPermissao
+
+        private fun registrarSemPermissao(cicloId: UUID) {
+            houveSemPermissao = true
+            viagensParaReler += cicloId
+        }
+
+        /**
+         * Viagem de convidado editada ou apagada no aparelho: nada sobe (só o
+         * dono mexe na viagem). A marca de exclusão sai, o item volta a
+         * `synced` sem erro nem backoff, e a releitura do fim traz de volta o
+         * que está no servidor.
+         */
+        private suspend fun desfazerCiclo(id: UUID, etapa: String) {
+            gravarCiclo(id, etapa) { it.copy(deletadoEm = null).com(EstadoSync.sucesso()) }
+            registrarSemPermissao(id)
+            registrar("$etapa: viagem de convidado, alteração desfeita sem requisição")
+        }
+
+        /**
+         * Dia de viagem de convidado criado, mudado ou apagado no aparelho:
+         * nada sobe (só o dono cria e apaga dias). Dia que nunca chegou ao
+         * servidor sai; o que já estava lá volta a `synced`, e os gastos que
+         * saíram junto com ele (mesmo `deletadoEm`) voltam, com o valor de volta
+         * ao total. A releitura do fim acerta o resto.
+         */
+        private suspend fun desfazerDia(dia: DiaSoftex, etapa: String) {
+            if (dia.backendId == null) {
+                descartarDia(dia.id, etapa)
+            } else {
+                gravar(etapa) {
+                    val atual = diaDao.buscar(dia.id, userId) ?: return@gravar
+                    val apagadoEm = atual.deletadoEm
+                    if (apagadoEm != null) {
+                        var devolver = BigDecimal.ZERO
+                        for (gasto in gastoDao.listarDoDia(atual.id, userId)) {
+                            if (gasto.deletadoEm != apagadoEm) continue
+                            val vivo = gasto.copy(deletadoEm = null)
+                            gastoDao.atualizar(if (gasto.backendId != null) vivo.com(EstadoSync.sucesso()) else vivo, userId)
+                            devolver += gasto.valor
+                        }
+                        if (devolver.signum() != 0) {
+                            cicloDao.buscar(atual.cicloId, userId)?.let { c ->
+                                cicloDao.atualizar(c.copy(gastoTotal = c.gastoTotal + devolver), userId)
+                            }
+                        }
+                    }
+                    diaDao.atualizar(atual.copy(deletadoEm = null).com(EstadoSync.sucesso()), userId)
+                }
+            }
+            registrarSemPermissao(dia.cicloId)
+            registrar("$etapa: dia de viagem de convidado, alteração desfeita sem requisição")
+        }
+
+        /**
+         * 403 [ClasseDoErro.SemPermissao] num gasto de viagem de convidado: sem
+         * falha e sem backoff. O gasto que nunca subiu sai do aparelho; o que já
+         * estava no servidor volta a `synced` (a exclusão é desfeita, com o valor
+         * de volta ao total) e a releitura do fim traz os dados do servidor.
+         */
+        private suspend fun desfazerGasto(gasto: GastosDia, cicloId: UUID, etapa: String) {
+            gastosEnviadosAguardandoNota -= gasto.id
+            if (gasto.backendId == null) {
+                descartarGasto(gasto.id, etapa)
+            } else {
+                gravar(etapa) {
+                    val atual = gastoDao.buscar(gasto.id, userId) ?: return@gravar
+                    if (atual.deletadoEm != null) {
+                        cicloDao.buscar(cicloId, userId)?.let { c ->
+                            cicloDao.atualizar(c.copy(gastoTotal = c.gastoTotal + atual.valor), userId)
+                        }
+                    }
+                    gastoDao.atualizar(atual.copy(deletadoEm = null).com(EstadoSync.sucesso()), userId)
+                }
+            }
+            registrarSemPermissao(cicloId)
+            registrar("$etapa: 403 em viagem de convidado, alteração desfeita")
+        }
+
+        /**
+         * Depois de um 404 da API num item da viagem [ciclo]. Na viagem do dono
+         * (ou sem viagem) nada muda: [Participacao.Participa], e o chamador segue
+         * a regra de sempre. Na de convidado, o `GET /ciclos/{id}` confere: 404
+         * também = a conta não participa mais, e a viagem sai do aparelho
+         * ([sairDaViagem]); 2xx = só o item sumiu (o outro participante o
+         * apagou), regra de sempre; outro erro = não dá para saber agora.
+         */
+        private suspend fun conferirParticipacao(ciclo: CicloSoftex?): Participacao {
+            if (ciclo == null || !ciclo.ehConvidado) return Participacao.Participa
+            val backendId = ciclo.backendId ?: return Participacao.Participa
+            if (!mesmoUsuario()) return Participacao.UsuarioTrocou
+            val resultado = chamar(AlvoDoEnvio.Item(ciclo.id)) { api.getCiclo(backendId) }
+            if (!mesmoUsuario()) return Participacao.UsuarioTrocou
+            return when (resultado) {
+                is Resultado.Ok -> Participacao.Participa
+                is Resultado.Erro ->
+                    if (classificar(resultado.erro) == ClasseDoErro.NaoEncontrado) {
+                        sairDaViagem(ciclo.id)
+                        Participacao.Saiu
+                    } else {
+                        Participacao.Incerta(resultado.erro)
+                    }
+            }
+        }
+
+        /** A conta não participa mais: a viagem sai com dias e gastos, e a tela avisa uma vez. */
+        private suspend fun sairDaViagem(cicloId: UUID) {
+            viagensQueSairam += cicloId
+            viagensParaReler -= cicloId
+            val aviso = try {
+                SaidaDaViagem.remover(banco, cicloId, userId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                registrar("sairDaViagem: falha ao salvar (${e.javaClass.simpleName})")
+                null
+            }
+            if (aviso == null) return
+            registrar("sync: a conta não participa mais de uma viagem; ${aviso.gastosNaoEnviados} gasto(s) não enviado(s) descartado(s)")
+            avisos?.publicar(aviso)
+        }
+
+        /** A conferência do 404 não respondeu: o item espera (429) ou entra no backoff, como uma falha comum. */
+        private suspend fun marcarConferenciaIncerta(erro: Exception, marcar: MarcarEstado) {
+            if (deveEsperarSemFalhar(erro)) {
+                marcar("conferirParticipacao-limite") { EstadoSync.aguardandoLimite(it, agora) }
+            } else {
+                val texto = mensagem(erro)
+                marcar("conferirParticipacao-catch") { falha(it, texto) }
+            }
+        }
+
+        /** O fim do `sync`: o aviso de "sem permissão" (uma vez) e a releitura das viagens desfeitas. */
+        suspend fun concluirViagensCompartilhadas() {
+            if (usuarioTrocou) return
+            if (houveSemPermissao) avisos?.publicar(AvisoDaViagem.SemPermissao)
+            for (id in viagensParaReler) {
+                if (!mesmoUsuario()) break
+                try {
+                    relerViagem(id)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Sem rede agora: a viagem já está como o servidor a mandou da última vez; a próxima abertura relê.
+                    registrar("sync: releitura da viagem desfeita falhou (${e.javaClass.simpleName})")
+                }
+            }
+        }
+
+        // endregion
+
         // region Viagens
 
         suspend fun syncCiclos() {
@@ -367,6 +552,11 @@ class SyncEngine(
 
             for (ciclo in ciclos) {
                 if (deveParar) break
+                // Convidado nunca manda o PUT da viagem (só o dono a edita).
+                if (ciclo.ehConvidado) {
+                    desfazerCiclo(ciclo.id, "syncCiclos-convidado")
+                    continue
+                }
                 if (ciclo.backendId != null) {
                     sincronizarEdicaoCiclo(ciclo, ciclo.backendId)
                     continue
@@ -478,7 +668,14 @@ class SyncEngine(
 
         suspend fun syncDias() {
             if (deveParar) return
-            val dias = diaDao.listarParaEnviar(userId).filter { deveTentar(it.dia.proximaTentativaEm) }
+            val pendentes = diaDao.listarParaEnviar(userId).filter { deveTentar(it.dia.proximaTentativaEm) }
+
+            // Convidado nunca manda o POST do dia (só o dono cria e apaga dias): a alteração é desfeita.
+            val ehDeConvidado = HashMap<UUID, Boolean>()
+            val (deConvidado, dias) = pendentes.partition { item ->
+                ehDeConvidado.getOrPut(item.dia.cicloId) { cicloDao.buscar(item.dia.cicloId, userId)?.ehConvidado == true }
+            }
+            for (item in deConvidado) desfazerDia(item.dia, "syncDias-convidado")
 
             // Um pedido por viagem, em partes de MAX_DIAS_POR_LOTE. Dia cuja viagem
             // ainda não tem `backendId` espera a passada seguinte.
@@ -598,6 +795,7 @@ class SyncEngine(
                 // Gasto cujo dia ainda não tem `backendId` espera a passada seguinte.
                 val diaBackendId = item.diaBackendId ?: continue
                 val gasto = item.gasto
+                if (gastoSaiuComAViagem(gasto.id)) continue
                 val foto = FotoGasto(gasto)
                 if (!mesmoUsuario()) break
                 val resultado = chamar(AlvoDoEnvio.Item(gasto.id)) {
@@ -614,6 +812,9 @@ class SyncEngine(
                                 moedaOriginal = gasto.moedaOriginal,
                                 valorOriginal = gasto.valorOriginal,
                                 cotacao = gasto.cotacao,
+                                // `pago_por` só se a pessoa mexeu: sem a chave, o servidor mantém a marca.
+                                pagoPor = gasto.pagoPor,
+                                incluirPagoPor = gasto.pagoPorMexido,
                             ),
                         )
                     } else {
@@ -630,7 +831,21 @@ class SyncEngine(
                             val comResposta = atual
                                 .copy(backendId = resposta.id ?: atual.backendId, comprovanteUrl = resposta.comprovanteUrl)
                                 .copiarOpenFinance(resposta)
-                            concluirGasto(comResposta, mudou = FotoGasto(atual) != foto)
+                                .copiarLancadoPor(resposta)
+                            val mudou = FotoGasto(atual) != foto
+                            // POST repetido (mesmo `client_id`) devolve o gasto já gravado sem trocar
+                            // a marca: se ela não é a enviada, o gasto fica pendente e a marca sobe por PUT.
+                            val marcaNaoFicou = gasto.backendId == null && gasto.pagoPorMexido && resposta.pagoPor != gasto.pagoPor
+                            if (mudou || marcaNaoFicou) {
+                                concluirGasto(comResposta, mudou = true)
+                            } else if (gasto.pagoPorMexido) {
+                                // A marca enviada chegou: o próximo PUT só a leva se a pessoa mexer de novo.
+                                concluirGasto(comResposta.copy(pagoPorMexido = false), mudou = false)
+                            } else {
+                                // Sem mexer, a chave não foi: a resposta traz a marca que o servidor
+                                // manteve (inclusive a de outro aparelho), e o gasto fica com ela.
+                                concluirGasto(comResposta.copy(pagoPor = resposta.pagoPor), mudou = false)
+                            }
                         }
                     }
                     is Resultado.Erro -> {
@@ -640,10 +855,28 @@ class SyncEngine(
                             gravarGasto(gasto.id, "syncGastos-limite") { it.com(EstadoSync.aguardandoLimite(it.estadoSync, agora)) }
                             break
                         }
+                        val ciclo = cicloDoDia(gasto.diaId)
+                        if (ciclo != null && semPermissao(erro, ciclo)) {
+                            desfazerGasto(gasto, ciclo.id, "syncGastos-sem-permissao")
+                            continue
+                        }
                         // No POST o 404 confirma o dia apagado. No PUT ele pode ser do dia de
                         // destino ou do próprio gasto: vira falha com o marcador, e a leitura
-                        // completa da viagem confirma se o gasto sumiu do servidor.
+                        // completa da viagem confirma se o gasto sumiu do servidor. Na viagem
+                        // de convidado, antes confere se a conta ainda participa dela.
                         if (classificar(erro) == ClasseDoErro.NaoEncontrado) {
+                            val marcar: MarcarEstado = { etapa, alterar ->
+                                gravarGasto(gasto.id, etapa) { atual -> alterar(atual.estadoSync)?.let { atual.com(it) } }
+                            }
+                            when (val participacao = conferirParticipacao(ciclo)) {
+                                Participacao.Saiu -> continue
+                                Participacao.UsuarioTrocou -> break
+                                is Participacao.Incerta -> {
+                                    marcarConferenciaIncerta(participacao.erro, marcar)
+                                    continue
+                                }
+                                Participacao.Participa -> Unit
+                            }
                             if (gasto.backendId == null) {
                                 descartarGasto(gasto.id, "syncGastos-404")
                             } else {
@@ -668,6 +901,7 @@ class SyncEngine(
                 if (deveParar) break
                 val gasto = item.gasto
                 val backendId = gasto.backendId ?: continue
+                if (gastoSaiuComAViagem(gasto.id)) continue
                 val resultado = chamar(AlvoDoEnvio.Item(gasto.id), houveRequisicao = { it }) {
                     envioDeComprovante.sincronizar(gasto, backendId, FotoGasto(gasto), this)
                 }
@@ -712,6 +946,7 @@ class SyncEngine(
             for (item in gastos) {
                 if (deveParar) break
                 val id = item.gasto.id
+                if (gastoSaiuComAViagem(id)) continue
                 val marcar: MarcarEstado = { etapa, alterar ->
                     gravarGasto(id, etapa) { atual -> alterar(atual.estadoSync)?.let { atual.com(it) } }
                 }
@@ -720,7 +955,11 @@ class SyncEngine(
                         gravarGasto(id, "syncDeletions-gasto-id") { it.copy(backendId = novoId) }
                     }
                     ?: continue
-                if (!apagarNoServidor(AlvoDoEnvio.Item(id), { api.deleteGasto(backendId) }, marcar)) break
+                val ciclo = cicloDoDia(item.gasto.diaId)
+                val desfazer: suspend () -> Unit = {
+                    if (ciclo != null) desfazerGasto(item.gasto.copy(backendId = backendId), ciclo.id, "syncDeletions-sem-permissao")
+                }
+                if (!apagarNoServidor(AlvoDoEnvio.Item(id), { api.deleteGasto(backendId) }, marcar, ciclo, desfazer)) break
             }
 
             val diasApagados = diaDao.listarApagadosNaoConcluidos(userId)
@@ -729,6 +968,11 @@ class SyncEngine(
             for (item in dias) {
                 if (deveParar) break
                 val id = item.dia.id
+                // Convidado nunca manda o DELETE do dia: a exclusão é desfeita.
+                if (cicloDao.buscar(item.dia.cicloId, userId)?.ehConvidado == true) {
+                    desfazerDia(item.dia, "syncDeletions-dia-convidado")
+                    continue
+                }
                 val marcar: MarcarEstado = { etapa, alterar ->
                     gravarDia(id, etapa) { atual -> alterar(atual.estadoSync)?.let { atual.com(it) } }
                 }
@@ -745,6 +989,11 @@ class SyncEngine(
             for (ciclo in ciclos) {
                 if (deveParar) break
                 val id = ciclo.id
+                // Convidado nunca manda o DELETE da viagem: a exclusão é desfeita.
+                if (ciclo.ehConvidado) {
+                    desfazerCiclo(id, "syncDeletions-viagem-convidado")
+                    continue
+                }
                 val marcar: MarcarEstado = { etapa, alterar ->
                     gravarCiclo(id, etapa) { atual -> alterar(atual.estadoSync)?.let { atual.com(it) } }
                 }
@@ -765,10 +1014,18 @@ class SyncEngine(
 
         /**
          * Manda o `DELETE` e marca o resultado com [marcar]. 404 da API conta
-         * como sucesso (o item já não está lá). Devolve `false` se o usuário
-         * trocou (o laço para sem marcar nada).
+         * como sucesso (o item já não está lá) — na viagem de convidado ([ciclo]),
+         * depois de conferir que a conta ainda participa dela. 403 de convidado
+         * chama [desfazer] (sem falha e sem backoff). Devolve `false` se o
+         * usuário trocou (o laço para sem marcar nada).
          */
-        private suspend fun apagarNoServidor(alvo: AlvoDoEnvio, chamada: suspend () -> Unit, marcar: MarcarEstado): Boolean {
+        private suspend fun apagarNoServidor(
+            alvo: AlvoDoEnvio,
+            chamada: suspend () -> Unit,
+            marcar: MarcarEstado,
+            ciclo: CicloSoftex? = null,
+            desfazer: (suspend () -> Unit)? = null,
+        ): Boolean {
             if (!mesmoUsuario()) return false
             val resultado = chamar(alvo) { chamada() }
             if (resultado is Resultado.Erro) {
@@ -778,10 +1035,23 @@ class SyncEngine(
                     marcar("syncDeletions-limite") { EstadoSync.aguardandoLimite(it, agora) }
                     return true
                 }
+                if (desfazer != null && semPermissao(erro, ciclo)) {
+                    desfazer()
+                    return true
+                }
                 if (classificar(erro) != ClasseDoErro.NaoEncontrado) {
                     val texto = mensagem(erro)
                     marcar("syncDeletions-catch") { falha(it, texto) }
                     return true
+                }
+                when (val participacao = conferirParticipacao(ciclo)) {
+                    Participacao.Saiu -> return true
+                    Participacao.UsuarioTrocou -> return false
+                    is Participacao.Incerta -> {
+                        marcarConferenciaIncerta(participacao.erro, marcar)
+                        return true
+                    }
+                    Participacao.Participa -> Unit
                 }
             }
             // O 404 engolido também passa por aqui: com outra conta logada ele não prova nada.
@@ -892,6 +1162,8 @@ class SyncEngine(
                 limiteAtingido = true
                 Recuperacao.AguardandoLimite
             }
+            // O outro 403 não diz se o item existe lá: falha comum, como antes.
+            ClasseDoErro.SemPermissao -> Recuperacao.Falhou(mensagem(erro))
             is ClasseDoErro.Falha -> Recuperacao.Falhou(classe.mensagem)
         }
 
@@ -914,6 +1186,21 @@ class SyncEngine(
 
         /** Outra conta entrou: nada é marcado. */
         data object UsuarioTrocou : Recuperacao
+    }
+
+    /** O que o `GET /ciclos/{id}` disse depois de um 404 numa viagem de convidado. */
+    private sealed interface Participacao {
+        /** Viagem do dono, ou a conta ainda participa: o 404 é só do item (regra de sempre). */
+        data object Participa : Participacao
+
+        /** A conta não participa mais: a viagem já saiu do aparelho. */
+        data object Saiu : Participacao
+
+        /** Outra conta entrou: nada é marcado. */
+        data object UsuarioTrocou : Participacao
+
+        /** A conferência falhou (rede, 5xx, 429): o item espera. */
+        class Incerta(val erro: Exception) : Participacao
     }
 
     private sealed interface Resultado<out T> {
@@ -981,6 +1268,8 @@ class SyncEngine(
             moedaOriginal = gasto.moedaOriginal,
             valorOriginal = gasto.valorOriginal,
             cotacao = gasto.cotacao,
+            // Sem marca, a chave não vai (o servidor grava "não informado").
+            pagoPor = gasto.pagoPor,
         )
 
         /** Nota a enviar ou a apagar segura o gasto até o `syncComprovantes` (olha só o campo, sem decifrar). */

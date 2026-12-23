@@ -10,6 +10,16 @@ import java.time.Instant
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.Transient
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.JsonEncoder
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 
 // `Models/DTOs/GastosDiaDTO.swift` (com os campos de moeda do PR #304) e o `ExpenseTransactionMatchResponse` de
 // `Models/DTOs/OpenFinanceDTO.swift` do iOS (docs/sync-android.md §3).
@@ -37,6 +47,8 @@ data class GastoCreateRequest(
     @SerialName("moeda_original") val moedaOriginal: String? = null,
     @SerialName("valor_original") @Serializable(with = DecimalDaAPI::class) val valorOriginal: BigDecimal? = null,
     @Serializable(with = DecimalDaAPI::class) val cotacao: BigDecimal? = null,
+    /** Quem pagou (texto cru): sem marca (`null`), a chave não vai (o servidor grava "não informado"). */
+    @SerialName(CHAVE_PAGO_POR) val pagoPor: String? = null,
 ) {
     companion object {
         /** O corpo do pedido com as três chaves de moeda sempre presentes. */
@@ -48,6 +60,11 @@ data class GastoCreateRequest(
  * `PUT /gastos/{id}`. O corpo sai pelo [serializadorDaAPI]: as três chaves
  * de moeda vão sempre, com `null` explícito no gasto em reais (um gasto
  * editado de euros para reais não pode ficar com a cotação velha).
+ *
+ * A chave `pago_por` vai **só** com [incluirPagoPor] (a pessoa mexeu na
+ * marca): com o [pagoPor] ou com `null` explícito (limpou). Sem mexer, a chave
+ * fica de fora e o servidor mantém a marca gravada — inclusive uma posta em
+ * outro aparelho.
  */
 @Serializable
 data class GastoUpdateRequest(
@@ -58,11 +75,41 @@ data class GastoUpdateRequest(
     @SerialName("moeda_original") val moedaOriginal: String? = null,
     @SerialName("valor_original") @Serializable(with = DecimalDaAPI::class) val valorOriginal: BigDecimal? = null,
     @Serializable(with = DecimalDaAPI::class) val cotacao: BigDecimal? = null,
+    @SerialName(CHAVE_PAGO_POR) val pagoPor: String? = null,
+    @Transient val incluirPagoPor: Boolean = false,
 ) {
     companion object {
-        /** O corpo do pedido com as três chaves de moeda sempre presentes. */
-        val serializadorDaAPI: KSerializer<GastoUpdateRequest> by lazy { ComChavesNulas(serializer(), CHAVES_DE_MOEDA_DO_GASTO) }
+        /** O corpo do pedido: as três chaves de moeda sempre, e `pago_por` só quando [incluirPagoPor]. */
+        val serializadorDaAPI: KSerializer<GastoUpdateRequest> by lazy { CorpoDoPutDoGasto(serializer()) }
     }
+}
+
+internal const val CHAVE_PAGO_POR = "pago_por"
+
+/**
+ * O corpo do `PUT` do gasto. O [jsonDaAPI][br.com.softspend.app.network.jsonDaAPI]
+ * omite `null` (`explicitNulls = false`), o que esconderia o "limpou a marca";
+ * aqui a chave `pago_por` é decidida pelo [GastoUpdateRequest.incluirPagoPor],
+ * nunca pelo serializador: entra com o valor ou `null`, ou sai do corpo.
+ */
+private class CorpoDoPutDoGasto(base: KSerializer<GastoUpdateRequest>) : KSerializer<GastoUpdateRequest> {
+    private val comMoeda = ComChavesNulas(base, CHAVES_DE_MOEDA_DO_GASTO)
+
+    override val descriptor: SerialDescriptor = comMoeda.descriptor
+
+    override fun serialize(encoder: Encoder, value: GastoUpdateRequest) {
+        val json = encoder as? JsonEncoder
+            ?: throw SerializationException("O corpo do PUT do gasto só sai em JSON")
+        val objeto = json.json.encodeToJsonElement(comMoeda, value).jsonObject
+        val corpo = if (value.incluirPagoPor) {
+            objeto + (CHAVE_PAGO_POR to (value.pagoPor?.let { JsonPrimitive(it) } ?: JsonNull))
+        } else {
+            objeto - CHAVE_PAGO_POR
+        }
+        json.encodeJsonElement(JsonObject(corpo))
+    }
+
+    override fun deserialize(decoder: Decoder): GastoUpdateRequest = comMoeda.deserialize(decoder)
 }
 
 /**
@@ -86,6 +133,10 @@ data class GastosDiaResponse(
     @SerialName("moeda_original") @Serializable(with = TextoOuNuloDaAPI::class) val moedaOriginal: String? = null,
     @SerialName("valor_original") @Serializable(with = DecimalOuNuloDaAPI::class) val valorOriginal: BigDecimal? = null,
     @Serializable(with = DecimalOuNuloDaAPI::class) val cotacao: BigDecimal? = null,
+    /** Quem pagou, cru: ausente, `null` ou de outro tipo vira `null`; texto desconhecido fica (o gasto lê como "não informado"). */
+    @SerialName(CHAVE_PAGO_POR) @Serializable(with = TextoOuNuloDaAPI::class) val pagoPor: String? = null,
+    /** Id da conta que lançou (viagem compartilhada); ausente, `null` ou de outro tipo vira `null` (= do dono). */
+    @SerialName("lancado_por") @Serializable(with = TextoOuNuloDaAPI::class) val lancadoPor: String? = null,
 )
 
 /**
@@ -129,6 +180,22 @@ data class ExpenseTransactionMatchResponse(
  */
 fun GastosDia.copiarMoeda(de: GastosDiaResponse): GastosDia =
     copy(moedaOriginal = de.moedaOriginal, valorOriginal = de.valorOriginal, cotacao = de.cotacao)
+
+/**
+ * Quem pagou, do servidor: ausente na resposta, volta a "não informado".
+ * Texto desconhecido é guardado cru (lido como "não informado" e nunca
+ * reenviado, porque não liga o `pagoPorMexido`). Só para item sem alteração
+ * local — quem chama confere antes.
+ */
+fun GastosDia.copiarPagoPor(de: GastosDiaResponse): GastosDia = copy(pagoPor = de.pagoPor, pagoPorMexido = false)
+
+/**
+ * Quem lançou, do servidor (só leitura: nunca sobe, então vale gravar sempre,
+ * mesmo no gasto com alteração local). Resposta sem o campo não apaga o que
+ * o aparelho já sabe.
+ */
+fun GastosDia.copiarLancadoPor(de: GastosDiaResponse): GastosDia =
+    if (de.lancadoPor == null) this else copy(lancadoPor = de.lancadoPor)
 
 /**
  * `copiarOpenFinance(de:)` do iOS aplicado à resposta do servidor (o

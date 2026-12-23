@@ -20,6 +20,8 @@ import java.util.UUID
  *   depois de sincronizada (limpeza da fase 3c) ou no `apagarDadosLocais`.
  * - [moeda]: ISO 4217, padrão "BRL". Vai no POST/PUT da viagem e volta na
  *   leitura do servidor ("BRL" quando a resposta não a traz).
+ * - [papel] e [membros]: viagem compartilhada, só leitura (nunca sobem). Toda
+ *   leitura do servidor os regrava, mesmo com alteração local pendente.
  */
 @Entity(
     tableName = "ciclo",
@@ -48,9 +50,16 @@ data class CicloSoftex(
     val criadoEm: Instant = agoraNoBanco(),
     val atualizadoEm: Instant = criadoEm,
     val deletadoEm: Instant? = null,
+    /** Viagem compartilhada (versão 6 do banco): o papel de quem está logado, do servidor. */
+    @ColumnInfo(defaultValue = PapelNaViagem.DONO) val papel: String = PapelNaViagem.DONO,
+    /** Quem participa (só leitura, do servidor); vazia na viagem que nunca foi compartilhada. */
+    @ColumnInfo(defaultValue = MembrosNoBanco.VAZIO) val membros: List<MembroDaViagem> = emptyList(),
 ) {
     /** O status lido sem quebrar: texto desconhecido vira `pending` (como no iOS). */
     val syncStatus: SyncStatus get() = SyncStatus.deValor(syncStatusRaw) ?: SyncStatus.PENDING
+
+    /** Entrou por convite: o motor não envia edição nem exclusão da viagem, nem dias. */
+    val ehConvidado: Boolean get() = papel == PapelNaViagem.CONVIDADO
 
     companion object {
         const val MOEDA_PADRAO = "BRL"

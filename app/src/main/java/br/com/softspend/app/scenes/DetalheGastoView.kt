@@ -153,6 +153,7 @@ fun DetalheGastoView(
                 }
                 else -> Conteudo(
                     item = item,
+                    lancadoPor = estado.lancadoPor,
                     nota = estado.nota,
                     apagando = estado.apagando,
                     aoAmpliar = { ampliada = true },
@@ -235,6 +236,7 @@ fun DetalheGastoView(
 @Composable
 private fun Conteudo(
     item: GastoComViagem,
+    lancadoPor: String?,
     nota: EstadoNotaDetalhe,
     apagando: Boolean,
     aoAmpliar: () -> Unit,
@@ -269,6 +271,10 @@ private fun Conteudo(
             // Gasto em outra moeda: o valor original e a cotação guardada, menor ("€ 12,50 a 6,21").
             item.gasto.textoConversao?.let { conversao ->
                 Text(conversao, fontSize = 15.sp, color = coresTema.textoFraco)
+            }
+            // Viagem compartilhada: quem lançou ("Lançado por Ana" / "Lançado por você"); gasto antigo, nada.
+            lancadoPor?.let { texto ->
+                Text(texto, fontSize = 15.sp, color = coresTema.textoFraco)
             }
         }
 

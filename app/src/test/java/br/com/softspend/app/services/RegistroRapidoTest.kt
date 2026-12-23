@@ -467,6 +467,7 @@ class RegistroRapidoTest {
                 moedaOriginal: String?,
                 valorOriginal: BigDecimal?,
                 cotacao: BigDecimal?,
+                quemPagou: br.com.softspend.app.models.MarcaQuemPagou,
             ) {
                 throw DiaApagado()
             }

@@ -10,6 +10,7 @@ import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNames
 
 // `Models/DTOs/CicloSoftexDTO.swift` do iOS: o que vai e volta nas rotas
 // `/ciclos` (docs/sync-android.md §3). A `moeda` da viagem (ISO 4217) vai
@@ -54,7 +55,18 @@ data class CicloResponse(
     val titulo: String,
     val dias: List<DiaSoftexResponse>? = null,
     @Serializable(with = TextoOuNuloDaAPI::class) val moeda: String? = null,
+    /** Viagem compartilhada: o papel de quem pediu; ausente (servidor antigo) vale "dono". */
+    @Serializable(with = TextoOuNuloDaAPI::class) val papel: String? = null,
+    /**
+     * Quem participa (dono primeiro). `null` = o servidor não carregou a lista,
+     * nunca "sem membros". Lê também `participantes`, o nome de antes da troca
+     * no servidor (as duas versões do servidor funcionam).
+     */
+    @JsonNames("participantes") @Serializable(with = MembrosDaAPI::class) val membros: List<MembroResponse>? = null,
 ) {
     /** A moeda a gravar no aparelho: a do servidor ou "BRL" (o `CicloSoftex(from:)` do iOS). */
     val moedaOuPadrao: String get() = moeda ?: CicloSoftex.MOEDA_PADRAO
+
+    /** "convidado" ou "dono" (ausente, nulo ou desconhecido). */
+    val papelOuPadrao: String get() = PapelNaViagem.normalizar(papel)
 }

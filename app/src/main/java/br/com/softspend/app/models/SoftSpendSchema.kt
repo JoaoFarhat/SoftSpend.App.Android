@@ -40,15 +40,50 @@ abstract class SoftSpendDatabase : RoomDatabase() {
     abstract fun gastoDao(): GastoDao
 
     companion object {
-        const val VERSAO = 4
+        const val VERSAO = 6
 
         /** As migrações escritas à mão, da mais velha para a mais nova. */
         val MIGRACOES: Array<Migration> = arrayOf(
             MigracaoDiaEmUtc,
             MigracaoDiaEmTexto,
             MigracaoIndiceCriadoEmGasto,
+            MigracaoQuemPagou,
+            MigracaoViagemCompartilhada,
         )
     }
+}
+
+/**
+ * Versão 5 → 6 (viagem compartilhada, docs/viagem-compartilhada-android.md §2):
+ * só colunas novas, sem refazer tabela —
+ * - `ciclo.papel` (TEXT, padrão `'dono'`): toda viagem que já está no
+ *   aparelho foi criada por quem a vê;
+ * - `ciclo.membros` (TEXT com JSON, padrão `'[]'`);
+ * - `gasto.lancadoPor` (TEXT anulável).
+ *
+ * Nenhuma outra coluna muda: nada pendente se perde e nada já enviado volta a
+ * pendente. A coluna que já existir não é criada de novo (rodar duas vezes
+ * não quebra).
+ */
+object MigracaoViagemCompartilhada : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        val doCiclo = colunas(db, "ciclo")
+        if ("papel" !in doCiclo) {
+            db.execSQL("ALTER TABLE `ciclo` ADD COLUMN `papel` TEXT NOT NULL DEFAULT '${PapelNaViagem.DONO}'")
+        }
+        if ("membros" !in doCiclo) {
+            db.execSQL("ALTER TABLE `ciclo` ADD COLUMN `membros` TEXT NOT NULL DEFAULT '${MembrosNoBanco.VAZIO}'")
+        }
+        if ("lancadoPor" !in colunas(db, "gasto")) {
+            db.execSQL("ALTER TABLE `gasto` ADD COLUMN `lancadoPor` TEXT")
+        }
+    }
+
+    private fun colunas(db: SupportSQLiteDatabase, tabela: String): Set<String> =
+        db.query("PRAGMA table_info(`$tabela`)").use { cursor ->
+            val nome = cursor.getColumnIndexOrThrow("name")
+            buildSet { while (cursor.moveToNext()) add(cursor.getString(nome)) }
+        }
 }
 
 /**
@@ -154,6 +189,26 @@ object MigracaoIndiceCriadoEmGasto : Migration(3, 4) {
 }
 
 /**
+ * Versão 4 → 5 (quem pagou, `docs/quem-pagou.md` do servidor): duas colunas
+ * novas na tabela `gasto`, sem refazer a tabela — `pagoPor` (TEXT anulável,
+ * o `pago_por` cru) e `pagoPorMexido` (INTEGER, padrão 0). Gasto antigo fica
+ * "não informado" e sem marca a enviar; nenhuma outra coluna muda, então
+ * gasto já enviado não volta a pendente. Rodar de novo não é necessário (o
+ * Room só chama uma vez), mas as colunas já existentes não são recriadas.
+ */
+object MigracaoQuemPagou : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        val existentes = db.query("PRAGMA table_info(`gasto`)").use { cursor ->
+            buildSet { while (cursor.moveToNext()) add(cursor.getString(cursor.getColumnIndexOrThrow("name"))) }
+        }
+        if ("pagoPor" !in existentes) db.execSQL("ALTER TABLE `gasto` ADD COLUMN `pagoPor` TEXT")
+        if ("pagoPorMexido" !in existentes) {
+            db.execSQL("ALTER TABLE `gasto` ADD COLUMN `pagoPorMexido` INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+}
+
+/**
  * Conversores das colunas (docs/sync-android.md §2.1):
  * - `UUID` ↔ TEXT minúsculo;
  * - `BigDecimal` ↔ TEXT com `toPlainString()` — nunca `Double`/REAL, e sem
@@ -164,7 +219,7 @@ object MigracaoIndiceCriadoEmGasto : Migration(3, 4) {
  * - [ComprovanteCifrado] ↔ BLOB.
  *
  * Os enums não passam por aqui: as colunas guardam o texto cru
- * (`syncStatusRaw`, `categoria`, `openFinanceStatusRaw`) e as entidades leem
+ * (`syncStatusRaw`, `categoria`, `openFinanceStatusRaw`, `pagoPor`) e as entidades leem
  * sem quebrar quando o valor é desconhecido.
  */
 class Conversores {
@@ -189,6 +244,11 @@ class Conversores {
     @TypeConverter fun deComprovante(valor: ComprovanteCifrado?): ByteArray? = valor?.bytes
 
     @TypeConverter fun paraComprovante(valor: ByteArray?): ComprovanteCifrado? = valor?.let(::ComprovanteCifrado)
+
+    /** `ciclo.membros` (versão 6): JSON em TEXT; ilegível vira lista vazia ([MembrosNoBanco]). */
+    @TypeConverter fun deMembros(valor: List<MembroDaViagem>): String = MembrosNoBanco.paraTexto(valor)
+
+    @TypeConverter fun paraMembros(valor: String?): List<MembroDaViagem> = MembrosNoBanco.deTexto(valor)
 }
 
 /**

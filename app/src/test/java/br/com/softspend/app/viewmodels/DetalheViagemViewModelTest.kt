@@ -3,10 +3,14 @@ package br.com.softspend.app.viewmodels
 import android.database.sqlite.SQLiteException
 import androidx.lifecycle.SavedStateHandle
 import br.com.softspend.app.models.ERRO_LER_DADOS
+import br.com.softspend.app.models.MembroDaViagem
+import br.com.softspend.app.models.PapelNaViagem
 import br.com.softspend.app.models.Viagem
+import br.com.softspend.app.models.rotuloCompartilhada
 import br.com.softspend.app.services.AuthService
 import br.com.softspend.app.services.ErroLeituraDaViagem
 import br.com.softspend.app.services.FakeRepositorioViagens
+import br.com.softspend.app.services.ParticipantesDaViagem
 import br.com.softspend.app.services.Repositorio
 import br.com.softspend.app.services.viagemDeTeste
 import java.time.LocalDate
@@ -15,6 +19,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -65,6 +70,21 @@ class DetalheViagemViewModelTest {
         }
     }
 
+    /** "Remover" e "Sair" sem servidor: registra as chamadas e, no remover, reflete a releitura da viagem. */
+    private class ParticipantesFalsos : ParticipantesDaViagem {
+        val chamadas = mutableListOf<String>()
+        var aoRemover: () -> Unit = {}
+
+        override suspend fun removerParticipante(cicloId: UUID, cicloBackendId: Long, userId: String) {
+            chamadas += "REMOVER $cicloBackendId $userId"
+            aoRemover()
+        }
+
+        override suspend fun sairDaViagem(cicloId: UUID, cicloBackendId: Long, meuId: String) {
+            chamadas += "SAIR $cicloBackendId $meuId"
+        }
+    }
+
     /** Roda o trecho e garante que nenhuma exceção escapou do `viewModelScope`. */
     private fun semExcecaoEscapada(acao: () -> Unit) {
         val escapadas = CopyOnWriteArrayList<Throwable>()
@@ -88,11 +108,43 @@ class DetalheViagemViewModelTest {
             .also { scheduler.advanceUntilIdle() }
     }
 
+    private fun abrirCompartilhada(
+        v: Viagem,
+        meuId: String?,
+        servidor: ParticipantesDaViagem,
+    ): DetalheViagemViewModel {
+        repo.viagens.value = listOf(v)
+        return DetalheViagemViewModel(
+            repo,
+            SavedStateHandle(mapOf(DetalheViagemViewModel.ARG_CICLO_ID to v.id.toString())),
+            usuarioId = { meuId },
+            participantes = servidor,
+        ).also { scheduler.advanceUntilIdle() }
+    }
+
     @Test fun abrirLeOsDiasDaViagemNoServidor() {
         val vm = abrir()
         assertEquals(listOf(viagem.id), repo.viagensAbertas)
         assertEquals(viagem.id, vm.estado.value.viagem?.id)
         assertFalse(vm.estado.value.carregando)
+    }
+
+    /** Viagem compartilhada: cada volta do app ao primeiro plano relê a viagem aberta (a regra do iPhone). */
+    @Test fun voltarParaOPrimeiroPlanoReleAViagem() {
+        val voltas = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        repo.viagens.value = listOf(viagem)
+        DetalheViagemViewModel(
+            repo,
+            SavedStateHandle(mapOf(DetalheViagemViewModel.ARG_CICLO_ID to viagem.id.toString())),
+            voltas,
+        )
+        scheduler.advanceUntilIdle()
+        assertEquals(listOf(viagem.id), repo.viagensAbertas)
+
+        voltas.tryEmit(Unit)
+        scheduler.advanceUntilIdle()
+
+        assertEquals(listOf(viagem.id, viagem.id), repo.viagensAbertas)
     }
 
     @Test fun erroDoBancoNaPrimeiraLeituraLigaFalhaETentaDeNovo() {
@@ -196,5 +248,47 @@ class DetalheViagemViewModelTest {
         assertNull(vm.estado.value.viagem)
         vm.pedirExcluir()
         assertFalse(vm.estado.value.confirmandoExcluir)
+    }
+
+    /** Sessão sendo encerrada: sem id não há DELETE; a saída falha visível, sem rede e sem tirar a viagem. */
+    @Test fun sairComMeuIdNuloMostraErroSemChamarApiNemTirarViagem() {
+        val dono = MembroDaViagem("dono-1", "ana", PapelNaViagem.DONO)
+        val eu = MembroDaViagem("conv-1", "bia", PapelNaViagem.CONVIDADO)
+        val v = viagem.copy(backendId = 42, papel = PapelNaViagem.CONVIDADO, membros = listOf(dono, eu))
+        val servidor = ParticipantesFalsos()
+        val vm = abrirCompartilhada(v, meuId = null, servidor)
+
+        vm.pedirSair()
+        assertTrue(vm.estado.value.confirmandoSair)
+        vm.confirmarSair()
+        scheduler.advanceUntilIdle()
+
+        assertEquals("Erro inesperado", vm.estado.value.erro?.mensagem)
+        assertTrue(servidor.chamadas.isEmpty())
+        assertTrue(repo.viagens.value.any { it.id == v.id })
+        assertFalse(vm.estado.value.concluido)
+        assertFalse(vm.estado.value.mexendoNosMembros)
+    }
+
+    /** O dono tira a única convidada: o dono fica explicado e o cartão deixa de ser "Compartilhada". */
+    @Test fun removerOUltimoConvidadoMostraSoVoceECartaoSemCompartilhada() {
+        val dono = MembroDaViagem("dono-1", "ana", PapelNaViagem.DONO)
+        val bia = MembroDaViagem("conv-1", "bia", PapelNaViagem.CONVIDADO)
+        val v = viagem.copy(backendId = 42, papel = PapelNaViagem.DONO, membros = listOf(dono, bia))
+        val servidor = ParticipantesFalsos()
+        val vm = abrirCompartilhada(v, meuId = dono.id, servidor)
+        servidor.aoRemover = {
+            repo.viagens.value = listOf(v.copy(membros = listOf(dono)))
+        }
+
+        vm.pedirRemover(bia)
+        vm.confirmarRemover()
+        scheduler.advanceUntilIdle()
+
+        assertEquals(listOf("REMOVER 42 conv-1"), servidor.chamadas)
+        val estado = vm.estado.value
+        assertEquals(listOf(dono.id), estado.participantes.map { it.id })
+        assertEquals("Só você está nesta viagem.", estado.avisoSozinho)
+        assertNull(rotuloCompartilhada(estado.viagem!!))
     }
 }

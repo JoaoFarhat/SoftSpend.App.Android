@@ -2,7 +2,11 @@ package br.com.softspend.app.network
 
 import android.util.Log
 import br.com.softspend.app.models.APIErrorResponse
+import br.com.softspend.app.models.AceitarConviteRequest
 import br.com.softspend.app.models.AuthResponse
+import br.com.softspend.app.models.ConviteResponse
+import br.com.softspend.app.models.MembroResponse
+import br.com.softspend.app.models.MembrosDaAPI
 import br.com.softspend.app.models.CampoRecusado
 import br.com.softspend.app.models.CicloCreateRequest
 import br.com.softspend.app.models.CicloResponse
@@ -256,7 +260,7 @@ class NetworkManager(
      *  (a sessão acabou ou trocou durante a renovação). `null`: um
      *  `POST /auth/logout` em segundo plano, sem esperar resposta. */
     revogarParDescartado: ((String) -> Unit)? = null,
-) : RedefinicaoSenhaAPI, SyncApi, ListasAPI, ExportarAPI, ExtracaoAPI, FaturaApi, CotacaoApi {
+) : RedefinicaoSenhaAPI, SyncApi, ListasAPI, ExportarAPI, ExtracaoAPI, FaturaApi, CotacaoApi, ViagemCompartilhadaAPI {
     private val baseUrl = baseUrl.trimEnd('/')
     private val refresher = TokenRefresher()
 
@@ -630,8 +634,9 @@ class NetworkManager(
 
     // region Rotas de leitura (`ListasAPI`, fase 3d)
 
+    /** Sempre com `compartilhadas=true`: sem ele o servidor manda só as viagens próprias. */
     override suspend fun getCiclosResumo(antesDe: Long?, skip: Int, limit: Int): List<CicloResponse> {
-        var caminho = "/usuario/ciclos/resumo?skip=$skip&limit=$limit"
+        var caminho = "/usuario/ciclos/resumo?skip=$skip&limit=$limit&compartilhadas=true"
         if (antesDe != null) caminho += "&antes_de=$antesDe"
         return decodificar(
             kotlinx.serialization.builtins.ListSerializer(CicloResponse.serializer()),
@@ -644,6 +649,35 @@ class NetworkManager(
             kotlinx.serialization.builtins.ListSerializer(DiaSoftexResponse.serializer()),
             executar(montarPedido("/ciclos/$cicloId/dias?skip=$skip&limit=$limit")),
         )
+
+    /** `GET /ciclos/{id}` (da [ListasAPI] e da [SyncApi]: uma rota só). */
+    override suspend fun getCiclo(cicloId: Long): CicloResponse =
+        decodificar(CicloResponse.serializer(), executar(montarPedido("/ciclos/$cicloId")))
+
+    // endregion
+
+    // region Viagem compartilhada (`ViagemCompartilhadaAPI`). O código do convite nunca vai para o log.
+
+    override suspend fun gerarConvite(cicloId: Long): ConviteResponse =
+        decodificar(ConviteResponse.serializer(), executar(montarPedido("/ciclos/$cicloId/convites", "POST")))
+
+    override suspend fun cancelarConvites(cicloId: Long) {
+        executar(montarPedido("/ciclos/$cicloId/convites", "DELETE"))
+    }
+
+    override suspend fun aceitarConvite(codigo: String): CicloResponse {
+        val corpo = jsonDaAPI.encodeToString(AceitarConviteRequest.serializer(), AceitarConviteRequest(codigo))
+        return decodificar(CicloResponse.serializer(), executar(montarPedido("/convites/aceitar", "POST", corpo)))
+    }
+
+    override suspend fun getParticipantes(cicloId: Long): List<MembroResponse> =
+        decodificar(MembrosDaAPI, executar(montarPedido("/ciclos/$cicloId/participantes"))).orEmpty()
+
+    /** O [userId] vem do servidor (um UUID): outro formato não entra no caminho do endereço. */
+    override suspend fun removerParticipante(cicloId: Long, userId: String) {
+        require(ID_DE_CONTA_VALIDO.matches(userId)) { "Id de participante inválido" }
+        executar(montarPedido("/ciclos/$cicloId/participantes/$userId", "DELETE"))
+    }
 
     // endregion
 
@@ -906,6 +940,9 @@ class NetworkManager(
         private val METODOS_COM_CORPO = setOf("POST", "PUT", "PATCH")
         private const val MIME_JPEG = "image/jpeg"
         private const val MIME_PDF = "application/pdf"
+
+        /** O id de conta que pode ir no caminho do `DELETE .../participantes/{id}` (o UUID do servidor). */
+        private val ID_DE_CONTA_VALIDO = Regex("^[A-Za-z0-9-]{1,64}$")
 
         /**
          * O multipart da nota (`makeImageUploadRequest` do iOS): campo `imagem`,

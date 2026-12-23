@@ -36,7 +36,23 @@ class FakeListasAPI : ListasAPI {
         chamadasDias += Triple(cicloId, skip, limit)
         val n = chamadasDias.size
         duranteDias?.invoke(n)
+        erroEmTudoDaViagem?.let { throw it }
         if (n == erroNaChamadaDias) throw APIError.ServerError("leitura falhou", "req-$n", 500)
         return diasPorCiclo[cicloId]?.getOrElse(skip / limit) { emptyList() } ?: emptyList()
+    }
+
+    /** O que o `GET /ciclos/{id}` devolve; sem entrada, a viagem das páginas do resumo, ou 404 da API. */
+    var ciclosPorId: Map<Long, CicloResponse> = emptyMap()
+    val chamadasCiclo = mutableListOf<Long>()
+
+    /** Com valor, todo `getDias` e `getCiclo` lança este erro (a conta saiu da viagem: 404 da API). */
+    var erroEmTudoDaViagem: Exception? = null
+
+    override suspend fun getCiclo(cicloId: Long): CicloResponse {
+        chamadasCiclo += cicloId
+        erroEmTudoDaViagem?.let { throw it }
+        return ciclosPorId[cicloId]
+            ?: paginasDeResumo.flatten().firstOrNull { it.id == cicloId }
+            ?: throw APIError.ServerError("Ciclo não encontrado", "req-ciclo", 404)
     }
 }

@@ -55,8 +55,10 @@ import br.com.softspend.app.models.ResumoViagem
 import br.com.softspend.app.models.textoAlteracoesAguardando
 import br.com.softspend.app.scenes.ComoUsarAtalhoView
 import br.com.softspend.app.scenes.CompararViagensView
+import br.com.softspend.app.scenes.ConvidarView
 import br.com.softspend.app.scenes.DetalheGastoView
 import br.com.softspend.app.scenes.DetalheViagemView
+import br.com.softspend.app.scenes.EntrarComCodigoView
 import br.com.softspend.app.scenes.FecharViagemView
 import br.com.softspend.app.scenes.ImportarFaturaView
 import br.com.softspend.app.scenes.InicioView
@@ -83,8 +85,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import br.com.softspend.app.viewmodels.AbasViewModel
 import br.com.softspend.app.viewmodels.ComparacaoViagensViewModel
+import br.com.softspend.app.viewmodels.ConvidarViewModel
 import br.com.softspend.app.viewmodels.DetalheGastoViewModel
 import br.com.softspend.app.viewmodels.DetalheViagemViewModel
+import br.com.softspend.app.viewmodels.EntrarComCodigoViewModel
 import br.com.softspend.app.viewmodels.FecharViagemViewModel
 import br.com.softspend.app.viewmodels.ImportarFaturaViewModel
 import br.com.softspend.app.viewmodels.InicioViewModel
@@ -130,6 +134,10 @@ object Rotas {
 
     /** "Comparar viagens" (fase 11b), aberta pelo botão "Comparar" de Viagens. */
     const val COMPARAR_VIAGENS = "comparar_viagens"
+
+    // Viagem compartilhada: o dono convida; quem recebeu o código entra.
+    const val CONVIDAR = "convidar/{cicloId}"
+    const val ENTRAR_COM_CODIGO = "entrar_com_codigo"
 
     /** Grafos das abas (uma pilha por aba). */
     const val ABA_INICIO = "aba_inicio"
@@ -469,6 +477,29 @@ private fun NavGraphBuilder.telasCompartilhadas(
     composable(Rotas.COMPARAR_VIAGENS) {
         val vm: ComparacaoViagensViewModel = viewModel(factory = fabrica)
         LarguraDaTela { CompararViagensView(vm = vm, aoVoltar = voltar) }
+    }
+    // Viagem compartilhada: o código do convite só vive no ViewModel destas telas.
+    composable(
+        route = Rotas.CONVIDAR,
+        arguments = listOf(navArgument(ConvidarViewModel.ARG_CICLO_ID) { type = NavType.StringType }),
+    ) {
+        val vm: ConvidarViewModel = viewModel(factory = fabrica)
+        LarguraDaTela { ConvidarView(vm = vm, aoVoltar = voltar) }
+    }
+    composable(Rotas.ENTRAR_COM_CODIGO) {
+        val vm: EntrarComCodigoViewModel = viewModel(factory = fabrica)
+        LarguraDaTela {
+            EntrarComCodigoView(
+                vm = vm,
+                aoVoltar = voltar,
+                // Entrou: a viagem abre no lugar desta tela (voltar leva a Viagens).
+                aoEntrar = { id ->
+                    navAbas.navigate("viagem/$id") {
+                        popUpTo(Rotas.ENTRAR_COM_CODIGO) { inclusive = true }
+                    }
+                },
+            )
+        }
     }
 }
 
