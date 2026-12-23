@@ -3,6 +3,7 @@ package br.com.softspend.app.services
 import android.util.Log
 import androidx.room.withTransaction
 import br.com.softspend.app.models.CicloCreateRequest
+import br.com.softspend.app.models.CicloResponse
 import br.com.softspend.app.models.CicloSoftex
 import br.com.softspend.app.models.CicloUpdateRequest
 import br.com.softspend.app.models.DiaLoteRequest
@@ -576,12 +577,18 @@ class SyncEngine(
                     is Resultado.Ok -> {
                         if (!mesmoUsuario()) break
                         val resposta = resultado.valor
+                        // Deduplicado pelo `client_id`: um POST anterior chegou ao servidor
+                        // (a resposta se perdeu) e a viagem foi editada depois. O servidor
+                        // devolve a de antes e não aplica o pedido: o PUT da passada seguinte
+                        // leva os campos novos.
+                        val servidorTemOPedido = respostaBateComOPedido(resposta, pedido)
                         gravarCiclo(ciclo.id, "syncCiclos") { atual ->
                             // O `gastoTotal` local fica: o servidor ainda não tem os gastos
                             // desta viagem (só sobem com este `backendId`); copiar o 0 da
                             // resposta apagaria do total os gastos feitos sem internet.
                             val comId = atual.copy(backendId = resposta.id)
-                            comId.com(if (FotoCiclo(atual) == foto) EstadoSync.sucesso() else marcarMudou())
+                            val igual = servidorTemOPedido && FotoCiclo(atual) == foto
+                            comId.com(if (igual) EstadoSync.sucesso() else marcarMudou())
                         }
                         registrar("syncCiclos: POST ok, backendId=${resposta.id}")
                     }
@@ -1257,6 +1264,18 @@ class SyncEngine(
             periodo = ciclo.periodo,
             moeda = ciclo.moeda,
         )
+
+        /**
+         * A viagem que o `POST /ciclos` devolveu tem o que foi pedido? Não, quando
+         * o `client_id` deduplicou um POST anterior com outros campos. A moeda só
+         * conta quando o servidor a manda (servidor antigo não conhece o campo).
+         */
+        internal fun respostaBateComOPedido(resposta: CicloResponse, pedido: CicloCreateRequest): Boolean =
+            resposta.titulo == pedido.titulo &&
+                resposta.valorTotal.compareTo(pedido.valorTotal) == 0 &&
+                resposta.diaria.compareTo(pedido.diaria) == 0 &&
+                resposta.periodo == pedido.periodo &&
+                (resposta.moeda == null || resposta.moeda == pedido.moeda)
 
         /** O POST de criação do gasto no dia [diaBackendId], o mesmo no envio e na recuperação do id. */
         internal fun pedidoDeCriacao(gasto: GastosDia, diaBackendId: Long) = GastoCreateRequest(
