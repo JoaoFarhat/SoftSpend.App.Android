@@ -20,6 +20,7 @@ import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -117,6 +118,67 @@ class ErroEntradaAcessibilidadeTest {
         regra.runOnIdle { tentativa.intValue = 2 }
         regra.waitForIdle()
         assertEquals(listOf(erro, erro), anuncios)
+    }
+
+    @Test fun erroJaPresenteAoAbrirNaoAnunciaMasTentativaNovaSim() {
+        val erro = "Senha incorreta."
+        val anuncios = mutableListOf<String>()
+        val tentativa = mutableIntStateOf(1)
+
+        regra.setContent {
+            AnunciarErroDeEntrada(
+                texto = erro,
+                tentativa = tentativa.intValue,
+                anunciar = anuncios::add,
+            )
+        }
+        regra.waitForIdle()
+        assertTrue(anuncios.isEmpty())
+
+        regra.runOnIdle { tentativa.intValue = 2 }
+        regra.waitForIdle()
+        assertEquals(listOf(erro), anuncios)
+    }
+
+    @Test fun primeiroErroDepoisDeAbrirAnuncia() {
+        val erro = "Senha incorreta."
+        val anuncios = mutableListOf<String>()
+        val texto = mutableStateOf<String?>(null)
+        val tentativa = mutableIntStateOf(0)
+
+        regra.setContent {
+            AnunciarErroDeEntrada(
+                texto = texto.value,
+                tentativa = tentativa.intValue,
+                anunciar = anuncios::add,
+            )
+        }
+        regra.waitForIdle()
+        assertTrue(anuncios.isEmpty())
+
+        regra.runOnIdle {
+            texto.value = erro
+            tentativa.intValue = 1
+        }
+        regra.waitForIdle()
+        assertEquals(listOf(erro), anuncios)
+    }
+
+    @Test fun erroDoCadastroSomeAoSairDaTela() {
+        val auth = authRecusandoEntrada()
+        val mostrarCadastro = mutableStateOf(true)
+        desenhar {
+            if (mostrarCadastro.value) {
+                RegisterView(authService = auth, aoVoltar = {})
+            }
+        }
+
+        runBlocking { auth.register("Teste", "teste", "u1@x.com", "Senha#2026") }
+        conferirErroVisivelSemRegiaoAoVivo(erroCadastro)
+
+        regra.runOnIdle { mostrarCadastro.value = false }
+        regra.waitForIdle()
+        assertNull(auth.mensagemDeErro)
     }
 
     @Test fun erroDoLoginApareceSemRegiaoAoVivo() {
