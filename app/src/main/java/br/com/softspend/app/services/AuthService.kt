@@ -25,6 +25,7 @@ import java.io.File
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -606,7 +607,7 @@ class AuthService(
          */
         fun mensagemDeErroDeEntrada(erro: Throwable): String = when (erro) {
             is APIError -> erro.message
-            is UnknownHostException, is SocketException, is SocketTimeoutException -> SEM_CONEXAO
+            is UnknownHostException, is SocketException, is SocketTimeoutException, is SSLException -> SEM_CONEXAO
             else -> ERRO_INESPERADO
         }
 

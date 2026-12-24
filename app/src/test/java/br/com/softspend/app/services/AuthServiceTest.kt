@@ -18,6 +18,8 @@ import java.util.UUID
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLHandshakeException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -706,6 +708,8 @@ class AuthServiceTest {
         assertEquals(AuthService.SEM_CONEXAO, AuthService.mensagemDeErroDeEntrada(UnknownHostException()))
         assertEquals(AuthService.SEM_CONEXAO, AuthService.mensagemDeErroDeEntrada(SocketTimeoutException()))
         assertEquals(AuthService.SEM_CONEXAO, AuthService.mensagemDeErroDeEntrada(SocketException()))
+        assertEquals(AuthService.SEM_CONEXAO, AuthService.mensagemDeErroDeEntrada(SSLException("handshake")))
+        assertEquals(AuthService.SEM_CONEXAO, AuthService.mensagemDeErroDeEntrada(SSLHandshakeException("x")))
     }
 
     @Test fun apiErrorDevolveAMensagemDele() {
