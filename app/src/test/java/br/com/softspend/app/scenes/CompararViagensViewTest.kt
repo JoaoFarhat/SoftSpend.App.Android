@@ -2,16 +2,22 @@ package br.com.softspend.app.scenes
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import br.com.softspend.app.models.Categoria
@@ -28,13 +34,16 @@ import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * "Comparar viagens" (fase 11b, docs/telas-dividir-e-comparar.md §2.1–§2.4):
@@ -226,5 +235,46 @@ class CompararViagensViewTest {
         assertEquals(10, viagens.size)
         regra.onNodeWithTag(TAG_GRAFICO_COMPARACAO).assertExists()
         regra.onNode(hasContentDescription(viagens.last().descricaoAcessivel)).performScrollTo().assertIsDisplayed()
+    }
+
+    private fun layoutDeTexto(no: SemanticsNode): TextLayoutResult {
+        val layouts = mutableListOf<TextLayoutResult>()
+        no.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
+        return layouts.single()
+    }
+
+    /** Com a letra em 200%, o título usa até duas linhas e o total desce, alinhado à esquerda. */
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun fonte200TituloLongoApareceInteiroComTotalEmbaixo() {
+        val titulo = "São José dos Campos"
+        val total = "R$ 1.234,56"
+        repo.viagens.value = listOf(
+            viagem(
+                titulo = titulo,
+                ida = junho(10),
+                volta = junho(12),
+                gastos = listOf(Categoria.ALIMENTACAO to "1234.56"),
+            ),
+            viagem(titulo = "Recife, PE", ida = junho(1), volta = junho(2)),
+        )
+        desenhar(fontScale = 2f)
+        val saoJose = modelo().viagens.first { it.titulo == titulo }
+        val dentroDaLinha = hasAnyAncestor(hasContentDescription(saoJose.descricaoAcessivel))
+        regra.onNode(hasContentDescription(saoJose.descricaoAcessivel)).performScrollTo().assertIsDisplayed()
+
+        val tituloNaLinha = regra.onNode(hasText(titulo) and dentroDaLinha, useUnmergedTree = true)
+            .assertIsDisplayed()
+        val totalNaLinha = regra.onNode(hasText(total) and dentroDaLinha, useUnmergedTree = true)
+            .assertIsDisplayed()
+
+        val layout = layoutDeTexto(tituloNaLinha.fetchSemanticsNode())
+        assertFalse("título cortado na fonte 200%", layout.multiParagraph.didExceedMaxLines)
+        val caixaTitulo = tituloNaLinha.fetchSemanticsNode().boundsInRoot
+        val caixaTotal = totalNaLinha.fetchSemanticsNode().boundsInRoot
+        assertTrue("o total não está embaixo do título", caixaTotal.top >= caixaTitulo.bottom - 0.5f)
+        assertTrue(
+            "o total não está alinhado à esquerda do título",
+            abs(caixaTotal.left - caixaTitulo.left) <= 1f,
+        )
     }
 }
