@@ -96,8 +96,9 @@ data class EstadoConvidar(
 }
 
 /**
- * "Convidar", aberto pelo dono no Detalhe da viagem: ao abrir gera um código
- * (`POST /ciclos/{id}/convites`) e o mostra; "Gerar novo código" cancela o
+ * "Convidar", aberto pelo dono no Detalhe da viagem: lê o id da viagem no
+ * servidor e espera o "Gerar código" da pessoa (`POST /ciclos/{id}/convites`),
+ * porque gerar cancela o código anterior. "Gerar novo código" cancela o
  * anterior no servidor; "Cancelar convite" apaga os códigos em aberto e volta.
  */
 class ConvidarViewModel(
@@ -138,11 +139,11 @@ class ConvidarViewModel(
                 return@launch
             }
             backendId = viagem.backendId
-            pedirCodigo(viagem.backendId)
+            _estado.update { it.copy(gerando = false) }
         }
     }
 
-    /** "Gerar código" (depois de uma falha) ou "Gerar novo código" (cancela o anterior no servidor). */
+    /** "Gerar código" da abertura ou "Gerar novo código" (cancela o anterior no servidor). */
     fun gerar() {
         val id = backendId ?: return
         if (_estado.value.ocupado) return

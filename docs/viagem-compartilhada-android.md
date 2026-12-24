@@ -90,10 +90,11 @@ O Detalhe da viagem relê ao abrir e a cada volta do app ao primeiro plano (`Pri
 
 - **Convidar** (`scenes/ConvidarView.kt`, `ConvidarViewModel`, rota `convidar/{cicloId}`): botão "Convidar" na
   barra do Detalhe da viagem, só com `papel == dono` e a viagem já no servidor (`backendId`; o convite é gerado pelo
-  id de lá). Ao abrir, gera o código e o mostra grande, com "Copiar" (marcado como sensível na área de
-  transferência), "Compartilhar" (`Intent.ACTION_SEND`: "Entre na minha viagem no SoftSpend com o código CODIGO.
-  Vale por 7 dias."), "Gerar novo código" (com o aviso "Gerar um novo código cancela o anterior.") e "Cancelar
-  convite" (apaga os códigos em aberto e volta).
+  id de lá). Ao abrir não gera código sozinho: mostra o aviso "Gerar um novo código cancela o anterior." e o
+  botão "Gerar código", porque gerar cancela o código anterior ainda não usado. Com o código na tela: grande,
+  com "Copiar" (marcado como sensível na área de transferência), "Compartilhar" (`Intent.ACTION_SEND`: "Entre
+  na minha viagem no SoftSpend com o código CODIGO. Vale por 7 dias."), "Gerar novo código" (com o mesmo aviso)
+  e "Cancelar convite" (apaga os códigos em aberto e volta).
 - O código só vive no `StateFlow` do ViewModel: nada no Room, `SharedPreferences`, `SavedStateHandle` ou log
   (`toString` do estado mascarado). Fechou a tela, sumiu; para mostrar de novo, gera outro.
 - **Entrar com código** (`scenes/EntrarComCodigoView.kt`, `EntrarComCodigoViewModel`, rota `entrar_com_codigo`):
