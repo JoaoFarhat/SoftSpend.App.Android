@@ -181,9 +181,9 @@ class ComparacaoViagensTest {
         assertEquals("Válida", lista.first().titulo)
     }
 
-    /** Viagem de convidado entra na comparação e os gastos valem independentemente de quem lançou. */
-    @Test fun viagemDeConvidadoSomaGastosDeOutrasContas() = runTest {
-        val c = ciclo(
+    /** Viagem de convidado não entra na comparação, mesmo com gastos de outras contas. */
+    @Test fun viagemDeConvidadoFicaForaDaComparacaoMesmoComGastosDeOutrasContas() = runTest {
+        val convidada = ciclo(
             titulo = "Convidada",
             de = 1,
             ate = 4,
@@ -194,24 +194,24 @@ class ComparacaoViagensTest {
                 MembroDaViagem("conv-2", "caio", PapelNaViagem.CONVIDADO),
             ),
         )
-        gasto("100", em = dia(c, 1), categoria = Categoria.ALIMENTACAO, lancadoPor = "dono-1")
-        gasto("50", em = dia(c, 2), categoria = Categoria.TRANSPORTE, lancadoPor = "conv-2")
+        gasto("100", em = dia(convidada, 1), categoria = Categoria.ALIMENTACAO, lancadoPor = "dono-1")
+        gasto("50", em = dia(convidada, 2), categoria = Categoria.TRANSPORTE, lancadoPor = "conv-2")
+        val propria = viagemComTotal("300", fimDia = 7, dias = 3, titulo = "Própria")
 
         val viagens = repositorio().observarViagens().first()
-        val lida = viagens.single()
+        val lida = viagens.single { it.id == convidada.id }
         assertEquals(PapelNaViagem.CONVIDADO, lida.papel)
         assertEquals(
             setOf("dono-1", "conv-2"),
             lida.dias.flatMap { it.gastos }.mapNotNull { it.lancadoPor }.toSet(),
         )
 
-        val v = ComparacaoViagens.comparar(viagens, d("20/07")).single()
-        assertEquals(c.id, v.cicloId)
-        assertEquals(4, v.dias)
-        assertValor("150", v.gastoTotal)
-        assertValor("37.50", v.mediaPorDia)
-        assertValor("100", v.porCategoria[Categoria.ALIMENTACAO])
-        assertValor("50", v.porCategoria[Categoria.TRANSPORTE])
+        val lista = ComparacaoViagens.comparar(viagens, d("20/07"))
+        assertEquals(listOf(propria.id), lista.map { it.cicloId })
+        val v = lista.single()
+        assertEquals(3, v.dias)
+        assertValor("300", v.gastoTotal)
+        assertValor("100", v.mediaPorDia)
     }
 
     @Test fun ordemDoFimMaisRecenteParaAMaisAntiga() = runTest {

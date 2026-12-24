@@ -2,6 +2,7 @@ package br.com.softspend.app.services
 
 import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.EstadoViagem
+import br.com.softspend.app.models.PapelNaViagem
 import br.com.softspend.app.models.ResumoViagem
 import br.com.softspend.app.models.ValoresViagem
 import br.com.softspend.app.models.Viagem
@@ -17,8 +18,9 @@ private val CINCO = BigDecimal("5")
 /**
  * Base da tela "Comparar viagens" e da sugestão de valor por dia da próxima
  * viagem (`Services/ComparacaoViagens.swift` do iOS): resume as viagens já
- * encerradas montando um [ResumoViagem] de cada uma — só cálculo sobre os
- * dados que já estão no aparelho, sem servidor.
+ * encerradas da própria pessoa montando um [ResumoViagem] de cada uma — só
+ * cálculo sobre os dados que já estão no aparelho, sem servidor. A viagem de
+ * convidado fica de fora: os gastos são do grupo, não a média dela.
  *
  * Diferença com o iOS: lá o filtro `deletadoEm == nil` está na função; aqui a
  * lista já chega só com o que está vivo (`RepositorioViagens.observarViagens`,
@@ -46,16 +48,16 @@ object ComparacaoViagens {
     )
 
     /**
-     * Viagens encerradas para comparar: com estado [EstadoViagem.Encerrada] no
-     * [ResumoViagem] e com ao menos um gasto vivo. Ordenadas da que terminou
-     * por último para a mais antiga; no empate, pelo `cicloId` em minúsculas
-     * crescente. No máximo 10.
+     * Viagens encerradas para comparar: da própria pessoa (a de convidado fica
+     * de fora), com estado [EstadoViagem.Encerrada] no [ResumoViagem] e com ao
+     * menos um gasto vivo. Ordenadas da que terminou por último para a mais
+     * antiga; no empate, pelo `cicloId` em minúsculas crescente. No máximo 10.
      */
     fun comparar(
         viagens: List<Viagem>,
         hoje: LocalDate,
     ): List<ViagemComparada> {
-        val lista = viagens.mapNotNull { viagem ->
+        val lista = viagens.filterNot { it.papel == PapelNaViagem.CONVIDADO }.mapNotNull { viagem ->
             val resumo = ResumoViagem(viagem, hoje)
             if (resumo.estado != EstadoViagem.Encerrada) return@mapNotNull null
             val fim = resumo.dias.lastOrNull()?.data ?: return@mapNotNull null
@@ -120,9 +122,11 @@ object ComparacaoViagens {
      * Viagem encerrada cuja soma dos gastos vivos no aparelho não bate com o
      * `gasto_total` gravado ([Viagem.gastoTotal]) fica fora da comparação: a
      * leitura local está incompleta e a média calculada com ela não é a da
-     * viagem. A soma é a do [ResumoViagem] — gastos vivos de dias vivos. Gasto
-     * local ainda não enviado já entrou no `gasto_total`, então não vira
-     * divergência. Comparação por `compareTo` (100 e 100.00 batem).
+     * viagem. A viagem de convidado também fica de fora, pelo filtro do
+     * [comparar]; esta função só mede se a leitura local está completa. A soma
+     * é a do [ResumoViagem] — gastos vivos de dias vivos. Gasto local ainda
+     * não enviado já entrou no `gasto_total`, então não vira divergência.
+     * Comparação por `compareTo` (100 e 100.00 batem).
      */
     fun viagemIncompletaParaComparacao(viagem: Viagem, hoje: LocalDate): Boolean {
         val resumo = ResumoViagem(viagem, hoje)
