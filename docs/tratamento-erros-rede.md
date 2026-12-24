@@ -34,7 +34,8 @@ O 401 que sobrar depois da renovação **não** entra na fila de reenvio: é ses
 
 - Sucesso zera `tentativas` e `proximaTentativaEm`.
 - O sorteio vem de uma fonte injetada no `SyncEngine` (`sorteio`, padrão `Random.Default.nextDouble(0.0, 0.2)`), para o
-  teste ser exato. Não há limite de tentativas: um item que sempre falha tenta de hora em hora para sempre.
+  teste ser exato. Não há limite de tentativas para a falha comum: um item que sempre falha tenta de hora em hora para sempre. A única
+  exceção é o erro de conteúdo de um gasto (400, 409, 413, 422), que para na 3ª falha (P4, §6).
 - O "agora" vem do `Clock` injetado (os testes não esperam de verdade).
 - Backoff é **por item**, não da fila: um gasto em espera não segura os outros.
 
@@ -55,7 +56,7 @@ caso "mudou durante o envio" volta o item a pendente com `tentativas = 0` (`docs
 |---|---|---|---|
 | Sem rede, timeout, conexão caída (`IOException`) | não chegou ao servidor | falha comum: backoff (§2) e conta no freio de servidor fora abaixo. Sem conexão, o `SyncManager` nem chama a API | sim |
 | 2xx | ok | sucesso; relê o item e confere a foto (`docs/sync-android.md` §4.2) | zera |
-| 400, 409, 413, 422 | o servidor recusou o **conteúdo** | hoje: falha comum com backoff, para sempre (lacuna, §6 P4) | sim |
+| 400, 409, 413, 422 | o servidor recusou o **conteúdo** | gasto: falha com backoff nas 2 primeiras e **para** na 3ª (P4, §6); viagem e dia: falha comum, como hoje | sim |
 | 401 | sessão vencida | renovação da §1; não é falha do item | não |
 | 403 `subscription_required` (só no POST de viagem) | sem assinatura | espera na fila, **sem** backoff e sem falha; sobe quando a compra chegar (`forcar`) | não |
 | 403 outro | recusado | falha comum | sim |
@@ -82,7 +83,7 @@ Regras que valem sempre:
 
 ## 5. Lacunas conhecidas (o código de hoje)
 
-1. **Erro de conteúdo repete para sempre** (400, 409, 413, 422): a cada hora o app manda de novo um pedido que o servidor
+1. **Erro de conteúdo repete para sempre** (400, 409, 413, 422; decidido em 24/12, vira a P4 do §6): a cada hora o app manda de novo um pedido que o servidor
    vai recusar do mesmo jeito, e o usuário nunca é avisado de que aquele gasto não vai subir.
 2. **`Retry-After` ignorado**: o 429 espera sempre 60 s e o 503 segue o backoff próprio. Não é lacuna de verdade: o
    servidor de hoje não manda o cabeçalho (ver P2).
@@ -107,12 +108,28 @@ com o teto de 3600 s depois do sorteio (§2), e o freio é o do §4. As demais:
       cabeçalho fica como hoje. O `SyncEngine` só repassa `erro.retryAfterSeg`.
     - iOS: o mesmo (`APIError.serverError` ganha o campo no `NetworkManager.swift`, e o cálculo da espera do sync).
     - Sem mudar o contrato: o cliente só lê um cabeçalho que o servidor já pode mandar.
-- **P4 — erro de conteúdo para e pede ajuda (decisão de produto, depende do usuário):** 400, 409, 413 e 422 viram falha
-  que **para** depois de 3 tentativas: o item fica `failed` sem `proximaTentativaEm`, e a tela mostra "Não foi possível
-  enviar este gasto" com as ações **Tentar de novo** (zera `tentativas`) e **Apagar** (só o item). Enquanto isso não for
-  decidido, vale o comportamento de hoje (repete de hora em hora).
+- **P4 — erro de conteúdo para e pede ajuda (DECIDIDO em 24/12: sim, nos dois apps).** O desenho:
+  - **Quem para:** só o **gasto** (POST e PUT do gasto e o envio do comprovante dele). Viagem e dia seguem como hoje
+    (falha comum); o usuário não pediu mais que isso.
+  - **Quando:** erro `400`, `409`, `413` ou `422` do servidor (`APIError.ServerError`). Na falha nº 3 do mesmo gasto o
+    item fica `failed`, `tentativas = 3`, `proximaTentativaEm = null` e `syncError = ERRO_PAROU_DE_ENVIAR`
+    ("Não foi possível enviar este gasto"). As falhas 1 e 2 são falha comum (backoff do §2). Rede, 5xx, 403, 404, 429
+    e `daily_ai_limit` **nunca** param o gasto, mesmo na 10ª.
+  - **Sem coluna nova:** o marcador é o `syncError` (como `ERRO_GASTO_NAO_ENCONTRADO`), então não há migração do banco.
+    `EstadoSync.parou` = `failed` com esse `syncError`. Como `proximaTentativaEm = null` quer dizer "tentar já", o motor
+    **filtra os gastos parados** em `syncGastos`, `syncComprovantes` e nas exclusões, inclusive com `forcar = true`
+    (abrir o app, rede voltar e compra não os reativam).
+  - **Tentar de novo** (`RepositorioViagens.tentarDeNovoGasto`): `pending`, sem erro, `tentativas = 0`, sem prazo, e
+    pede `sync(forcar = true)`. **Apagar** usa o `apagarGasto` de hoje (com o diálogo de confirmação da tela): sem
+    `backendId` sai do banco e desconta do total; com `backendId` marca a exclusão (`pending`, `tentativas = 0`) e o
+    DELETE sobe. **Editar** um gasto parado também zera `tentativas` e o prazo (o conteúdo mudou, vale tentar).
+  - **Tela:** `EstadoEnvio.ParouDeEnviar` (símbolo de alerta, rótulo "Não foi possível enviar este gasto", sem
+    detalhe) no detalhe do gasto (`scenes/DetalheGastoView.kt`, linha "Envio"), com os botões "Tentar de novo" e
+    "Apagar". Nenhuma outra frase nova; a lista usa o mesmo símbolo (`IconeEstadoEnvio`).
+  - **Gastos que já tinham 3 ou mais falhas antes da versão:** no próximo erro de conteúdo param na hora (a conta é
+    `tentativas >= 3`). Aceito.
 
-Ordem sugerida: P4 depois da resposta do usuário (P1 e P3 já feitas; P2 fora).
+Ordem: P1 e P3 já feitas; P4 decidida (tarefa [Devin] na nota do projeto); P2 fora.
 
 ## 7. Casos de teste (iguais nos dois apps, com `FakeSyncApi` e `Clock` falso)
 
@@ -130,7 +147,17 @@ Ordem sugerida: P4 depois da resposta do usuário (P1 e P3 já feitas; P2 fora).
 12. Troca de conta no meio da falha: nada é gravado para o usuário novo; o 404 da troca não descarta.
 13. (P1) com sorteio fixo em 0 e em 0,2, a espera fica em `base` e `base × 1,2`, nunca acima de 3600 s.
 14. (P3) 3 falhas de rede seguidas de itens diferentes interrompem a rodada; o 4º item não recebe chamada nem `tentativas`.
-(P4 ganha os seus casos quando virar tarefa; P2 está fora.)
+15. (P4) 422 no POST do gasto: falhas 1 e 2 são `failed` com backoff; a 3ª deixa `failed`, `syncError = ERRO_PAROU_DE_ENVIAR`,
+    `tentativas = 3`, `proximaTentativaEm = null`. Igual para 400, 409, 413 e para o `PUT`; 413 no comprovante para o gasto.
+16. (P4) 500, 503, `IOException`, 403, 404 sem `request_id` e 429 `daily_ai_limit` repetidos 10 vezes nunca param o gasto.
+17. (P4) Gasto parado: `sync(forcar = false)` e `sync(forcar = true)` não chamam a API para ele; os outros gastos da fila sobem.
+18. (P4) Tentar de novo: `pending`, `tentativas = 0`, sem erro e sem prazo; o `sync(forcar = true)` chama a API e, com sucesso, vira `synced`.
+19. (P4) Editar um gasto parado: `pending` com `tentativas = 0`, sobe na rodada seguinte.
+20. (P4) Apagar um gasto parado: sem `backendId` sai do banco e do total sem chamada; com `backendId` o `DELETE` sobe.
+21. (P4) Falha, falha, sucesso, falha, falha: não para (o sucesso zera `tentativas`).
+22. (P4) Troca de conta durante a 3ª falha: nada é gravado para o usuário novo.
+23. (P4, tela, Robolectric) O detalhe do gasto parado mostra "Não foi possível enviar este gasto" e os dois botões, inteiros com `fontScale = 2f`; cada botão chama a ação certa; "Apagar" pede a confirmação de hoje.
+(P2 está fora.)
 
 ## 8. Para o Android (a próxima rodada de sync offline)
 
