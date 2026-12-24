@@ -148,6 +148,19 @@ class ConviteViewModelTest {
     private fun convidar(cicloId: UUID, salvo: SavedStateHandle = salvoDe(cicloId)) =
         ConvidarViewModel(repo, convites, salvo, acesso)
 
+    private fun abrirConvidar(cicloId: UUID, salvo: SavedStateHandle = salvoDe(cicloId)): ConvidarViewModel {
+        val vm = convidar(cicloId, salvo)
+        esperar(vm.estado) { !it.gerando }
+        return vm
+    }
+
+    private fun abrirComCodigo(cicloId: UUID): ConvidarViewModel {
+        val vm = abrirConvidar(cicloId)
+        vm.gerar()
+        esperar(vm.estado) { it.codigo != null }
+        return vm
+    }
+
     private fun salvoDe(cicloId: UUID) = SavedStateHandle(mapOf(ConvidarViewModel.ARG_CICLO_ID to cicloId.toString()))
 
     /** Todo texto de todas as tabelas do banco, linha por linha. */
@@ -182,10 +195,27 @@ class ConviteViewModelTest {
 
     // region Convidar (o dono)
 
-    @Test fun abrirGeraOCodigoESoGuardaNaMemoria() {
+    @Test fun abrirNaoGeraCodigoAteAPessoaPedir() {
+        val vm = convidar(viagemNoAparelho())
+
+        val aberto = esperar(vm.estado) { !it.gerando }
+        assertNull(aberto.codigo)
+        assertFalse(aberto.gerando)
+        assertTrue(api.chamadas.isEmpty())
+
+        vm.gerar()
+
+        val estado = esperar(vm.estado) { it.codigo != null }
+        assertEquals("ABCD2345", estado.codigo)
+        assertEquals(listOf("GERAR 10"), api.chamadas)
+    }
+
+    @Test fun codigoGeradoSoGuardaNaMemoria() {
         val cicloId = viagemNoAparelho()
         val salvo = salvoDe(cicloId)
-        val vm = convidar(cicloId, salvo)
+        val vm = abrirConvidar(cicloId, salvo)
+
+        vm.gerar()
 
         val estado = esperar(vm.estado) { it.codigo != null }
         assertEquals("ABCD2345", estado.codigo)
@@ -205,8 +235,8 @@ class ConviteViewModelTest {
     }
 
     @Test fun gerarNovoCodigoTrocaOCodigoNaTela() {
-        val vm = convidar(viagemNoAparelho())
-        esperar(vm.estado) { it.codigo == "ABCD2345" }
+        val vm = abrirComCodigo(viagemNoAparelho())
+        assertEquals("ABCD2345", vm.estado.value.codigo)
 
         vm.gerar()
 
@@ -216,8 +246,7 @@ class ConviteViewModelTest {
     }
 
     @Test fun cancelarConviteApagaOCodigoEVolta() {
-        val vm = convidar(viagemNoAparelho())
-        esperar(vm.estado) { it.codigo != null }
+        val vm = abrirComCodigo(viagemNoAparelho())
 
         vm.cancelar()
 
@@ -228,8 +257,7 @@ class ConviteViewModelTest {
     }
 
     @Test fun cancelarSemInternetMantemOCodigoEAvisa() {
-        val vm = convidar(viagemNoAparelho())
-        esperar(vm.estado) { it.codigo != null }
+        val vm = abrirComCodigo(viagemNoAparelho())
         api.falhas[Rota.CANCELAR] = UnknownHostException("sem rede")
 
         vm.cancelar()
@@ -243,7 +271,9 @@ class ConviteViewModelTest {
 
     @Test fun gerarSemAssinaturaAbreOFluxoDeAssinatura() {
         api.falhas[Rota.GERAR] = FakeViagemCompartilhadaAPI.semAssinatura()
-        val vm = convidar(viagemNoAparelho())
+        val vm = abrirConvidar(viagemNoAparelho())
+
+        vm.gerar()
 
         val estado = esperar(vm.estado) { it.pedirAssinatura }
         assertEquals(1, acesso.aberturas.size)
@@ -256,7 +286,9 @@ class ConviteViewModelTest {
 
     @Test fun gerarSemInternetMostraAFraseSemFila() {
         api.falhas[Rota.GERAR] = UnknownHostException("sem rede")
-        val vm = convidar(viagemNoAparelho())
+        val vm = abrirConvidar(viagemNoAparelho())
+
+        vm.gerar()
 
         val estado = esperar(vm.estado) { it.erro != null }
         assertEquals("Sem conexão. Tente de novo quando voltar.", estado.erro?.mensagem)
@@ -274,6 +306,24 @@ class ConviteViewModelTest {
         val vm = convidar(viagemNoAparelho(papel = PapelNaViagem.CONVIDADO))
 
         val estado = esperar(vm.estado) { it.concluido }
+        assertNull(estado.codigo)
+        assertTrue(api.chamadas.isEmpty())
+    }
+
+    @Test fun viagemNaoSincronizadaNaoChamaServidor() {
+        runBlocking {
+            repo.criarViagem(
+                destino = "Lisboa",
+                ida = LocalDate.of(2026, 9, 1),
+                volta = LocalDate.of(2026, 9, 3),
+                total = BigDecimal("300"),
+            )
+        }
+        val cicloId = runBlocking { repo.observarViagens().first() }.single().id
+        val vm = convidar(cicloId)
+
+        val estado = esperar(vm.estado) { it.erro != null }
+        assertEquals(FecharViagemViewModel.CICLO_NAO_SINCRONIZADO, estado.erro?.mensagem)
         assertNull(estado.codigo)
         assertTrue(api.chamadas.isEmpty())
     }

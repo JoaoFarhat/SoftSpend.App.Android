@@ -52,9 +52,10 @@ import br.com.softspend.app.viewmodels.FrasesDoConvite
 import kotlinx.coroutines.delay
 
 /**
- * "Convidar" (viagem compartilhada, só o dono): o código grande, "Copiar",
- * "Compartilhar", "Gerar novo código" (com o aviso de que cancela o anterior)
- * e "Cancelar convite". O código só existe nesta tela.
+ * "Convidar" (viagem compartilhada, só o dono): abre com o aviso de que gerar
+ * cancela o código anterior e o botão "Gerar código". Com código na tela: o
+ * código grande, "Copiar", "Compartilhar", "Gerar novo código" e "Cancelar
+ * convite". O código só existe nesta tela.
  */
 @Composable
 fun ConvidarView(vm: ConvidarViewModel, aoVoltar: () -> Unit) {
@@ -141,7 +142,15 @@ fun ConvidarView(vm: ConvidarViewModel, aoVoltar: () -> Unit) {
                             modifier = Modifier.semantics { contentDescription = "Gerando o código" },
                         )
                     }
-                    else -> BotaoPrincipal("Gerar código", onClick = { vm.gerar() }, enabled = !estado.ocupado)
+                    else -> {
+                        Text(
+                            FrasesDoConvite.AVISO_GERAR_NOVO,
+                            fontSize = 13.sp,
+                            color = coresTema.textoFraco,
+                            textAlign = TextAlign.Center,
+                        )
+                        BotaoPrincipal("Gerar código", onClick = { vm.gerar() }, enabled = !estado.ocupado)
+                    }
                 }
             }
         }
