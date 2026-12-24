@@ -2,6 +2,8 @@ package br.com.softspend.app.services
 
 import android.database.sqlite.SQLiteDatabaseCorruptException
 import android.database.sqlite.SQLiteFullException
+import br.com.softspend.app.models.MembroDaViagem
+import br.com.softspend.app.models.PapelNaViagem
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.network.CofreDeTokensFalso
 import br.com.softspend.app.network.FakeRedefinicaoSenhaAPI
@@ -278,6 +280,45 @@ class LembreteFimDoDiaAppTest {
         assertFalse(notificou)
         assertTrue(b.agendador.bandeja.none { it.first == NotificacoesDoAparelho.CANAL_LEMBRETE })
         assertEquals(em(22, 20) to idDe(viagem, 22), b.agendador.alarme)
+    }
+
+    /** Na viagem de convidado, gasto de qualquer pessoa no dia lido do banco cala o lembrete. */
+    @Test fun disparoEmViagemDeConvidadoComGastoDeOutraContaNaoNotifica() = runBlocking {
+        val b = Bancada()
+        val convidada = viagem.copy(
+            papel = PapelNaViagem.CONVIDADO,
+            membros = listOf(
+                MembroDaViagem("dono-1", "ana", PapelNaViagem.DONO),
+                MembroDaViagem("u1", "bia", PapelNaViagem.CONVIDADO),
+            ),
+        )
+        b.viagens = listOf(convidada)
+        b.replanejar()
+        assertEquals(em(21, 20) to idDe(convidada, 21), b.agendador.alarme)
+
+        // O gasto de outra conta chega ao banco depois do agendamento (pela sincronização).
+        val comGastoDeOutraConta = convidada.copy(
+            dias = convidada.dias.map { dia ->
+                if (dia.data == d(21)) {
+                    dia.copy(gastos = listOf(gastoDeTeste(diaId = dia.id).copy(lancadoPor = "dono-1")))
+                } else {
+                    dia
+                }
+            },
+        )
+        assertEquals(PapelNaViagem.CONVIDADO, comGastoDeOutraConta.papel)
+        assertEquals(
+            setOf("dono-1"),
+            comGastoDeOutraConta.dias.flatMap { it.gastos }.mapNotNull { it.lancadoPor }.toSet(),
+        )
+        b.viagens = listOf(comGastoDeOutraConta)
+
+        val notificou = b.lembrete.aoDisparar(idDe(convidada, 21), em(21, 20, 30))
+
+        assertFalse(notificou)
+        assertTrue(b.agendador.bandeja.none { it.first == NotificacoesDoAparelho.CANAL_LEMBRETE })
+        assertEquals(em(22, 20) to idDe(convidada, 22), b.agendador.alarme)
+        assertEquals(listOf(d(21)), b.leituras)
     }
 
     @Test fun disparoDepoisDaMeiaNoiteNaoNotificaODiaAnterior() = runBlocking {
