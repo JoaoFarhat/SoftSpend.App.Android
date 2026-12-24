@@ -42,6 +42,9 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal fun podeVarrerNotas(userId: String?, soEmMemoria: Boolean, emQuarentena: Boolean): Boolean =
+    !userId.isNullOrEmpty() && !soEmMemoria && !emQuarentena
+
 /**
  * O `SoftexVamoApp` do iOS: o grafo de serviços do app. O `AuthService` (que
  * monta `NetworkManager` + cofre Keystore + usuário salvo) é criado preguiçoso
@@ -274,8 +277,8 @@ class SoftSpendApp : Application() {
      * com banco em quarentena (as linhas antigas estão no backup).
      */
     private suspend fun varrerNotasOrfas(banco: SoftSpendDatabase) {
-        val userId = authService.usuarioAtual?.id?.takeIf { it.isNotEmpty() } ?: return
-        if (container.bancoSoEmMemoria || container.bancoEmQuarentena) return
+        val userId = authService.usuarioAtual?.id.orEmpty()
+        if (!podeVarrerNotas(userId, container.bancoSoEmMemoria, container.bancoEmQuarentena)) return
         try {
             val vivos = banco.gastoDao().listarPonteirosDeComprovante(userId)
             withContext(Dispatchers.IO) { notas.varrerOrfaos(userId, vivos, Instant.now()) }
