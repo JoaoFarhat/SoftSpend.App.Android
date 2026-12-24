@@ -29,6 +29,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -92,11 +93,7 @@ class PainelHojeAtualizadorTest {
             viagensDoPainel = { _ -> repo.observarViagensDoPainel(hoje).onEach { emissoes.incrementAndGet() } },
             hoje = hoje,
             arquivo = arquivo,
-            avisador = object : AvisadorDoWidget {
-                override suspend fun avisar() {
-                    avisos.incrementAndGet()
-                }
-            },
+            avisador = avisadorContando(),
             usuarioAtual = { usuario.value },
             espera = ESPERA,
             registrar = {},
@@ -108,6 +105,9 @@ class PainelHojeAtualizadorTest {
         viagensDoPainel: (String) -> Flow<ViagensDoPainel>,
         falhasDoEscopo: MutableList<Throwable>,
         registrar: (String) -> Unit = {},
+        avisador: AvisadorDoWidget = AvisadorDoWidget.Nenhum,
+        soEmMemoria: () -> Boolean = { false },
+        aoLer: (userId: String?, viagem: Viagem?) -> Unit = { _, _ -> },
     ): CoroutineScope {
         val escopoVirtual = CoroutineScope(
             SupervisorJob() + StandardTestDispatcher(scheduler) +
@@ -118,12 +118,14 @@ class PainelHojeAtualizadorTest {
             viagensDoPainel = viagensDoPainel,
             hoje = hoje,
             arquivo = arquivo,
-            avisador = AvisadorDoWidget.Nenhum,
+            avisador = avisador,
             usuarioAtual = { usuario.value },
             espera = ESPERA_VIRTUAL,
             io = StandardTestDispatcher(scheduler),
             agoraMs = { scheduler.currentTime },
             registrar = registrar,
+            soEmMemoria = soEmMemoria,
+            aoLer = aoLer,
         ).iniciar(escopoVirtual)
         return escopoVirtual
     }
@@ -158,6 +160,26 @@ class PainelHojeAtualizadorTest {
     }
 
     private fun lido(): PainelHoje? = PainelHoje.ler(arquivo)
+
+    private fun gravarResumoExistente(): PainelHoje {
+        val painel = PainelHojeApp.montar(
+            viagemDeTeste(
+                titulo = "Cuiabá, MT",
+                ida = LocalDate.of(2026, 7, 10),
+                volta = LocalDate.of(2026, 7, 12),
+            ),
+            userId = "u1",
+            hoje = hoje.value,
+        )!!
+        check(PainelHoje.gravar(painel, arquivo))
+        return painel
+    }
+
+    private fun avisadorContando(): AvisadorDoWidget = object : AvisadorDoWidget {
+        override suspend fun avisar() {
+            avisos.incrementAndGet()
+        }
+    }
 
     private fun gastoDoDia11(): BigDecimal? = lido()?.dias?.firstOrNull { it.data == LocalDate.of(2026, 7, 11) }?.gasto
 
@@ -398,6 +420,76 @@ class PainelHojeAtualizadorTest {
             runCurrent()
             assertFalse(arquivo.exists())
             assertEquals(1, tentativas)
+            assertTrue(falhasDoEscopo.isEmpty())
+        } finally {
+            escopoVirtual.cancel()
+        }
+    }
+
+    @Test fun bancoSoEmMemoriaNaoApagaResumoNemAvisaWidget() = runTest {
+        gravarResumoExistente()
+        val bytesAntes = arquivo.readBytes()
+        val falhasDoEscopo = mutableListOf<Throwable>()
+        val leituras = mutableListOf<Pair<String?, Viagem?>>()
+        val escopoVirtual = iniciarNoTempoVirtual(
+            scheduler = testScheduler,
+            viagensDoPainel = { flowOf(ViagensDoPainel(null, null)) },
+            falhasDoEscopo = falhasDoEscopo,
+            avisador = avisadorContando(),
+            soEmMemoria = { true },
+            aoLer = { userId, viagem -> leituras.add(userId to viagem) },
+        )
+        try {
+            runCurrent()
+            testScheduler.advanceTimeBy(ESPERA_VIRTUAL)
+            runCurrent()
+
+            assertTrue(bytesAntes.contentEquals(arquivo.readBytes()))
+            assertEquals(0, avisos.get())
+            assertEquals(listOf<Pair<String?, Viagem?>>("u1" to null), leituras)
+            assertTrue(falhasDoEscopo.isEmpty())
+        } finally {
+            escopoVirtual.cancel()
+        }
+    }
+
+    @Test fun semUsuarioApagaResumoMesmoComBancoSoEmMemoria() = runTest {
+        gravarResumoExistente()
+        usuario.value = null
+        val falhasDoEscopo = mutableListOf<Throwable>()
+        val escopoVirtual = iniciarNoTempoVirtual(
+            scheduler = testScheduler,
+            viagensDoPainel = { flowOf(ViagensDoPainel(null, null)) },
+            falhasDoEscopo = falhasDoEscopo,
+            soEmMemoria = { true },
+        )
+        try {
+            runCurrent()
+
+            assertFalse(arquivo.exists())
+            assertTrue(falhasDoEscopo.isEmpty())
+        } finally {
+            escopoVirtual.cancel()
+        }
+    }
+
+    @Test fun bancoNoDiscoLeituraSemViagemApagaResumoEAvisaWidget() = runTest {
+        gravarResumoExistente()
+        val falhasDoEscopo = mutableListOf<Throwable>()
+        val escopoVirtual = iniciarNoTempoVirtual(
+            scheduler = testScheduler,
+            viagensDoPainel = { flowOf(ViagensDoPainel(null, null)) },
+            falhasDoEscopo = falhasDoEscopo,
+            avisador = avisadorContando(),
+            soEmMemoria = { false },
+        )
+        try {
+            runCurrent()
+            testScheduler.advanceTimeBy(ESPERA_VIRTUAL)
+            runCurrent()
+
+            assertFalse(arquivo.exists())
+            assertEquals(1, avisos.get())
             assertTrue(falhasDoEscopo.isEmpty())
         } finally {
             escopoVirtual.cancel()
