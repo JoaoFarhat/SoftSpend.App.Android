@@ -93,7 +93,7 @@ class SugestaoDiariaNovaViagemTest {
         )
     }
 
-    @Test fun viagemDeConvidadoEntraNaSugestaoComGastosDeOutrasContas() {
+    @Test fun viagemDeConvidadoFicaForaDaSugestaoMesmoComGastosDeOutrasContas() {
         val convidada = viagemDeConvidadoComGastosDeOutrasContas(ida = d(1), volta = d(2))
         val outra = viagem(ida = d(4), volta = d(5), totalGasto = dec("400"))
         assertEquals(PapelNaViagem.CONVIDADO, convidada.papel)
@@ -102,13 +102,12 @@ class SugestaoDiariaNovaViagemTest {
             convidada.dias.flatMap { it.gastos }.mapNotNull { it.lancadoPor }.toSet(),
         )
 
-        val sugestao = carregada(convidada, outra)
+        // Com uma viagem sua e uma de convidado sobra só uma da conta: menos de 2, sem sugestão.
+        assertNull(carregada(convidada, outra).diaria)
 
-        assertValor("175", sugestao.diaria)
-        assertEquals(
-            "Nas suas últimas viagens: R$ 175 por dia",
-            sugestao.texto(criando = true, diariaTexto = ""),
-        )
+        // Médias 200 e 300 das suas; a de convidado (150) não vira a mediana 200.
+        val terceira = viagem(ida = d(7), volta = d(8), totalGasto = dec("600"))
+        assertValor("250", carregada(convidada, outra, terceira).diaria)
     }
 
     @Test fun arredondaParaCimaAoMultiploDeCinco() {

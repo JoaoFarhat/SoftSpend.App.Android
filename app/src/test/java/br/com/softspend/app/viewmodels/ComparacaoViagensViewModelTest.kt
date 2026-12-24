@@ -1,6 +1,7 @@
 package br.com.softspend.app.viewmodels
 
 import br.com.softspend.app.models.Categoria
+import br.com.softspend.app.models.PapelNaViagem
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.RelogioDoDia
@@ -115,6 +116,14 @@ class ComparacaoViagensViewModelTest {
         val modelo = vm().modelo()
         assertEquals(1, modelo.viagens.size)
         assertFalse(modelo.comparavel)
+    }
+
+    @Test fun soViagemDeConvidadoCaiNoVazioSemAviso() {
+        repo.viagens.value = listOf(viagem(ida = junho(1)).copy(papel = PapelNaViagem.CONVIDADO))
+        val modelo = vm().modelo()
+        assertTrue(modelo.viagens.isEmpty())
+        assertFalse(modelo.comparavel)
+        assertNull(modelo.avisoIncompletas)
     }
 
     @Test fun duasViagensComparamComAMaisRecentePrimeiro() {
