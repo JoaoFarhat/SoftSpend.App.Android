@@ -116,8 +116,10 @@ Iguais ao iOS (`BancoLocal.swift`, testes `FaltaDeEspacoBancoTests`, `Quarentena
   `SQLiteAccessPermException`, `SQLiteCantOpenDatabaseException`, ou `ErrnoException` com `EACCES`, `EPERM` ou `EAGAIN` na
   cadeia de `cause`; a falta de espaço vence): como na falta de espaço, nada é movido e o banco abre só em memória
   (`Abertura.aberturaPassageira`), com as mesmas recusas de gravação e a frase "Não foi possível abrir seus dados agora.
-  Feche e abra o app de novo.". As `SharedPreferences` `banco_local` guardam `aberturas_passageiras_seguidas`: soma a cada
-  abertura assim, zera numa abertura boa; na **3ª** seguida o banco vai para a quarentena como abaixo.
+  Feche e abra o app de novo.". As `SharedPreferences` `banco_local` guardam `aberturas_passageiras_seguidas` e
+  `ultima_abertura_passageira_ms`: soma a cada abertura assim, mas uma a menos de **30 s** da última contada é o mesmo
+  episódio (app + atalho/widget abrindo juntos) e não soma nem move o horário; zera numa abertura boa; na **3ª** seguida
+  o banco vai para a quarentena como abaixo.
 - Qualquer outro erro (migração impossível, corrupção): move `softspend.db`, `-wal` e `-shm` para
   `filesDir/softspend-backup-<yyyyMMdd-HHmmss em UTC>/` (nunca apaga), cria banco novo e registra o caminho. Se o nome da pasta
   já existe, acrescenta 8 caracteres do UUID. Se mesmo assim não abrir, falha com erro claro (como o `fatalError`).

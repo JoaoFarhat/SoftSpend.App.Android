@@ -34,7 +34,8 @@ import java.util.UUID
  * - **Erro passageiro** (banco ocupado ou sem permissão por um instante, com o
  *   arquivo existindo): também não move nada e abre só em memória
  *   ([Abertura.aberturaPassageira]). O [ContadorDePassageiras] conta as
- *   aberturas assim seguidas; na [MAXIMO_PASSAGEIRAS_SEGUIDAS]ª, quarentena
+ *   aberturas assim seguidas, sem contar de novo as a menos de 30 segundos
+ *   uma da outra; na [MAXIMO_PASSAGEIRAS_SEGUIDAS]ª, quarentena
  *   como nos outros erros. Uma abertura boa zera a conta.
  * - **Qualquer outro erro** (migração impossível, corrupção): `softspend.db`,
  *   `-wal` e `-shm` vão para `filesDir/softspend-backup-<yyyyMMdd-HHmmss UTC>/`
@@ -50,11 +51,16 @@ object BancoLocal {
     /** Na 3ª abertura passageira seguida o banco vai para a quarentena (já não é "um instante"). */
     const val MAXIMO_PASSAGEIRAS_SEGUIDAS = 3
 
+    /** Aberturas passageiras a menos disto uma da outra são o mesmo episódio e contam uma vez. */
+    const val JANELA_MESMA_ABERTURA_MS = 30_000L
+
     /** Arquivo de `SharedPreferences` do contador de aberturas passageiras. */
     const val ARQUIVO_PREFERENCIAS = "banco_local"
     const val CHAVE_PASSAGEIRAS_SEGUIDAS = "aberturas_passageiras_seguidas"
+    const val CHAVE_ULTIMA_PASSAGEIRA_MS = "ultima_abertura_passageira_ms"
 
     private const val TAG = "BancoLocal"
+    private const val SEM_ULTIMA_PASSAGEIRA = -1L
 
     /**
      * Carimbo das pastas de backup, fixo em UTC: a poda ordena pelo nome, e
@@ -83,7 +89,9 @@ object BancoLocal {
 
     /**
      * Quantas aberturas passageiras seguidas já houve, nas `SharedPreferences`
-     * ([CHAVE_PASSAGEIRAS_SEGUIDAS]): cada abertura é um processo novo.
+     * ([CHAVE_PASSAGEIRAS_SEGUIDAS]): cada abertura é um processo novo. A
+     * última que contou guarda o horário ([CHAVE_ULTIMA_PASSAGEIRA_MS]): app
+     * e atalho/widget abrindo juntos não viram duas falhas.
      */
     class ContadorDePassageiras(private val preferencias: SharedPreferences) {
         constructor(contexto: Context) :
@@ -91,16 +99,41 @@ object BancoLocal {
 
         fun ler(): Int = preferencias.getInt(CHAVE_PASSAGEIRAS_SEGUIDAS, 0)
 
+        /**
+         * Conta esta abertura passageira e devolve quantas seguidas há. A
+         * menos de [JANELA_MESMA_ABERTURA_MS] ms da última que contou é o
+         * mesmo episódio: não soma nem move o horário (ele continua na última
+         * que contou). Relógio para trás conta de novo, para uma data trocada
+         * não segurar a contagem para sempre.
+         */
+        fun registrar(agora: Instant): Int {
+            val agoraMs = agora.toEpochMilli()
+            val ultimaMs = preferencias.getLong(CHAVE_ULTIMA_PASSAGEIRA_MS, SEM_ULTIMA_PASSAGEIRA)
+            val seguidas = ler()
+            val dentroDaMesma = seguidas > 0 &&
+                ultimaMs != SEM_ULTIMA_PASSAGEIRA &&
+                agoraMs >= ultimaMs &&
+                agoraMs - ultimaMs < JANELA_MESMA_ABERTURA_MS
+            if (dentroDaMesma) return seguidas
+            return (seguidas + 1).also { gravar(it, agoraMs) }
+        }
+
         /** `commit`: a próxima abertura pode ser outro processo logo depois. */
-        fun gravar(valor: Int) {
-            preferencias.edit().putInt(CHAVE_PASSAGEIRAS_SEGUIDAS, valor).commit()
+        private fun gravar(valor: Int, agoraMs: Long) {
+            preferencias.edit()
+                .putInt(CHAVE_PASSAGEIRAS_SEGUIDAS, valor)
+                .putLong(CHAVE_ULTIMA_PASSAGEIRA_MS, agoraMs)
+                .commit()
         }
 
         /** Nunca lança: falhar aqui não pode derrubar uma abertura que deu certo (no pior caso a conta sobra). */
         fun zerar() {
             runCatching {
-                if (preferencias.contains(CHAVE_PASSAGEIRAS_SEGUIDAS)) {
-                    preferencias.edit().remove(CHAVE_PASSAGEIRAS_SEGUIDAS).commit()
+                if (preferencias.contains(CHAVE_PASSAGEIRAS_SEGUIDAS) || preferencias.contains(CHAVE_ULTIMA_PASSAGEIRA_MS)) {
+                    preferencias.edit()
+                        .remove(CHAVE_PASSAGEIRAS_SEGUIDAS)
+                        .remove(CHAVE_ULTIMA_PASSAGEIRA_MS)
+                        .commit()
                 }
             }
         }
@@ -212,6 +245,7 @@ object BancoLocal {
         } catch (e: Exception) {
             e
         }
+        val instanteDaFalha = agora()
         Log.e(TAG, "Falha ao abrir o banco local em ${arquivo.path}: ${erro::class.java.name}", erro)
 
         when (acaoAposFalhaDeAbertura(erro, arquivoExiste = arquivo.exists())) {
@@ -220,8 +254,7 @@ object BancoLocal {
                 return Abertura(emMemoria(abrirEmMemoria), semEspacoNoDisco = true, pastaDeBackup = null)
             }
             AcaoFalhaAbertura.EM_MEMORIA_PASSAGEIRO -> {
-                val seguidas = contador.ler() + 1
-                contador.gravar(seguidas)
+                val seguidas = contador.registrar(instanteDaFalha)
                 if (seguidas < MAXIMO_PASSAGEIRAS_SEGUIDAS) {
                     Log.w(TAG, "Erro passageiro nº $seguidas seguido: ${arquivo.path} intocado, banco abre só em memória.")
                     return Abertura(
@@ -236,7 +269,7 @@ object BancoLocal {
             AcaoFalhaAbertura.QUARENTENA -> Unit
         }
 
-        val backup = moverParaQuarentena(arquivo, pastaDeBackups, agora())
+        val backup = moverParaQuarentena(arquivo, pastaDeBackups, instanteDaFalha)
         if (backup != null) {
             Log.w(TAG, "Banco antigo em quarentena (backup) em ${backup.path}. Criando banco novo.")
             podar(pastaDeBackups)

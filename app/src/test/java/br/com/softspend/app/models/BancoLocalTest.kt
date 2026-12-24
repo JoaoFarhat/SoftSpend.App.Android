@@ -283,14 +283,15 @@ class BancoLocalTest {
     }
 
     /**
-     * Banco ocupado com o arquivo lá: as duas primeiras aberturas seguidas
+     * Banco ocupado com o arquivo lá: as duas primeiras aberturas separadas
      * abrem só em memória sem tocar arquivo nenhum e o contador soma; na 3ª
-     * (o contador em 3) o banco vai para a quarentena, como hoje, e o novo
-     * abre — o que zera o contador.
+     * o banco vai para a quarentena, como hoje, e o novo abre — o que zera o contador.
      */
     @Test fun passageiroAbreEmMemoriaDuasVezesEQuarentenaNaTerceira() = runTest {
         val conteudos = escreverArquivosDoBanco()
         val contadorEmCadaTentativa = mutableListOf<Int>()
+        var instante = agora.minusSeconds(62)
+        val relogio = { instante }
         val ocupado: () -> SoftSpendDatabase = {
             contadorEmCadaTentativa += contador.ler()
             if (arquivo.exists()) throw SQLiteDatabaseLockedException("database is locked")
@@ -298,7 +299,7 @@ class BancoLocalTest {
         }
 
         for (vez in 1..2) {
-            val abertura = abrir(abrirNoArquivo = ocupado)
+            val abertura = abrir(abrirNoArquivo = ocupado, agora = relogio)
 
             assertTrue(abertura.aberturaPassageira)
             assertTrue(abertura.soEmMemoria)
@@ -311,12 +312,13 @@ class BancoLocalTest {
             assertEquals(emptyList<String>(), backups())
             // O banco em memória responde (vazio).
             assertEquals(emptyList<CicloSoftex>(), abertura.banco.cicloDao().listar("u1"))
+            instante = instante.plusSeconds(31)
         }
 
-        val terceira = abrir(abrirNoArquivo = ocupado)
+        val terceira = abrir(abrirNoArquivo = ocupado, agora = relogio)
 
         // A 3ª tentou o arquivo com o contador em 2, somou para 3 e foi para a
-        // quarentena; o banco novo abriu com o contador ainda em 3.
+        // quarentena; a abertura do banco novo ainda viu o 3, e o sucesso zerou.
         assertEquals(listOf(0, 1, 2, 3), contadorEmCadaTentativa)
         assertFalse(terceira.aberturaPassageira)
         assertFalse(terceira.soEmMemoria)
@@ -325,12 +327,47 @@ class BancoLocalTest {
         assertEquals(conteudos, conteudos.keys.associateWith { File(backup, it).readText() })
         assertEquals(0, contador.ler())
         assertFalse(preferencias().contains(BancoLocal.CHAVE_PASSAGEIRAS_SEGUIDAS))
+        assertFalse(preferencias().contains(BancoLocal.CHAVE_ULTIMA_PASSAGEIRA_MS))
+    }
+
+    /** App e atalho/widget abrindo juntos são o mesmo episódio: a segunda abertura em menos de 30 s não soma. */
+    @Test fun passageirasEmMenosDe30sContamComoUmaSo() {
+        val conteudos = escreverArquivosDoBanco()
+        var instante = agora
+        val relogio = { instante }
+        val ocupado: () -> SoftSpendDatabase = { throw SQLiteDatabaseLockedException("database is locked") }
+
+        val primeira = abrir(abrirNoArquivo = ocupado, agora = relogio)
+        instante = instante.plusSeconds(1)
+        val segunda = abrir(abrirNoArquivo = ocupado, agora = relogio)
+        instante = agora.plusSeconds(29)
+        val terceira = abrir(abrirNoArquivo = ocupado, agora = relogio)
+
+        assertTrue(primeira.aberturaPassageira)
+        assertTrue(segunda.aberturaPassageira)
+        assertTrue(terceira.aberturaPassageira)
+        assertEquals(1, contador.ler())
+        assertEquals(agora.toEpochMilli(), preferencias().getLong(BancoLocal.CHAVE_ULTIMA_PASSAGEIRA_MS, -1))
+        assertEquals(conteudos, lerArquivosDoBanco())
+        assertEquals(emptyList<String>(), backups())
+
+        // Passados 30 s da que contou, já é outra abertura: volta a somar e guarda o horário novo.
+        instante = agora.plusSeconds(30)
+        val depoisDaJanela = abrir(abrirNoArquivo = ocupado, agora = relogio)
+        assertTrue(depoisDaJanela.aberturaPassageira)
+        assertEquals(2, contador.ler())
+        assertEquals(
+            agora.plusSeconds(30).toEpochMilli(),
+            preferencias().getLong(BancoLocal.CHAVE_ULTIMA_PASSAGEIRA_MS, -1),
+        )
+        assertEquals(emptyList<String>(), backups())
     }
 
     /** Se a 3ª quarentena não resolve, o contador fica em 3 e o erro é o de sempre. */
     @Test fun terceiraPassageiraQueNaoResolveDeixaOContadorEm3() {
         escreverArquivosDoBanco()
-        contador.gravar(2)
+        contador.registrar(agora.minusSeconds(62))
+        contador.registrar(agora.minusSeconds(31))
 
         try {
             abrir(abrirNoArquivo = { throw SQLiteDatabaseLockedException("database is locked") })
@@ -346,19 +383,29 @@ class BancoLocalTest {
     @Test fun aberturaBoaZeraOContador() {
         val conteudos = escreverArquivosDoBanco()
         val ocupado: () -> SoftSpendDatabase = { throw SQLiteAccessPermException("attempt to write a readonly database") }
-        abrir(abrirNoArquivo = ocupado)
-        abrir(abrirNoArquivo = ocupado)
+        var instante = agora
+        val relogio = { instante }
+        abrir(abrirNoArquivo = ocupado, agora = relogio)
+        instante = instante.plusSeconds(31)
+        abrir(abrirNoArquivo = ocupado, agora = relogio)
         assertEquals(2, contador.ler())
 
         abrir(abrirNoArquivo = { BancoLocal.construirEmMemoria(contexto) })
         assertEquals(0, contador.ler())
         assertFalse(preferencias().contains(BancoLocal.CHAVE_PASSAGEIRAS_SEGUIDAS))
+        assertFalse(preferencias().contains(BancoLocal.CHAVE_ULTIMA_PASSAGEIRA_MS))
 
         val depois = abrir(abrirNoArquivo = ocupado)
         assertTrue(depois.aberturaPassageira)
         assertEquals(1, contador.ler())
         assertEquals(conteudos, lerArquivosDoBanco())
         assertEquals(emptyList<String>(), backups())
+    }
+
+    /** Relógio para trás não segura a contagem para sempre: conta como outra abertura. */
+    @Test fun relogioParaTrasContaComoOutraAbertura() {
+        assertEquals(1, contador.registrar(agora))
+        assertEquals(2, contador.registrar(agora.minusSeconds(1)))
     }
 
     /** Como causa (um `ErrnoException` por baixo) vale o mesmo: só em memória, nada movido. */
@@ -399,7 +446,7 @@ class BancoLocalTest {
     /** A falta de espaço segue igual: não soma no contador das passageiras. */
     @Test fun faltaDeEspacoNaoMexeNoContador() {
         escreverArquivosDoBanco()
-        contador.gravar(1)
+        contador.registrar(agora.minusSeconds(31))
 
         val abertura = abrir(abrirNoArquivo = { throw SQLiteFullException("database or disk is full") })
 
@@ -477,11 +524,12 @@ class BancoLocalTest {
 
     private fun abrir(
         abrirNoArquivo: () -> SoftSpendDatabase = { BancoLocal.construir(contexto) },
+        agora: () -> Instant = { this.agora },
     ): BancoLocal.Abertura =
         BancoLocal.abrir(
             arquivo = arquivo,
             pastaDeBackups = pastaDeBackups,
-            agora = { agora },
+            agora = agora,
             abrirNoArquivo = abrirNoArquivo,
             abrirEmMemoria = { BancoLocal.construirEmMemoria(contexto) },
             contador = contador,
