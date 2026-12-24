@@ -274,8 +274,8 @@ class DetalheViagemViewModelTest {
         assertFalse(vm.estado.value.mexendoNosMembros)
     }
 
-    /** O dono tira a única convidada: o dono fica explicado e o cartão deixa de ser "Compartilhada". */
-    @Test fun removerOUltimoConvidadoMostraSoVoceECartaoSemCompartilhada() {
+    /** O 404 já contado pelo serviço chega aqui como remoção feita: o dono fica explicado e sem erro. */
+    @Test fun removerOUltimoConvidadoComO404JaContadoMostraSoVoceSemErro() {
         val dono = MembroDaViagem("dono-1", "ana", PapelNaViagem.DONO)
         val bia = MembroDaViagem("conv-1", "bia", PapelNaViagem.CONVIDADO)
         val v = viagem.copy(backendId = 42, papel = PapelNaViagem.DONO, membros = listOf(dono, bia))
@@ -292,6 +292,8 @@ class DetalheViagemViewModelTest {
         assertEquals(listOf("REMOVER 42 conv-1"), servidor.chamadas)
         val estado = vm.estado.value
         assertEquals(listOf(dono.id), estado.participantes.map { it.id })
+        assertTrue(estado.ficouSozinho)
+        assertNull(estado.erro)
         assertEquals("Só você está nesta viagem.", estado.avisoSozinho)
         assertNull(rotuloCompartilhada(estado.viagem!!))
     }

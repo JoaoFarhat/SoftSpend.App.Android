@@ -10,6 +10,7 @@ import kotlin.coroutines.cancellation.CancellationException
  * tira alguém, o convidado sai. Separado para os testes da tela.
  */
 interface ParticipantesDaViagem {
+    /** O 404 de quem já não participa conta como remoção feita; falha da releitura depois dele não sobe. */
     suspend fun removerParticipante(cicloId: UUID, cicloBackendId: Long, userId: String)
     suspend fun sairDaViagem(cicloId: UUID, cicloBackendId: Long, meuId: String)
 }
@@ -49,13 +50,26 @@ class ConvitesDaViagem(
     }
 
     /**
-     * Tira a conta [userId] da viagem: o dono tirando alguém, ou o convidado
-     * saindo. Depois relê a viagem: na do dono, os membros mudam; quem saiu
-     * recebe o 404 e a viagem sai do aparelho (com o aviso de sempre).
+     * Tira a conta [userId] da viagem. O 404 do `DELETE` (a pessoa já tinha
+     * saído ou sido tirada) conta como remoção feita. Depois relê a viagem:
+     * na do dono, os membros mudam. Falha dessa releitura não sobe, porque a
+     * remoção já aconteceu e a próxima abertura relê de novo.
      */
     override suspend fun removerParticipante(cicloId: UUID, cicloBackendId: Long, userId: String) {
-        api.removerParticipante(cicloBackendId, userId)
-        repositorio.relerViagem(cicloId)
+        try {
+            api.removerParticipante(cicloBackendId, userId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (PoliticaDeReenvio.classificar(e) != ClasseDoErro.NaoEncontrado) throw e
+        }
+        try {
+            repositorio.relerViagem(cicloId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return
+        }
     }
 
     /**
