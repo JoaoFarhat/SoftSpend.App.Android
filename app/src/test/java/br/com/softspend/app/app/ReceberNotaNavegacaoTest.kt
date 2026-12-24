@@ -17,6 +17,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import androidx.test.core.app.ApplicationProvider
 import br.com.softspend.app.models.AuthResponse
+import br.com.softspend.app.models.PapelNaViagem
 import br.com.softspend.app.models.UserDTO
 import br.com.softspend.app.models.bancoEmMemoria
 import br.com.softspend.app.network.CofreDeTokensFalso
@@ -39,6 +40,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -115,13 +117,24 @@ class ReceberNotaNavegacaoTest {
 
     private fun pdf() = NotaFiscal.Arquivo.Pdf(byteArrayOf(0x25, 0x50, 0x44, 0x46))
 
-    /** Uma viagem de ontem a amanhã: em andamento, com o "+" no Início. */
-    private fun criarViagemEmAndamento(container: ContainerDoApp): UUID = runBlocking {
+    private fun criarViagem(
+        container: ContainerDoApp,
+        titulo: String = "Recife, PE",
+        comecaHa: Long = -1,
+        terminaEm: Long = 1,
+        papel: String = PapelNaViagem.DONO,
+    ): UUID = runBlocking {
         val repo = container.repositorio.value!!
         val hoje = container.relogio.hoje.value
-        repo.criarViagem("Recife, PE", hoje.minusDays(1), hoje.plusDays(1), BigDecimal("900"))
-        repo.observarViagens().first().single().id
+        repo.criarViagem(titulo, hoje.plusDays(comecaHa), hoje.plusDays(terminaEm), BigDecimal("900"))
+        val dao = container.banco().cicloDao()
+        val ciclo = dao.listar("u1").first { it.titulo == titulo }
+        if (papel != ciclo.papel) check(dao.atualizar(ciclo.copy(papel = papel), "u1"))
+        ciclo.id
     }
+
+    /** Uma viagem de ontem a amanhã: em andamento, com o "+" no Início. */
+    private fun criarViagemEmAndamento(container: ContainerDoApp): UUID = criarViagem(container)
 
     private var nav: NavHostController? = null
     private var trancado by mutableStateOf(false)
@@ -190,6 +203,30 @@ class ReceberNotaNavegacaoTest {
         assertEquals(Rotas.LANCAR, rotaAtual())
         assertEquals(cicloId.toString(), nav!!.currentBackStackEntry!!.arguments!!.getString(LancarGastoViewModel.ARG_CICLO_ID))
         assertFalse(container.notaRecebida.aguardando)
+    }
+
+    @Test fun viagemDoInicioDeConvidadoAbreNaSuaQueCobreHoje() {
+        val container = container(auth(logado = true))
+        val hoje = container.relogio.hoje.value
+        val convidado = criarViagem(
+            container,
+            titulo = "Viagem do grupo",
+            comecaHa = -2,
+            terminaEm = 1,
+            papel = PapelNaViagem.CONVIDADO,
+        )
+        val sua = criarViagem(container, titulo = "Minha viagem", comecaHa = -1, terminaEm = 1)
+        runBlocking {
+            val doInicio = container.repositorio.value!!.observarViagemDoInicio(flowOf(hoje)).first()?.id
+            assertEquals(convidado, doInicio)
+        }
+        container.notaRecebida.guardar(pdf())
+
+        abrirAbas(container)
+
+        esperarTexto("Comprovante anexado")
+        assertEquals(Rotas.LANCAR, rotaAtual())
+        assertEquals(sua.toString(), nav!!.currentBackStackEntry!!.arguments!!.getString(LancarGastoViewModel.ARG_CICLO_ID))
     }
 
     // Regra 7: com formulário aberto, pergunta antes; "Descartar" troca o formulário pelo da nota.

@@ -29,7 +29,6 @@ import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.agoraNoBanco
 import br.com.softspend.app.models.cicloIdDoInicio
 import br.com.softspend.app.models.cicloIdProximoDoPainel
-import br.com.softspend.app.models.comecouAntes
 import br.com.softspend.app.models.copiarLancadoPor
 import br.com.softspend.app.models.copiarMoeda
 import br.com.softspend.app.models.copiarOpenFinance
@@ -38,6 +37,7 @@ import br.com.softspend.app.models.diasValidos
 import br.com.softspend.app.models.intervaloDoPeriodo
 import br.com.softspend.app.models.temAlteracaoLocal
 import br.com.softspend.app.models.temComprovanteValido
+import br.com.softspend.app.models.vencePrimeiro
 import br.com.softspend.app.network.APIError
 import br.com.softspend.app.network.ListasAPI
 import java.math.BigDecimal
@@ -466,7 +466,7 @@ class RepositorioViagens(
      * A viagem que contém [data] e o dia válido dela, sem montar o histórico:
      * a peneira SQL traz só os intervalos possíveis (viagem sem dia vivo vem
      * para o `periodo` ser lido em Kotlin) e só a escolhida é carregada com
-     * dias. Em sobreposição vale o mesmo `comecouAntes` do [ViagemDoDia].
+     * dias. Em sobreposição vale o mesmo `vencePrimeiro` do [ViagemDoDia].
      */
     override suspend fun destinoNoDia(data: LocalDate, fuso: ZoneId): ViagemDoDia.Destino? =
         withContext(Dispatchers.Default) {
@@ -479,7 +479,11 @@ class RepositorioViagens(
                     Triple(intervaloViagem, intervalo.first, intervalo.second)
                 }
             val escolhido = candidatos.minWithOrNull { a, b ->
-                if (comecouAntes(a.first.criadoEm, a.second, b.first.criadoEm, b.second)) -1 else 1
+                when {
+                    vencePrimeiro(a.first.papel, a.first.criadoEm, a.second, b.first.papel, b.first.criadoEm, b.second) -> -1
+                    vencePrimeiro(b.first.papel, b.first.criadoEm, b.second, a.first.papel, a.first.criadoEm, a.second) -> 1
+                    else -> 0
+                }
             }?.first ?: return@withContext null
             val viagem = cicloDao.buscarComDias(escolhido.id, userId)
                 ?.takeIf { it.ciclo.deletadoEm == null }
@@ -518,7 +522,7 @@ class RepositorioViagens(
         } else {
             intervaloDoPeriodo(ciclo.periodo, ciclo.criadoEm, fuso)
         }
-        return IntervaloDeViagem(id = ciclo.id, criadoEm = ciclo.criadoEm, intervalo = intervalo)
+        return IntervaloDeViagem(id = ciclo.id, criadoEm = ciclo.criadoEm, intervalo = intervalo, papel = ciclo.papel)
     }
 
     private fun CicloComDias.paraViagem(): Viagem {

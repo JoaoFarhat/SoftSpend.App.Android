@@ -474,12 +474,57 @@ class ComprasAguardandoViagemTest {
         assertEquals(1, destino?.dia?.gastos?.size)
     }
 
-    /** Sobreposição: a que começou primeiro (`comecouAntes` — como `cicloDoInicio`). */
+    /** Sobreposição entre duas do mesmo tipo: a que começou primeiro (`comecouAntes` — como `cicloDoInicio`). */
     @Test fun viagemEDiaSobreposicaoEscolheAQueComecouPrimeiro() {
         val primeira = viagemDeTeste(ida = LocalDate.of(2026, 11, 10), volta = LocalDate.of(2026, 11, 15))
         val depois = viagemDeTeste(ida = LocalDate.of(2026, 11, 12), volta = LocalDate.of(2026, 11, 20))
         val destino = ViagemDoDia.viagemEDia(LocalDate.of(2026, 11, 13), listOf(depois, primeira), fuso)
         assertEquals(primeira.id, destino?.viagem?.id)
+        assertEquals(LocalDate.of(2026, 11, 13), destino?.dia?.data)
+    }
+
+    @Test fun viagemEDiaSobreposicaoComConvidadoEscolheASua() {
+        val convidado = viagemDeTeste(
+            ida = LocalDate.of(2026, 11, 10),
+            volta = LocalDate.of(2026, 11, 15),
+            papel = PapelNaViagem.CONVIDADO,
+        )
+        val sua = viagemDeTeste(ida = LocalDate.of(2026, 11, 12), volta = LocalDate.of(2026, 11, 20))
+
+        val destino = ViagemDoDia.viagemEDia(LocalDate.of(2026, 11, 13), listOf(convidado, sua), fuso)
+
+        assertEquals(sua.id, destino?.viagem?.id)
+        assertEquals(LocalDate.of(2026, 11, 13), destino?.dia?.data)
+    }
+
+    @Test fun viagemEDiaSobreposicaoEntreConvidadosEscolheAQueComecouPrimeiro() {
+        val primeira = viagemDeTeste(
+            ida = LocalDate.of(2026, 11, 10),
+            volta = LocalDate.of(2026, 11, 15),
+            papel = PapelNaViagem.CONVIDADO,
+        )
+        val depois = viagemDeTeste(
+            ida = LocalDate.of(2026, 11, 12),
+            volta = LocalDate.of(2026, 11, 20),
+            papel = PapelNaViagem.CONVIDADO,
+        )
+
+        val destino = ViagemDoDia.viagemEDia(LocalDate.of(2026, 11, 13), listOf(depois, primeira), fuso)
+
+        assertEquals(primeira.id, destino?.viagem?.id)
+    }
+
+    @Test fun viagemEDiaSoComConvidadoCobrindoEscolheEla() {
+        val convidado = viagemDeTeste(
+            ida = LocalDate.of(2026, 11, 10),
+            volta = LocalDate.of(2026, 11, 15),
+            papel = PapelNaViagem.CONVIDADO,
+        )
+        val suaForaDoDia = viagemDeTeste(ida = LocalDate.of(2026, 11, 16), volta = LocalDate.of(2026, 11, 20))
+
+        val destino = ViagemDoDia.viagemEDia(LocalDate.of(2026, 11, 13), listOf(suaForaDoDia, convidado), fuso)
+
+        assertEquals(convidado.id, destino?.viagem?.id)
         assertEquals(LocalDate.of(2026, 11, 13), destino?.dia?.data)
     }
 
