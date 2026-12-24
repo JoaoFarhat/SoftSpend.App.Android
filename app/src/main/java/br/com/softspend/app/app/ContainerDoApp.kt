@@ -157,6 +157,7 @@ class ContainerDoApp(
             arquivo = PainelHoje.arquivo(contexto),
             avisador = avisadorDoWidget,
             usuarioAtual = { authService.usuarioAtual?.id },
+            soEmMemoria = { bancoSoEmMemoria },
             // Um ponto só: a mesma leitura replaneja o alarme do lembrete de fim do dia.
             aoLer = { userId, viagem -> lembrete?.replanejar(listOfNotNull(viagem), userId, Instant.now()) },
         ).iniciar(escopo)

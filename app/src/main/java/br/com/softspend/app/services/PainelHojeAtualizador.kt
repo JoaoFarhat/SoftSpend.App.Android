@@ -38,7 +38,9 @@ import kotlinx.coroutines.withContext
  *   produção o `observarViagemDoInicio()` — que já emite depois de editar,
  *   lançar, sincronizar e ler do servidor), com espera de [espera] ms, junto
  *   com o [hoje] do app (o `RelogioDoDia`, que muda na volta ao primeiro
- *   plano e na virada do dia), e chama o [PainelHojeApp.atualizar].
+ *   plano e na virada do dia), e chama o [PainelHojeApp.atualizar]. Com o
+ *   banco só em memória ([soEmMemoria]), a gravação é pulada: o arquivo fica
+ *   como está e o widget não é avisado.
  * - Sem usuário, apaga o arquivo na hora. Trocar de conta passa por aqui
  *   também: a coleta da conta anterior é cancelada antes da nova começar.
  * - Só avisa o widget ([avisador]) quando o conteúdo mudou.
@@ -61,6 +63,8 @@ class PainelHojeAtualizador(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val agoraMs: () -> Long = SystemClock::elapsedRealtime,
     private val registrar: (String) -> Unit = { Log.w(TAG, it) },
+    /** Banco aberto só em memória: a leitura não é a verdadeira e o resumo gravado fica como está. */
+    private val soEmMemoria: () -> Boolean = { false },
     /**
      * O mesmo ponto replaneja o lembrete de fim do dia (`LembreteFimDoDiaApp.replanejar`):
      * `(userId, viagem do início)` a cada leitura, `(null, null)` sem usuário.
@@ -132,14 +136,19 @@ class PainelHojeAtualizador(
             withContext(io) {
                 when (pedido) {
                     Pedido.Apagar -> PainelHoje.apagar(arquivo)
-                    is Pedido.Gravar -> PainelHojeApp.atualizar(
-                        viagem = pedido.viagens.atual,
-                        userId = pedido.userId,
-                        hoje = pedido.hoje,
-                        arquivo = arquivo,
-                        proxima = pedido.viagens.proxima,
-                        aindaVale = { usuarioAtual() == pedido.userId },
-                    )
+                    is Pedido.Gravar ->
+                        if (soEmMemoria()) {
+                            false
+                        } else {
+                            PainelHojeApp.atualizar(
+                                viagem = pedido.viagens.atual,
+                                userId = pedido.userId,
+                                hoje = pedido.hoje,
+                                arquivo = arquivo,
+                                proxima = pedido.viagens.proxima,
+                                aindaVale = { usuarioAtual() == pedido.userId },
+                            )
+                        }
                 }
             }
         } catch (e: CancellationException) {
