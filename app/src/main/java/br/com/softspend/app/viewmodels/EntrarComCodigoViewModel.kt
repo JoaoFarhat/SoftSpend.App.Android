@@ -20,14 +20,29 @@ import kotlinx.coroutines.launch
 /** O código do convite tem 8 caracteres (letras e números). */
 const val TAMANHO_CODIGO_CONVITE = 8
 
+private val padraoCodigoNaMensagem = Regex(
+    "\\b[cC][óÓoO][dD][iI][gG][oO][\\s:]+([A-Za-z0-9-]{8,9})(?![A-Za-z0-9-])"
+)
+
 /**
  * O código como o servidor espera: sem espaços (nem o hífen que o servidor
  * também ignora) e em maiúsculas. Para em [TAMANHO_CODIGO_CONVITE] caracteres.
  */
-fun normalizarCodigoConvite(texto: String): String =
-    texto.filterNot { it.isWhitespace() || it == '-' }
+fun normalizarCodigoConvite(texto: String): String {
+    val daMensagem = padraoCodigoNaMensagem.findAll(texto)
+        .map { it.groupValues[1] }
+        .firstOrNull { trecho ->
+            val hifens = trecho.count { it == '-' }
+            hifens <= 1 &&
+                trecho.length - hifens == TAMANHO_CODIGO_CONVITE &&
+                trecho.first() != '-' &&
+                trecho.last() != '-'
+        }
+    return (daMensagem ?: texto)
+        .filterNot { it.isWhitespace() || it == '-' }
         .uppercase(Locale.ROOT)
         .take(TAMANHO_CODIGO_CONVITE)
+}
 
 /** 8 letras (A–Z) ou números, já normalizado. */
 fun codigoConviteCompleto(codigo: String): Boolean =
