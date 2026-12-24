@@ -35,6 +35,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -74,6 +75,9 @@ private val LARGURA_POR_VIAGEM = 76.dp
 
 /** Etiqueta de teste do gráfico (que não aparece para o TalkBack). */
 internal const val TAG_GRAFICO_COMPARACAO = "grafico_comparacao"
+
+/** A partir de 150% o total não cabe ao lado do título: os dois passam para coluna. */
+internal fun empilharLinhaComparacao(fontScale: Float): Boolean = fontScale >= 1.5f
 
 /**
  * "Comparar viagens" (`Scenes/CompararViagensView.swift` do iOS;
@@ -332,6 +336,44 @@ private fun Tabela(
     }
 }
 
+/** O título da viagem na tabela, com reticências só depois da segunda linha. */
+@Composable
+private fun TituloDaLinha(titulo: String, modifier: Modifier = Modifier) {
+    Text(
+        titulo,
+        fontSize = 17.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = coresTema.texto,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier,
+    )
+}
+
+/**
+ * Título e total lado a lado com a letra normal; a partir de 150%, em coluna
+ * para o título caber inteiro e o total ficar alinhado à esquerda.
+ */
+@Composable
+private fun TituloETotalDaLinha(viagem: ViagemNaComparacao) {
+    if (empilharLinhaComparacao(LocalDensity.current.fontScale)) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            horizontalAlignment = Alignment.Start,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            TituloDaLinha(viagem.titulo)
+            Text(formatarBRL(viagem.gastoTotal), fontSize = 17.sp, color = coresTema.texto)
+        }
+    } else {
+        Row(verticalAlignment = Alignment.Top) {
+            TituloDaLinha(viagem.titulo, Modifier.weight(1f))
+            Spacer(Modifier.width(Espaco.p))
+            Text(formatarBRL(viagem.gastoTotal), fontSize = 17.sp, color = coresTema.texto)
+        }
+    }
+}
+
 /** Uma viagem na tabela: lida pelo TalkBack como uma frase só ([ViagemNaComparacao.descricaoAcessivel]). */
 @Composable
 private fun LinhaDaComparacao(
@@ -353,19 +395,7 @@ private fun LinhaDaComparacao(
             .heightIn(min = 48.dp)
             .padding(horizontal = Espaco.g, vertical = Espaco.m),
     ) {
-        Row(verticalAlignment = Alignment.Top) {
-            Text(
-                viagem.titulo,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = coresTema.texto,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(Espaco.p))
-            Text(formatarBRL(viagem.gastoTotal), fontSize = 17.sp, color = coresTema.texto)
-        }
+        TituloETotalDaLinha(viagem)
         Row(verticalAlignment = Alignment.Top) {
             Text(viagem.textoDias, fontSize = 15.sp, color = coresTema.textoFraco)
             Spacer(Modifier.width(Espaco.p))
