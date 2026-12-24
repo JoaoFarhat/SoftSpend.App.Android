@@ -3,6 +3,7 @@ package br.com.softspend.app.services
 import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.CicloSoftex
 import br.com.softspend.app.models.DiaSoftex
+import br.com.softspend.app.models.PapelNaViagem
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.UserDTO
 import br.com.softspend.app.models.Viagem
@@ -67,8 +68,9 @@ class RegistroRapidoTest {
         vararg dias: Long,
         titulo: String = "Cuiabá, MT",
         dono: String = userId,
+        papel: String = PapelNaViagem.DONO,
     ): Pair<CicloSoftex, List<DiaSoftex>> {
-        val ciclo = s.inserirCiclo(titulo = titulo, valorTotal = BigDecimal("700"), diaria = BigDecimal("100"), dono = dono)
+        val ciclo = s.inserirCiclo(titulo = titulo, valorTotal = BigDecimal("700"), diaria = BigDecimal("100"), dono = dono, papel = papel)
         val criados = dias.map { s.inserirDia(ciclo.id, data = s.hoje(it), dono = dono) }
         return ciclo to criados
     }
@@ -253,6 +255,17 @@ class RegistroRapidoTest {
         viagem(0, 1, 2, titulo = "Segunda")
         val r = registrar() as ResultadoRegistro.Gravado
         assertEquals("Primeira", r.viagem)
+    }
+
+    @Test fun sobreposicaoComConvidadoUsaASua() = runTest {
+        viagem(-2, -1, 0, 1, titulo = "Viagem do grupo", papel = PapelNaViagem.CONVIDADO)
+        val (_, diasSua) = viagem(0, 1, 2, titulo = "Minha viagem")
+
+        val r = registrar() as ResultadoRegistro.Gravado
+
+        assertEquals("Minha viagem", r.viagem)
+        assertEquals(diasSua[0].id, s.gastos().single().diaId)
+        assertTrue(RegistroRapido.texto(r).contains("Minha viagem"))
     }
 
     // endregion

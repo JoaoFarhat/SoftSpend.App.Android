@@ -4,6 +4,7 @@ import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.EstadoDaLeitura
 import br.com.softspend.app.models.Gasto
 import br.com.softspend.app.models.GastoComViagem
+import br.com.softspend.app.models.PapelNaViagem
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.cicloDoInicio
@@ -260,6 +261,24 @@ internal class FakeRepositorioViagens : Repositorio {
             v.copy(dias = v.dias.map { d -> d.copy(gastos = d.gastos.filter { it.id != gastoId }) })
         }
     }
+    /** Gastos em que a tela pediu "Tentar de novo", na ordem. */
+    val gastosTentadosDeNovo = mutableListOf<UUID>()
+    override suspend fun tentarDeNovoGasto(gastoId: UUID) {
+        segurarEscrita?.await()
+        falharSePreciso()
+        gastosTentadosDeNovo += gastoId
+        viagens.value = viagens.value.map { v ->
+            v.copy(
+                dias = v.dias.map { d ->
+                    d.copy(
+                        gastos = d.gastos.map {
+                            if (it.id == gastoId) it.copy(syncStatus = SyncStatus.PENDING, syncError = null) else it
+                        },
+                    )
+                },
+            )
+        }
+    }
     /** Alterações não enviadas por viagem (o Fechar viagem lê); o teste troca para simular o sync. */
     var alteracoesNaoEnviadas: (UUID) -> Int = { 0 }
     override suspend fun contarAlteracoesDaViagem(cicloId: UUID): Int = alteracoesNaoEnviadas(cicloId)
@@ -278,6 +297,7 @@ internal fun viagemDeTeste(
     total: BigDecimal = BigDecimal("2700"),
     diaria: BigDecimal = BigDecimal("450"),
     criadoEm: Instant = Instant.parse("2026-01-01T12:00:00Z"),
+    papel: String = PapelNaViagem.DONO,
 ): Viagem {
     val dias = generateSequence(ida) { it.plusDays(1) }
         .takeWhile { !it.isAfter(volta) }
@@ -287,6 +307,7 @@ internal fun viagemDeTeste(
         id = UUID.randomUUID(), backendId = null, titulo = titulo, valorTotal = total,
         gastoTotal = BigDecimal.ZERO, diaria = diaria, periodo = "", criadoEm = criadoEm,
         syncStatus = SyncStatus.SYNCED, syncError = null, podeTerSidoCriadoNoServidor = false, dias = dias,
+        papel = papel,
     )
 }
 

@@ -2,9 +2,9 @@ package br.com.softspend.app.services
 
 import br.com.softspend.app.models.Dia
 import br.com.softspend.app.models.Viagem
-import br.com.softspend.app.models.comecouAntes
 import br.com.softspend.app.models.diasValidos
 import br.com.softspend.app.models.intervaloViagem
+import br.com.softspend.app.models.vencePrimeiro
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Collections
@@ -60,10 +60,10 @@ object ViagemDoDia {
      * A viagem cujo intervalo (o mesmo `intervaloViagem` da fase 4) **contém**
      * [data] e o dia válido daquela data — o mesmo `diasValidos` do
      * formulário: com uma duplicata antiga no aparelho, o que já está no
-     * servidor (ou o que tem mais gastos). Em sobreposição, a que começou
-     * primeiro (`comecouAntes` — primeiro dia mais antigo, empate na
-     * `criadoEm`). `null` quando não há onde lançar: a folha "sem viagem"
-     * mostra só "Descartar" nesse caso.
+     * servidor (ou o que tem mais gastos). Em sobreposição, a que não é de
+     * convidado vence a de convidado; entre duas do mesmo tipo, a que começou
+     * primeiro (`vencePrimeiro`). `null` quando não há onde lançar: a folha
+     * "sem viagem" mostra só "Descartar" nesse caso.
      *
      * As [viagens] vêm do **banco**, já vivas e já do usuário logado
      * ([Repositorio.observarViagens] filtra `userId` e `deletadoEm`), e não
@@ -80,7 +80,11 @@ object ViagemDoDia {
             viagem to intervalo.first
         }
         val viagem = contendo.minWithOrNull { a, b ->
-            if (comecouAntes(a.first, a.second, b.first, b.second)) -1 else 1
+            when {
+                vencePrimeiro(a.first.papel, a.first.criadoEm, a.second, b.first.papel, b.first.criadoEm, b.second) -> -1
+                vencePrimeiro(b.first.papel, b.first.criadoEm, b.second, a.first.papel, a.first.criadoEm, a.second) -> 1
+                else -> 0
+            }
         }?.first ?: return null
         val dia = diasValidos(viagem).firstOrNull { it.data == data } ?: return null
         return Destino(viagem, dia)
