@@ -260,4 +260,38 @@ class PoliticaDeReenvioTest {
     }
 
     // endregion
+
+    // region Erro de conteúdo (P4, docs/tratamento-erros-rede.md §6)
+
+    /** Só 400, 409, 413 e 422 do servidor são erro de conteúdo. */
+    @Test fun erroDeConteudoSoNosQuatroCodigos() {
+        for (codigo in listOf(400, 409, 413, 422)) {
+            assertTrue("$codigo", PoliticaDeReenvio.ehErroDeConteudo(APIError.ServerError("x", "r1", codigo)))
+            assertTrue("$codigo sem request_id", PoliticaDeReenvio.ehErroDeConteudo(APIError.ServerError("x", "-", codigo)))
+        }
+    }
+
+    /** Rede, 5xx, 401, 403 (inclusive assinatura), 404 (com e sem `request_id`) e 429 (inclusive `daily_ai_limit`) nunca param. */
+    @Test fun outrosErrosNuncaSaoDeConteudo() {
+        val outros = listOf<Exception>(
+            IOException("sem rede"),
+            SocketTimeoutException("timeout"),
+            APIError.ServerError("x", "r1", 500),
+            APIError.ServerError("x", "r1", 503),
+            APIError.ServerError("x", "r1", 401),
+            APIError.ServerError("forbidden", "r1", 403),
+            APIError.ServerError(APIError.CODIGO_ASSINATURA_NECESSARIA, "r1", 403),
+            APIError.ServerError("x", "r1", 404),
+            APIError.ServerError("x", "-", 404),
+            APIError.ServerError("x", "r1", 429),
+            APIError.ServerError(APIError.CODIGO_LIMITE_DIARIO_IA, "r1", 429),
+            APIError.ServerError("x", "r1", 408),
+            APIError.ServerError("x", "r1", 415),
+            APIError.Authentication(),
+            IllegalStateException("outro"),
+        )
+        for (erro in outros) assertFalse("$erro", PoliticaDeReenvio.ehErroDeConteudo(erro))
+    }
+
+    // endregion
 }

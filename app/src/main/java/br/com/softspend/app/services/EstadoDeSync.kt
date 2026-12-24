@@ -27,6 +27,16 @@ data class EstadoSync(
     val syncStatus: SyncStatus get() = SyncStatus.deValor(syncStatusRaw) ?: SyncStatus.PENDING
 
     /**
+     * P4 (docs/tratamento-erros-rede.md §6): o gasto parou de ser tentado
+     * depois de 3 erros de conteúdo. O `proximaTentativaEm` dele é `null`
+     * (que quer dizer "tentar já"), então o motor o filtra fora de todas as
+     * etapas, inclusive com `forcar`. Só "Tentar de novo", editar ou apagar
+     * o tiram daqui.
+     */
+    val parou: Boolean
+        get() = syncStatus == SyncStatus.FAILED && syncError == SyncEngine.ERRO_PAROU_DE_ENVIAR
+
+    /**
      * T7 (§4.6): um item **sem `backendId`** pode já existir no servidor — o
      * POST foi processado e a resposta se perdeu. Sinal disso: já houve
      * tentativa, falha ou erro registrado. Ficam de fora os dois marcadores em
@@ -54,11 +64,28 @@ data class EstadoSync(
         /** O gasto subiu, mas a nota guardada ainda não (§4.10 item 2): `pending`, sem erro, tentativa nem backoff. */
         fun aguardandoComprovante() = EstadoSync(SyncStatus.PENDING.valor, null, 0, null)
 
-        /** `marcarFalha`: conta a tentativa e agenda o backoff a partir de [agora]. */
-        fun falha(atual: EstadoSync, erro: String, agora: Instant, sorteio: () -> Double): EstadoSync {
+        /**
+         * `marcarFalha`: conta a tentativa e agenda o backoff a partir de [agora].
+         * Com [erroDeConteudo] (só gastos, [PoliticaDeReenvio.ehErroDeConteudo])
+         * e a contagem nova em [PoliticaDeReenvio.FALHAS_ATE_PARAR] ou mais, o
+         * item para: [SyncEngine.ERRO_PAROU_DE_ENVIAR], sem prazo ([parou]).
+         */
+        fun falha(
+            atual: EstadoSync,
+            erro: String,
+            agora: Instant,
+            sorteio: () -> Double,
+            erroDeConteudo: Boolean = false,
+        ): EstadoSync {
             val tentativas = atual.tentativas + 1
+            if (erroDeConteudo && tentativas >= PoliticaDeReenvio.FALHAS_ATE_PARAR) {
+                return EstadoSync(SyncStatus.FAILED.valor, SyncEngine.ERRO_PAROU_DE_ENVIAR, tentativas, null)
+            }
             return EstadoSync(SyncStatus.FAILED.valor, erro, tentativas, agora.plus(backoff(tentativas, sorteio)))
         }
+
+        /** "Tentar de novo" de um gasto parado: `pending`, sem erro, sem tentativa e sem prazo. */
+        fun tentarDeNovo() = EstadoSync(SyncStatus.PENDING.valor, null, 0, null)
 
         /**
          * 429 por minuto ou nota indisponível agora (Keystore ocupado): não é
@@ -106,6 +133,9 @@ fun GastosDia.com(estado: EstadoSync): GastosDia = copy(
 val CicloSoftex.podeTerSidoCriadoNoServidor: Boolean get() = estadoSync.podeTerSidoCriadoNoServidor
 val DiaSoftex.podeTerSidoCriadoNoServidor: Boolean get() = estadoSync.podeTerSidoCriadoNoServidor
 val GastosDia.podeTerSidoCriadoNoServidor: Boolean get() = estadoSync.podeTerSidoCriadoNoServidor
+
+/** O gasto parou de ser tentado (P4): ver [EstadoSync.parou]. */
+val GastosDia.parou: Boolean get() = estadoSync.parou
 
 /** Decimais iguais pelo valor (`1.0` e `1.00` são o mesmo, como no iOS). */
 private fun mesmoValor(a: BigDecimal?, b: BigDecimal?): Boolean =

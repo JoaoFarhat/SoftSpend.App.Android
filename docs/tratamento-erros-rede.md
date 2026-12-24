@@ -131,6 +131,17 @@ com o teto de 3600 s depois do sorteio (§2), e o freio é o do §4. As demais:
 
 Ordem: P1 e P3 já feitas; P4 decidida (tarefa [Devin] na nota do projeto); P2 fora.
 
+**P4 no Android (24/12):** `PoliticaDeReenvio.ehErroDeConteudo`, `EstadoSync.parou` / `falha(erroDeConteudo)`,
+`SyncEngine.ERRO_PAROU_DE_ENVIAR`, `RepositorioViagens.tentarDeNovoGasto`, `EstadoEnvio.ParouDeEnviar` e os botões do
+detalhe. Detalhes do Android:
+- Gasto **editado durante o pedido recusado** não para (falha comum): o conteúdo novo ainda não foi tentado.
+- **Apagar** um parado sem `backendId` tira a linha do banco (e a nota cifrada) na hora, sem o POST de recuperação do T7:
+  o servidor recusou o POST, então o gasto não existe lá.
+- O parado **segue contando** em "N alterações aguardando envio", no total da viagem, na diária e no widget. No
+  "Fechar viagem" ele aparece como pendência (dá para exportar aceitando), e o "sair da viagem" mostra o "Abrir gasto".
+- A nota que voltou 413 é contada a partir do envio do gasto (o PUT bem-sucedido zera `tentativas`); depois de
+  reiniciar o app, o gasto é reenviado uma vez e a contagem da nota recomeça (o "aguardando nota" é só em memória).
+
 ## 7. Casos de teste (iguais nos dois apps, com `FakeSyncApi` e `Clock` falso)
 
 1. Com sorteio fixo em 0, 1ª falha de rede: `proximaTentativaEm = agora + 120 s`; 2ª: +240 s; 6ª e as seguintes: +3600 s.

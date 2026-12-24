@@ -207,6 +207,23 @@ class LogicaTelasTest {
         assertEquals("Não foi possível enviar o gasto. Vamos tentar de novo.", estado.detalhe)
     }
 
+    /** P4: "parou de enviar" fica entre a assinatura e o `syncStatus`, com alerta, a frase e sem detalhe. */
+    @Test fun estadoEnvioParouDeEnviar() {
+        val estado = EstadoEnvio.de(SyncStatus.FAILED, SyncEngine.ERRO_PAROU_DE_ENVIAR, null)
+        assertEquals(EstadoEnvio.ParouDeEnviar, estado)
+        assertEquals(EstadoEnvio.SimboloEnvio.ALERTA, estado.simbolo)
+        assertEquals("Não foi possível enviar este gasto", estado.rotulo)
+        assertEquals("Não foi possível enviar este gasto", estado.rotuloAcessivel)
+        assertEquals(null, estado.detalhe)
+        // Só com `failed`: o marcador com outro status não para.
+        assertEquals(EstadoEnvio.Aguardando, EstadoEnvio.de(SyncStatus.PENDING, SyncEngine.ERRO_PAROU_DE_ENVIAR, null))
+        // A assinatura e o "apagado em outro aparelho" vêm antes.
+        assertEquals(
+            EstadoEnvio.AguardandoAssinatura,
+            EstadoEnvio.de(SyncStatus.FAILED, SyncEngine.ERRO_PAROU_DE_ENVIAR, SyncEngine.ERRO_ASSINATURA_NECESSARIA),
+        )
+    }
+
     // Textos de contagem
     @Test fun textosDePendencias() {
         assertEquals("1 alteração aguardando envio", textoAlteracoesAguardando(1))
