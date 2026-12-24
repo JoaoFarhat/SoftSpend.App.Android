@@ -324,6 +324,26 @@ class ConviteViewModelTest {
         assertTrue(vm.estado.value.podeEntrar)
     }
 
+    @Test fun colarAMensagemInteiraAchaOCodigo() {
+        val mensagem = FrasesDoConvite.textoParaCompartilhar("ABCD2345")
+        assertEquals("ABCD2345", normalizarCodigoConvite(mensagem))
+        assertEquals("ABCD2345", normalizarCodigoConvite("Código: abcd-2345"))
+        assertEquals("ABCD2345", normalizarCodigoConvite("AB$mensagem"))
+        assertEquals("ABCD2345", normalizarCodigoConvite("use o CODIGO abcd2345"))
+    }
+
+    @Test fun entrarComAMensagemInteiraMandaSoOCodigo() {
+        api.viagemDoConvite = viagemDoServidor(id = 20, papel = PapelNaViagem.CONVIDADO)
+        val vm = EntrarComCodigoViewModel(convites, acesso)
+        vm.mudarCodigo(FrasesDoConvite.textoParaCompartilhar("ABCD2345"))
+        assertEquals("ABCD2345", vm.estado.value.codigo)
+        vm.entrar()
+
+        esperar(vm.estado) { it.entrouEm != null }
+        assertEquals(listOf("ABCD2345"), api.codigosAceitos)
+        assertNull(vm.estado.value.erro)
+    }
+
     @Test fun entrarGravaAViagemComOsGastosEAbre() {
         api.viagemDoConvite = viagemDoServidor(
             id = 20,
