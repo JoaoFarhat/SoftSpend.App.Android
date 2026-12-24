@@ -79,6 +79,7 @@ class RegistroRapidoTest {
         semEspaco: Boolean = false,
         filaUsada: FilaDeComprasAguardandoViagem = fila,
         avisos: AvisosDeDiaria? = null,
+        bancoPassageiro: Boolean = false,
     ): ResultadoRegistro = RegistroRapido.registrar(
         valor = valor,
         estabelecimento = estabelecimento,
@@ -86,6 +87,7 @@ class RegistroRapidoTest {
         fila = filaUsada,
         repositorio = repo,
         semEspaco = { semEspaco },
+        bancoPassageiro = { bancoPassageiro },
         agora = agora,
         fuso = fuso,
         avisos = avisos,
@@ -441,6 +443,16 @@ class RegistroRapidoTest {
         assertTrue(fila.todas().isEmpty())
     }
 
+    @Test fun bancoPassageiroRecusaAntesDeGravarENaoMexeNaFila() = runTest {
+        viagem(0)
+        assertEquals(
+            ResultadoRegistro.Recusado(MotivoRecusa.BancoPassageiro),
+            registrar(semEspaco = true, bancoPassageiro = true),
+        )
+        assertTrue(s.gastos().isEmpty())
+        assertTrue(fila.todas().isEmpty())
+    }
+
     @Test fun semEspacoRecusaAntesDeGravarENaoMexeNaFila() = runTest {
         viagem(0)
         assertEquals(ResultadoRegistro.Recusado(MotivoRecusa.SemEspaco), registrar(semEspaco = true))
@@ -544,6 +556,10 @@ class RegistroRapidoTest {
         assertEquals(
             "Sem espaço no celular; libere espaço e lance no app.",
             RegistroRapido.texto(ResultadoRegistro.Recusado(MotivoRecusa.SemEspaco)),
+        )
+        assertEquals(
+            "Não foi possível abrir seus dados agora. Feche e abra o app de novo.",
+            RegistroRapido.texto(ResultadoRegistro.Recusado(MotivoRecusa.BancoPassageiro)),
         )
         assertEquals("Não consegui gravar a compra. Lance no app.", RegistroRapido.TEXTO_FALHA)
     }

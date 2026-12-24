@@ -316,9 +316,14 @@ class RepositorioViagens(
     /** O usuário logado agora (`AuthService.usuarioAtual?.id`): todo pedido é dele. */
     private val usuarioAtual: suspend () -> String?,
     private val estaConectado: () -> Boolean,
-    /** `true` quando o banco abriu só em memória por falta de espaço (`BancoLocal.semEspacoNoDisco`). */
+    /**
+     * `true` quando o banco abriu só em memória (`BancoLocal.Abertura.soEmMemoria`):
+     * por falta de espaço ou por um erro passageiro.
+     */
     private val semEspaco: () -> Boolean,
     private val relogio: Clock = Clock.systemUTC(),
+    /** `true` quando o "só em memória" é por erro passageiro (`BancoLocal.Abertura.aberturaPassageira`): muda a frase da recusa. */
+    private val bancoPassageiro: () -> Boolean = { false },
     /** Pedido de envio depois de cada alteração local (produção: `SyncManager.pedirSync()`). */
     private val pedirEnvio: () -> Unit = {},
     /** As notas cifradas no aparelho (fase 5a); `null` nos testes que não mexem em nota. */
@@ -1343,7 +1348,9 @@ class RepositorioViagens(
 
     /** Porta das escritas: sem espaço no aparelho **e** sem internet, gravar perderia o dado. */
     private fun garantirGravavel() {
-        if (semEspaco() && !estaConectado()) throw ErroSemEspaco()
+        if (semEspaco() && !estaConectado()) {
+            throw if (bancoPassageiro()) ErroSemEspaco(BANCO_PASSAGEIRO_MENSAGEM) else ErroSemEspaco()
+        }
     }
 
     private fun periodoDe(ida: LocalDate, volta: LocalDate): String {
@@ -1684,9 +1691,17 @@ class RepositorioViagens(
  * agora mostraria o item como salvo e ele sumiria ao fechar o app. O
  * `localizedDescription` do `ErroSemEspaco` do iOS, com "iPhone" → "celular".
  */
-class ErroSemEspaco : Exception(
-    "Sem espaço no celular e sem internet: o gasto se perderia ao fechar o app. Libere espaço ou conecte à internet.",
-)
+class ErroSemEspaco(
+    mensagem: String =
+        "Sem espaço no celular e sem internet: o gasto se perderia ao fechar o app. Libere espaço ou conecte à internet.",
+) : Exception(mensagem)
+
+/**
+ * A frase das recusas quando o banco abriu só em memória por um erro
+ * passageiro (`BancoLocal.Abertura.aberturaPassageira`): fechar e abrir de
+ * novo costuma resolver.
+ */
+const val BANCO_PASSAGEIRO_MENSAGEM = "Não foi possível abrir seus dados agora. Feche e abra o app de novo."
 
 /**
  * `abrirViagem` não conseguiu ler os dias (sem rede ou falha) e a viagem não

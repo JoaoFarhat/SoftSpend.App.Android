@@ -112,6 +112,12 @@ Iguais ao iOS (`BancoLocal.swift`, testes `FaltaDeEspacoBancoTests`, `Quarentena
 - Falta de espaço (`SQLiteFullException`, `SQLiteDiskIOException` com `SQLITE_FULL`, ou `ENOSPC` na cadeia de `cause`):
   nenhum arquivo é tocado, o banco abre **só em memória**, e o app mostra "Sem espaço no celular; libere espaço e abra de
   novo". Em memória nada é gravado nem tirado da fila. Ao liberar espaço e reabrir, o banco de verdade volta intacto.
+- Erro passageiro, **só no Android** e só com o `softspend.db` existindo (`SQLiteDatabaseLockedException`,
+  `SQLiteAccessPermException`, `SQLiteCantOpenDatabaseException`, ou `ErrnoException` com `EACCES`, `EPERM` ou `EAGAIN` na
+  cadeia de `cause`; a falta de espaço vence): como na falta de espaço, nada é movido e o banco abre só em memória
+  (`Abertura.aberturaPassageira`), com as mesmas recusas de gravação e a frase "Não foi possível abrir seus dados agora.
+  Feche e abra o app de novo.". As `SharedPreferences` `banco_local` guardam `aberturas_passageiras_seguidas`: soma a cada
+  abertura assim, zera numa abertura boa; na **3ª** seguida o banco vai para a quarentena como abaixo.
 - Qualquer outro erro (migração impossível, corrupção): move `softspend.db`, `-wal` e `-shm` para
   `filesDir/softspend-backup-<yyyyMMdd-HHmmss em UTC>/` (nunca apaga), cria banco novo e registra o caminho. Se o nome da pasta
   já existe, acrescenta 8 caracteres do UUID. Se mesmo assim não abrir, falha com erro claro (como o `fatalError`).

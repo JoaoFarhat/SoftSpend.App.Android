@@ -24,7 +24,9 @@ sealed class ErroCompraSemViagem(mensagem: String) : Exception(mensagem) {
      * **antes** de gravar e sem tirar da fila — com internet ou sem, como no
      * iOS. Liberado o espaço, a compra ainda está lá para lançar.
      */
-    class SemEspaco : ErroCompraSemViagem("Sem espaço no celular; libere espaço e lance de novo.")
+    class SemEspaco(
+        mensagem: String = "Sem espaço no celular; libere espaço e lance de novo.",
+    ) : ErroCompraSemViagem(mensagem)
 
     /**
      * A fila existe mas não pôde ser lida antes do lançamento. Nada foi
@@ -104,16 +106,25 @@ object ViagemDoDia {
      * [semEspaco] espelha `BancoLocal.Abertura.semEspacoNoDisco` e entra por
      * parâmetro para o teste: `true` recusa com [ErroCompraSemViagem.SemEspaco]
      * **antes** de gravar e sem tirar da fila — com o banco só em memória, o
-     * gasto e a compra se perderiam ao fechar o app.
+     * gasto e a compra se perderiam ao fechar o app. [bancoPassageiro] diz
+     * se o "só em memória" é por erro passageiro: só muda a frase.
      */
     suspend fun lancar(
         compra: CompraAguardandoViagem,
         dia: Dia,
         repositorio: Repositorio,
         fila: FilaDeComprasAguardandoViagem,
+        // Antes do [semEspaco], que segue sendo o último (os chamadores passam como lambda final).
+        bancoPassageiro: () -> Boolean = { false },
         semEspaco: () -> Boolean,
     ) {
-        if (semEspaco()) throw ErroCompraSemViagem.SemEspaco()
+        if (semEspaco()) {
+            throw if (bancoPassageiro()) {
+                ErroCompraSemViagem.SemEspaco(BANCO_PASSAGEIRO_MENSAGEM)
+            } else {
+                ErroCompraSemViagem.SemEspaco()
+            }
+        }
         // O `add` atômico cerca toda a operação, inclusive a leitura da fila:
         // um "Lançar" que chega com outro da mesma compra em voo é no-op.
         if (!emAndamento.add(compra.id)) return

@@ -18,7 +18,15 @@ import kotlinx.coroutines.flow.first
 // a checagem de moeda (D4): no Android quem digita é a pessoa, não a automação.
 
 /** Por que o registro foi recusado (nada foi gravado). */
-enum class MotivoRecusa { SemUsuario, ValorInvalido, SemEspaco, DiaApagado }
+enum class MotivoRecusa {
+    SemUsuario,
+    ValorInvalido,
+    SemEspaco,
+
+    /** O banco abriu só em memória por um erro passageiro (`BancoLocal.Abertura.aberturaPassageira`). */
+    BancoPassageiro,
+    DiaApagado,
+}
 
 /** O que o registro rápido fez; a tela monta a frase com [RegistroRapido.texto]. */
 sealed interface ResultadoRegistro {
@@ -65,13 +73,18 @@ object RegistroRapido {
         repositorio: Repositorio,
         semEspaco: () -> Boolean,
         agora: Instant,
+        /** O "só em memória" de [semEspaco] é por erro passageiro: recusa com [MotivoRecusa.BancoPassageiro]. */
+        bancoPassageiro: () -> Boolean = { false },
         /** O fuso do celular no momento do registro (o "hoje" da compra); sem padrão. */
         fuso: ZoneId,
         avisos: AvisosDeDiaria? = null,
     ): ResultadoRegistro {
         // Com o banco só em memória, o gasto sumiria ao fechar o app: recusa
         // antes de gravar e sem mexer na fila.
-        if (semEspaco()) return ResultadoRegistro.Recusado(MotivoRecusa.SemEspaco)
+        if (semEspaco()) {
+            val motivo = if (bancoPassageiro()) MotivoRecusa.BancoPassageiro else MotivoRecusa.SemEspaco
+            return ResultadoRegistro.Recusado(motivo)
+        }
 
         val userId = usuario.ler()?.id?.takeIf { it.isNotEmpty() }
             ?: return ResultadoRegistro.Recusado(MotivoRecusa.SemUsuario)
@@ -131,6 +144,7 @@ object RegistroRapido {
             MotivoRecusa.SemUsuario -> "Abra o SoftSpend e entre na sua conta."
             MotivoRecusa.ValorInvalido -> "Não entendi o valor da compra."
             MotivoRecusa.SemEspaco -> "Sem espaço no celular; libere espaço e lance no app."
+            MotivoRecusa.BancoPassageiro -> BANCO_PASSAGEIRO_MENSAGEM
             MotivoRecusa.DiaApagado -> DiaApagado.MENSAGEM
         }
     }

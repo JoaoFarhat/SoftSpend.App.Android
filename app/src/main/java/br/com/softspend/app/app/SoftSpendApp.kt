@@ -84,7 +84,7 @@ class SoftSpendApp : Application() {
             pedido = notificacoes,
             usuarioAtual = { authService.usuarioAtual?.id },
             lerViagens = { _, hoje -> container.viagensDoLembrete(hoje) },
-            semEspaco = { container.semEspacoNoDisco },
+            semEspaco = { container.bancoSoEmMemoria },
             escopo = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
             // Lido no disparo (no receiver), não ao agendar.
             bloqueioAtivo = { bloqueio.ativo.value },
@@ -275,7 +275,7 @@ class SoftSpendApp : Application() {
      */
     private suspend fun varrerNotasOrfas(banco: SoftSpendDatabase) {
         val userId = authService.usuarioAtual?.id?.takeIf { it.isNotEmpty() } ?: return
-        if (container.semEspacoNoDisco || container.bancoEmQuarentena) return
+        if (container.bancoSoEmMemoria || container.bancoEmQuarentena) return
         try {
             val vivos = banco.gastoDao().listarPonteirosDeComprovante(userId)
             withContext(Dispatchers.IO) { notas.varrerOrfaos(userId, vivos, Instant.now()) }

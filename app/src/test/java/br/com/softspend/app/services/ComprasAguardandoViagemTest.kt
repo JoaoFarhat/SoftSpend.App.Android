@@ -809,6 +809,28 @@ class ComprasAguardandoViagemTest {
         assertEquals(0, banco().contar("gasto"))
     }
 
+    /** Banco só em memória por erro passageiro: a mesma recusa, com a frase de fechar e abrir o app. */
+    @Test fun lancarComBancoPassageiroNaoGravaNemTira() = runTest {
+        viagemNoBanco()
+        val item = compra()
+        fila.adicionar(item)
+        val destino = ViagemDoDia.viagemEDia(
+            item.recebidaEm.comoLocalDate(fuso),
+            repositorio().observarViagens().first(),
+            fuso,
+        )!!
+
+        try {
+            ViagemDoDia.lancar(item, destino.dia, repositorio(), fila, bancoPassageiro = { true }) { true }
+            fail("lancar com o banco passageiro tinha que lançar SemEspaco")
+        } catch (e: ErroCompraSemViagem.SemEspaco) {
+            assertEquals("Não foi possível abrir seus dados agora. Feche e abra o app de novo.", e.message)
+        }
+
+        assertEquals(1, fila.ler(userId).size)
+        assertEquals(0, banco().contar("gasto"))
+    }
+
     /** O valor vai e volta como texto no JSON, sem perder casas ("43.10" não vira 43.1). */
     @Test fun valorVoltaSemPerderCasas() {
         val item = compra(valor = BigDecimal("43.10"))

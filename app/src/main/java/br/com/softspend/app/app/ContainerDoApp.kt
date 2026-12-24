@@ -181,6 +181,13 @@ class ContainerDoApp(
     var semEspacoNoDisco: Boolean = false
         private set
 
+    /** O banco não abriu por um erro passageiro (ocupado, sem permissão) e está só em memória. */
+    var aberturaPassageira: Boolean = false
+        private set
+
+    /** Só em memória, por falta de espaço ou erro passageiro: as mesmas recusas de gravação. */
+    val bancoSoEmMemoria: Boolean get() = semEspacoNoDisco || aberturaPassageira
+
     /**
      * Há banco antigo em quarentena (agora ou numa abertura anterior): as
      * linhas antigas, com os ponteiros das notas, estão no backup — a
@@ -202,6 +209,7 @@ class ContainerDoApp(
         bancoCache ?: withContext(Dispatchers.IO) {
             val abertura = BancoLocal.abertura(contexto)
             semEspacoNoDisco = abertura.semEspacoNoDisco
+            aberturaPassageira = abertura.aberturaPassageira
             bancoEmQuarentena = abertura.pastaDeBackup != null ||
                 contexto.filesDir.listFiles()?.any { it.isDirectory && it.name.startsWith(BancoLocal.PREFIXO_BACKUP) } == true
             abertura.banco.also { bancoCache = it }
@@ -233,7 +241,8 @@ class ContainerDoApp(
         api = api,
         usuarioAtual = usuarioAtual,
         estaConectado = estaConectado,
-        semEspaco = { semEspacoNoDisco },
+        semEspaco = { bancoSoEmMemoria },
+        bancoPassageiro = { aberturaPassageira },
         pedirEnvio = { syncManager.pedirSync() },
         notas = notas,
         avisos = avisosDaViagem,
@@ -262,7 +271,8 @@ class ContainerDoApp(
             usuario = usuario,
             fila = fila,
             repositorio = repositorio(api, banco, usuarioAtual = dono),
-            semEspaco = { semEspacoNoDisco },
+            semEspaco = { bancoSoEmMemoria },
+            bancoPassageiro = { aberturaPassageira },
             agora = agora,
             // O "hoje" da compra no fuso do celular no momento do registro.
             fuso = relogio.fusoAgora(),
@@ -284,7 +294,8 @@ class ContainerDoApp(
                         sincronizar = { syncManager.sync(forcar = true) },
                         fila = filaCompras,
                         usuarioId = { authService.usuarioAtual?.id },
-                        semEspaco = { semEspacoNoDisco },
+                        semEspaco = { bancoSoEmMemoria },
+                        bancoPassageiro = { aberturaPassageira },
                     ) as T
                 modelClass.isAssignableFrom(ViagensViewModel::class.java) ->
                     ViagensViewModel(repositorio, relogio) as T

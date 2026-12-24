@@ -32,7 +32,7 @@ object ApagarDadosLocais {
      *   ponteiros das notas, que moram na linha do gasto). Itens `pending` ou
      *   com `deletadoEm` saem também: a conta não existe mais no servidor e o
      *   sync nunca mais vai rodar para ela. Exceção: quando o banco abriu só
-     *   em memória por falta de espaço ([BancoLocal.Abertura.semEspacoNoDisco]),
+     *   em memória por falta de espaço ou erro passageiro ([BancoLocal.Abertura.soEmMemoria]),
      *   a limpeza por `userId` não tocaria o `softspend.db` do disco — onde os
      *   dados da conta excluída ficariam gravados — então o arquivo sai com o
      *   `-wal` e o `-shm`;
@@ -71,7 +71,7 @@ object ApagarDadosLocais {
      * misturam usuários; as preferências, o cofre, os relatórios, a câmera e o
      * resumo do widget são da conta logada agora e ficam (os da conta
      * excluída já saíram na saída da sessão dela). Com o banco só em memória
-     * ([BancoLocal.Abertura.semEspacoNoDisco]) as linhas dele no disco não são
+     * ([BancoLocal.Abertura.soEmMemoria]) as linhas dele no disco não são
      * alcançáveis sem apagar a conta de agora junto: falha, e a limpeza tenta
      * de novo na próxima abertura.
      *
@@ -110,7 +110,7 @@ object ApagarDadosLocais {
         }
         val falhaNoBanco = try {
             val abertura = banco()
-            if (abertura.semEspacoNoDisco) {
+            if (abertura.soEmMemoria) {
                 check(!somenteDaConta) { "Banco só em memória: as linhas da conta no disco ficam para a próxima abertura." }
                 apagarArquivosDoBanco(contexto)
             } else {

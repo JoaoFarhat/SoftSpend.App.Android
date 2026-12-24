@@ -716,4 +716,16 @@ class ApagarDadosLocaisTest {
         doBanco.forEach { assertFalse(it.exists()) }
         assertTrue(outro.exists())
     }
+
+    /** Só em memória por erro passageiro: a exclusão de conta faz o mesmo que na falta de espaço. */
+    @Test fun bancoPassageiroApagaOsArquivosDoBancoNoDisco() = runTest {
+        val arquivo = contexto.getDatabasePath(BancoLocal.NOME_ARQUIVO)
+        arquivo.parentFile!!.mkdirs()
+        arquivo.writeText("dados")
+        val abertura = BancoLocal.Abertura(banco, semEspacoNoDisco = false, pastaDeBackup = null, aberturaPassageira = true)
+
+        ApagarDadosLocais.apagar("u1", contexto, CofreEmMemoria()) { abertura }
+
+        assertFalse(arquivo.exists())
+    }
 }
