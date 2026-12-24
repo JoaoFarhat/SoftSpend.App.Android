@@ -1,6 +1,10 @@
 package br.com.softspend.app.models
 
 import android.content.Context
+import android.content.SharedPreferences
+import android.database.sqlite.SQLiteAccessPermException
+import android.database.sqlite.SQLiteCantOpenDatabaseException
+import android.database.sqlite.SQLiteDatabaseLockedException
 import android.database.sqlite.SQLiteDiskIOException
 import android.database.sqlite.SQLiteFullException
 import android.system.ErrnoException
@@ -27,6 +31,11 @@ import java.util.UUID
  *   o banco abre **só em memória** ([Abertura.semEspacoNoDisco]). Ao liberar
  *   espaço e reabrir, o banco de verdade volta intacto, inclusive o que ainda
  *   não subiu.
+ * - **Erro passageiro** (banco ocupado ou sem permissão por um instante, com o
+ *   arquivo existindo): também não move nada e abre só em memória
+ *   ([Abertura.aberturaPassageira]). O [ContadorDePassageiras] conta as
+ *   aberturas assim seguidas; na [MAXIMO_PASSAGEIRAS_SEGUIDAS]ª, quarentena
+ *   como nos outros erros. Uma abertura boa zera a conta.
  * - **Qualquer outro erro** (migração impossível, corrupção): `softspend.db`,
  *   `-wal` e `-shm` vão para `filesDir/softspend-backup-<yyyyMMdd-HHmmss UTC>/`
  *   (nunca apaga) e um banco novo é criado. O que já estava sincronizado volta
@@ -37,6 +46,13 @@ object BancoLocal {
     const val NOME_ARQUIVO = "softspend.db"
     const val PREFIXO_BACKUP = "softspend-backup-"
     const val MAXIMO_BACKUPS = 5
+
+    /** Na 3ª abertura passageira seguida o banco vai para a quarentena (já não é "um instante"). */
+    const val MAXIMO_PASSAGEIRAS_SEGUIDAS = 3
+
+    /** Arquivo de `SharedPreferences` do contador de aberturas passageiras. */
+    const val ARQUIVO_PREFERENCIAS = "banco_local"
+    const val CHAVE_PASSAGEIRAS_SEGUIDAS = "aberturas_passageiras_seguidas"
 
     private const val TAG = "BancoLocal"
 
@@ -55,12 +71,48 @@ object BancoLocal {
         val semEspacoNoDisco: Boolean,
         /** A pasta para onde o banco antigo foi movido, se esta abertura fez quarentena. */
         val pastaDeBackup: File?,
-    )
+        /**
+         * `true` quando o banco de verdade não abriu por um erro passageiro
+         * (ocupado, sem permissão) e este é só em memória; o arquivo ficou intocado.
+         */
+        val aberturaPassageira: Boolean = false,
+    ) {
+        /** Banco só em memória (falta de espaço ou erro passageiro): o que gravar some ao fechar o app. */
+        val soEmMemoria: Boolean get() = semEspacoNoDisco || aberturaPassageira
+    }
+
+    /**
+     * Quantas aberturas passageiras seguidas já houve, nas `SharedPreferences`
+     * ([CHAVE_PASSAGEIRAS_SEGUIDAS]): cada abertura é um processo novo.
+     */
+    class ContadorDePassageiras(private val preferencias: SharedPreferences) {
+        constructor(contexto: Context) :
+            this(contexto.getSharedPreferences(ARQUIVO_PREFERENCIAS, Context.MODE_PRIVATE))
+
+        fun ler(): Int = preferencias.getInt(CHAVE_PASSAGEIRAS_SEGUIDAS, 0)
+
+        /** `commit`: a próxima abertura pode ser outro processo logo depois. */
+        fun gravar(valor: Int) {
+            preferencias.edit().putInt(CHAVE_PASSAGEIRAS_SEGUIDAS, valor).commit()
+        }
+
+        /** Nunca lança: falhar aqui não pode derrubar uma abertura que deu certo (no pior caso a conta sobra). */
+        fun zerar() {
+            runCatching {
+                if (preferencias.contains(CHAVE_PASSAGEIRAS_SEGUIDAS)) {
+                    preferencias.edit().remove(CHAVE_PASSAGEIRAS_SEGUIDAS).commit()
+                }
+            }
+        }
+    }
 
     /** O que fazer quando o banco não abre (o `AcaoFalhaAbertura` do iOS). */
     enum class AcaoFalhaAbertura {
         /** Falta de espaço: não mexe em arquivo nenhum; abre só em memória. */
         EM_MEMORIA_SEM_ESPACO,
+
+        /** Banco ocupado ou sem permissão por um instante: não mexe em arquivo nenhum; abre só em memória. */
+        EM_MEMORIA_PASSAGEIRO,
 
         /** Outro erro: o banco vai para a quarentena e um novo é criado. */
         QUARENTENA,
@@ -85,10 +137,30 @@ object BancoLocal {
      * Falta de espaço é `SQLiteFullException` (`SQLITE_FULL`), um
      * `SQLiteDiskIOException` que fala em `SQLITE_FULL`, ou `ENOSPC` (a
      * mesma coisa um andar abaixo) — em qualquer ponto da cadeia de `cause`.
-     * Todo o resto vai para a quarentena.
+     *
+     * Erro passageiro ([ehPassageiro]), também em qualquer ponto da cadeia,
+     * só conta quando [arquivoExiste]: sem arquivo não há dado a proteger.
+     * A falta de espaço vence o passageiro. Todo o resto vai para a quarentena.
      */
-    fun acaoAposFalhaDeAbertura(erro: Throwable): AcaoFalhaAbertura =
-        if (cadeia(erro).any(::ehFaltaDeEspaco)) AcaoFalhaAbertura.EM_MEMORIA_SEM_ESPACO else AcaoFalhaAbertura.QUARENTENA
+    fun acaoAposFalhaDeAbertura(erro: Throwable, arquivoExiste: Boolean): AcaoFalhaAbertura {
+        val causas = cadeia(erro)
+        return when {
+            causas.any(::ehFaltaDeEspaco) -> AcaoFalhaAbertura.EM_MEMORIA_SEM_ESPACO
+            arquivoExiste && causas.any(::ehPassageiro) -> AcaoFalhaAbertura.EM_MEMORIA_PASSAGEIRO
+            else -> AcaoFalhaAbertura.QUARENTENA
+        }
+    }
+
+    /**
+     * Banco ocupado, sem permissão ou que não abriu (com o arquivo lá), e os
+     * mesmos casos um andar abaixo: `EACCES`, `EPERM` e `EAGAIN`.
+     */
+    private fun ehPassageiro(erro: Throwable): Boolean = when (erro) {
+        is SQLiteDatabaseLockedException, is SQLiteAccessPermException, is SQLiteCantOpenDatabaseException -> true
+        is ErrnoException ->
+            erro.errno == OsConstants.EACCES || erro.errno == OsConstants.EPERM || erro.errno == OsConstants.EAGAIN
+        else -> false
+    }
 
     private fun ehFaltaDeEspaco(erro: Throwable): Boolean = when (erro) {
         is SQLiteFullException -> true
@@ -117,12 +189,13 @@ object BancoLocal {
         agora = Instant::now,
         abrirNoArquivo = { construir(contexto) },
         abrirEmMemoria = { construirEmMemoria(contexto) },
+        contador = ContadorDePassageiras(contexto),
     )
 
     /**
      * Abre o banco (que mora em [arquivo]) e decide o que fazer se não abrir.
      * As funções de abrir entram por parâmetro para o teste simular a falta
-     * de espaço.
+     * de espaço e o erro passageiro.
      */
     internal fun abrir(
         arquivo: File,
@@ -130,22 +203,37 @@ object BancoLocal {
         agora: () -> Instant,
         abrirNoArquivo: () -> SoftSpendDatabase,
         abrirEmMemoria: () -> SoftSpendDatabase,
+        contador: ContadorDePassageiras,
     ): Abertura {
         val erro = try {
-            return Abertura(abrirNoArquivo(), semEspacoNoDisco = false, pastaDeBackup = null)
+            val banco = abrirNoArquivo()
+            contador.zerar()
+            return Abertura(banco, semEspacoNoDisco = false, pastaDeBackup = null)
         } catch (e: Exception) {
             e
         }
         Log.e(TAG, "Falha ao abrir o banco local em ${arquivo.path}: ${erro::class.java.name}", erro)
 
-        if (acaoAposFalhaDeAbertura(erro) == AcaoFalhaAbertura.EM_MEMORIA_SEM_ESPACO) {
-            Log.w(TAG, "Sem espaço no celular: ${arquivo.path} intocado, banco abre só em memória.")
-            val banco = try {
-                abrirEmMemoria()
-            } catch (e: Exception) {
-                throw IllegalStateException("Não foi possível criar o banco local em memória", e)
+        when (acaoAposFalhaDeAbertura(erro, arquivoExiste = arquivo.exists())) {
+            AcaoFalhaAbertura.EM_MEMORIA_SEM_ESPACO -> {
+                Log.w(TAG, "Sem espaço no celular: ${arquivo.path} intocado, banco abre só em memória.")
+                return Abertura(emMemoria(abrirEmMemoria), semEspacoNoDisco = true, pastaDeBackup = null)
             }
-            return Abertura(banco, semEspacoNoDisco = true, pastaDeBackup = null)
+            AcaoFalhaAbertura.EM_MEMORIA_PASSAGEIRO -> {
+                val seguidas = contador.ler() + 1
+                contador.gravar(seguidas)
+                if (seguidas < MAXIMO_PASSAGEIRAS_SEGUIDAS) {
+                    Log.w(TAG, "Erro passageiro nº $seguidas seguido: ${arquivo.path} intocado, banco abre só em memória.")
+                    return Abertura(
+                        emMemoria(abrirEmMemoria),
+                        semEspacoNoDisco = false,
+                        pastaDeBackup = null,
+                        aberturaPassageira = true,
+                    )
+                }
+                Log.w(TAG, "Erro passageiro $seguidas vezes seguidas: o banco vai para a quarentena.")
+            }
+            AcaoFalhaAbertura.QUARENTENA -> Unit
         }
 
         val backup = moverParaQuarentena(arquivo, pastaDeBackups, agora())
@@ -158,7 +246,14 @@ object BancoLocal {
         } catch (e: Exception) {
             throw IllegalStateException("Não foi possível criar o banco local", e)
         }
+        contador.zerar()
         return Abertura(banco, semEspacoNoDisco = false, pastaDeBackup = backup)
+    }
+
+    private fun emMemoria(abrirEmMemoria: () -> SoftSpendDatabase): SoftSpendDatabase = try {
+        abrirEmMemoria()
+    } catch (e: Exception) {
+        throw IllegalStateException("Não foi possível criar o banco local em memória", e)
     }
 
     /**

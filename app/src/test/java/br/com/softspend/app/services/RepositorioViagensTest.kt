@@ -65,6 +65,7 @@ class RepositorioViagensTest {
         val api = FakeListasAPI()
         var conectado = true
         var semEspaco = false
+        var bancoPassageiro = false
         var envios = 0
 
         /** Pasta temporária de notas (só nos testes que conferem a limpeza do comprovante). */
@@ -85,6 +86,7 @@ class RepositorioViagensTest {
             usuarioAtual = { s.usuario.id },
             estaConectado = { conectado },
             semEspaco = { semEspaco },
+            bancoPassageiro = { bancoPassageiro },
             relogio = s.relogio,
             pedirEnvio = { envios++ },
             aoMapearViagem = { id ->
@@ -1341,6 +1343,20 @@ class RepositorioViagensTest {
         // Apagar fica de fora (iOS): no pior caso o item reaparece, nada se perde.
         c.repo.apagarGasto(gasto.id)
         assertNotNull(c.s.gasto(gasto.id)!!.deletadoEm)
+    }
+
+    /** Só em memória por erro passageiro e sem internet: a mesma recusa, com a frase de fechar e abrir o app. */
+    @Test fun bancoPassageiroESemInternetRecusaComAFraseDeReabrir() = runTest {
+        c = Cenario().apply { conectado = false }
+        c.semEspaco = true
+        c.bancoPassageiro = true
+        try {
+            c.repo.criarViagem("X", LocalDate.of(2026, 9, 1), LocalDate.of(2026, 9, 2), BigDecimal("10"))
+            fail("esperava ErroSemEspaco")
+        } catch (e: ErroSemEspaco) {
+            assertEquals("Não foi possível abrir seus dados agora. Feche e abra o app de novo.", e.message)
+        }
+        assertEquals(0, c.s.ciclos().size)
     }
 
     @Test fun semEspacoComInternetGravaESemInternetComEspacoGrava() = runTest {

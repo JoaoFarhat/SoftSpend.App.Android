@@ -114,7 +114,7 @@ class RegistrarGastoViewModel(
             // A pessoa está no formulário: corrige o campo e tenta de novo.
             MotivoRecusa.ValorInvalido -> estado.copy(erroValor = RegistroRapido.texto(resultado))
             MotivoRecusa.SemUsuario -> estado.copy(resposta = RespostaRegistro.SemConta)
-            MotivoRecusa.SemEspaco, MotivoRecusa.DiaApagado ->
+            MotivoRecusa.SemEspaco, MotivoRecusa.BancoPassageiro, MotivoRecusa.DiaApagado ->
                 estado.copy(resposta = RespostaRegistro.Aviso(RegistroRapido.texto(resultado)))
         }
     }

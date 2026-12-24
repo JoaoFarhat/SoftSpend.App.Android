@@ -80,6 +80,8 @@ class InicioViewModel(
     private val usuarioId: () -> String? = { null },
     /** `BancoLocal.Abertura.semEspacoNoDisco` — recusa do "Lançar" antes de gravar. */
     private val semEspaco: () -> Boolean = { false },
+    /** `BancoLocal.Abertura.aberturaPassageira` — a recusa diz para fechar e abrir o app. */
+    private val bancoPassageiro: () -> Boolean = { false },
     /** Onde roda a leitura/gravação do JSON da fila (o teste troca). */
     private val despachanteIO: CoroutineDispatcher = Dispatchers.IO,
     /** `sync(forcar = true)` (do `SyncManager` em produção; contável nos testes). */
@@ -301,7 +303,7 @@ class InicioViewModel(
         viewModelScope.launch {
             try {
                 withContext(despachanteIO) {
-                    ViagemDoDia.lancar(compra, dia, repositorio, f, semEspaco)
+                    ViagemDoDia.lancar(compra, dia, repositorio, f, bancoPassageiro = bancoPassageiro, semEspaco = semEspaco)
                 }
                 sincronizar()
             } catch (e: CancellationException) {

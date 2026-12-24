@@ -1,6 +1,8 @@
 package br.com.softspend.app.models
 
 import android.content.Context
+import android.database.sqlite.SQLiteAccessPermException
+import android.database.sqlite.SQLiteCantOpenDatabaseException
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteDatabaseLockedException
 import android.database.sqlite.SQLiteDiskIOException
@@ -9,6 +11,7 @@ import android.database.sqlite.SQLiteFullException
 import android.system.ErrnoException
 import android.system.OsConstants
 import androidx.test.core.app.ApplicationProvider
+import br.com.softspend.app.models.BancoLocal.AcaoFalhaAbertura.EM_MEMORIA_PASSAGEIRO
 import br.com.softspend.app.models.BancoLocal.AcaoFalhaAbertura.EM_MEMORIA_SEM_ESPACO
 import br.com.softspend.app.models.BancoLocal.AcaoFalhaAbertura.QUARENTENA
 import java.io.File
@@ -48,6 +51,7 @@ class BancoLocalTest {
     private val pastaDeBackups: File = contexto.filesDir
     private val agora = Instant.parse("2026-12-07T04:29:45Z")
     private val abertos = mutableListOf<SoftSpendDatabase>()
+    private val contador = BancoLocal.ContadorDePassageiras(contexto)
 
     @After fun fechar() {
         abertos.forEach { it.close() }
@@ -58,57 +62,94 @@ class BancoLocalTest {
 
     @Test fun sqliteCheio() {
         // SQLITE_FULL (13), a forma que o Android dá ao disco cheio no SQLite.
-        assertEquals(EM_MEMORIA_SEM_ESPACO, BancoLocal.acaoAposFalhaDeAbertura(SQLiteFullException("database or disk is full")))
+        assertEquals(EM_MEMORIA_SEM_ESPACO, acao(SQLiteFullException("database or disk is full")))
     }
 
     @Test fun discoIoComSqliteFull() {
         val erro = SQLiteDiskIOException("disk I/O error (code 13 SQLITE_FULL)")
-        assertEquals(EM_MEMORIA_SEM_ESPACO, BancoLocal.acaoAposFalhaDeAbertura(erro))
+        assertEquals(EM_MEMORIA_SEM_ESPACO, acao(erro))
         // Outro erro de disco não é falta de espaço.
-        assertEquals(QUARENTENA, BancoLocal.acaoAposFalhaDeAbertura(SQLiteDiskIOException("disk I/O error (code 10)")))
+        assertEquals(QUARENTENA, acao(SQLiteDiskIOException("disk I/O error (code 10)")))
     }
 
     @Test fun enospc() {
         // ENOSPC direto, um andar abaixo do SQLite.
-        assertEquals(EM_MEMORIA_SEM_ESPACO, BancoLocal.acaoAposFalhaDeAbertura(ErrnoException("write", OsConstants.ENOSPC)))
-        assertEquals(QUARENTENA, BancoLocal.acaoAposFalhaDeAbertura(ErrnoException("write", OsConstants.EIO)))
+        assertEquals(EM_MEMORIA_SEM_ESPACO, acao(ErrnoException("write", OsConstants.ENOSPC)))
+        assertEquals(QUARENTENA, acao(ErrnoException("write", OsConstants.EIO)))
     }
 
     @Test fun arquivoSemEspaco() {
         // A escrita de arquivo recusada por disco cheio, como o libcore escreve.
         val erro = IOException("write failed: ENOSPC (No space left on device)")
-        assertEquals(EM_MEMORIA_SEM_ESPACO, BancoLocal.acaoAposFalhaDeAbertura(erro))
+        assertEquals(EM_MEMORIA_SEM_ESPACO, acao(erro))
     }
 
     @Test fun espacoEmErroSubjacente() {
         // O erro que chega costuma embrulhar a falta de espaço em outro maior.
         val sqlite = IllegalStateException("falha ao abrir", SQLiteException("erro", SQLiteFullException("cheio")))
-        assertEquals(EM_MEMORIA_SEM_ESPACO, BancoLocal.acaoAposFalhaDeAbertura(sqlite))
+        assertEquals(EM_MEMORIA_SEM_ESPACO, acao(sqlite))
 
         val errno = RuntimeException("falha", IOException("write failed", ErrnoException("write", OsConstants.ENOSPC)))
-        assertEquals(EM_MEMORIA_SEM_ESPACO, BancoLocal.acaoAposFalhaDeAbertura(errno))
+        assertEquals(EM_MEMORIA_SEM_ESPACO, acao(errno))
     }
 
     @Test fun bancoIncompativelMoveParaQuarentena() {
         // O erro do Room para banco de versão sem migração.
         val erro = IllegalStateException("A migration from 7 to 1 was required but not found.")
-        assertEquals(QUARENTENA, BancoLocal.acaoAposFalhaDeAbertura(erro))
+        assertEquals(QUARENTENA, acao(erro))
     }
 
-    @Test fun sqliteOcupadoMoveParaQuarentena() {
-        // SQLITE_BUSY não é falta de espaço (como no iOS).
-        assertEquals(QUARENTENA, BancoLocal.acaoAposFalhaDeAbertura(SQLiteDatabaseLockedException("database is locked")))
+    @Test fun sqliteOcupadoSemArquivoMoveParaQuarentena() {
+        // SQLITE_BUSY não é falta de espaço (como no iOS); sem arquivo não há o que proteger.
+        assertEquals(QUARENTENA, acao(SQLiteDatabaseLockedException("database is locked")))
+    }
+
+    // MARK: - Erro passageiro
+
+    /** Os erros passageiros: banco ocupado, sem permissão, que não abriu, e o `errno` de cada um. */
+    private fun errosPassageiros(): List<Throwable> = listOf(
+        SQLiteDatabaseLockedException("database is locked"),
+        SQLiteAccessPermException("attempt to write a readonly database"),
+        SQLiteCantOpenDatabaseException("unable to open database file"),
+        ErrnoException("open", OsConstants.EACCES),
+        ErrnoException("open", OsConstants.EPERM),
+        ErrnoException("open", OsConstants.EAGAIN),
+    )
+
+    @Test fun passageiroDiretoComArquivoAbreEmMemoria() {
+        for (erro in errosPassageiros()) {
+            assertEquals(erro.toString(), EM_MEMORIA_PASSAGEIRO, acao(erro, arquivoExiste = true))
+            assertEquals(erro.toString(), QUARENTENA, acao(erro, arquivoExiste = false))
+        }
+    }
+
+    @Test fun passageiroComoCausaComArquivoAbreEmMemoria() {
+        for (erro in errosPassageiros()) {
+            val embrulhado = IllegalStateException("falha ao abrir", IOException("por baixo", erro))
+            assertEquals(erro.toString(), EM_MEMORIA_PASSAGEIRO, acao(embrulhado, arquivoExiste = true))
+            assertEquals(erro.toString(), QUARENTENA, acao(embrulhado, arquivoExiste = false))
+        }
+    }
+
+    @Test fun outroErrnoComArquivoMoveParaQuarentena() {
+        assertEquals(QUARENTENA, acao(ErrnoException("read", OsConstants.EIO), arquivoExiste = true))
+        assertEquals(QUARENTENA, acao(RuntimeException("qualquer"), arquivoExiste = true))
+    }
+
+    @Test fun faltaDeEspacoVenceOPassageiro() {
+        val erro = ErrnoException("write", OsConstants.ENOSPC, SQLiteDatabaseLockedException("database is locked"))
+        assertEquals(EM_MEMORIA_SEM_ESPACO, acao(erro, arquivoExiste = true))
     }
 
     @Test fun erroQualquerMoveParaQuarentena() {
-        assertEquals(QUARENTENA, BancoLocal.acaoAposFalhaDeAbertura(RuntimeException("qualquer")))
+        assertEquals(QUARENTENA, acao(RuntimeException("qualquer")))
     }
 
     @Test fun causaCircularNaoTrava() {
         val a = RuntimeException("a")
         val b = RuntimeException("b", a)
         a.initCause(b)
-        assertEquals(QUARENTENA, BancoLocal.acaoAposFalhaDeAbertura(a))
+        assertEquals(QUARENTENA, acao(a))
     }
 
     // MARK: - Abertura de verdade
@@ -241,6 +282,132 @@ class BancoLocalTest {
         )
     }
 
+    /**
+     * Banco ocupado com o arquivo lá: as duas primeiras aberturas seguidas
+     * abrem só em memória sem tocar arquivo nenhum e o contador soma; na 3ª
+     * (o contador em 3) o banco vai para a quarentena, como hoje, e o novo
+     * abre — o que zera o contador.
+     */
+    @Test fun passageiroAbreEmMemoriaDuasVezesEQuarentenaNaTerceira() = runTest {
+        val conteudos = escreverArquivosDoBanco()
+        val contadorEmCadaTentativa = mutableListOf<Int>()
+        val ocupado: () -> SoftSpendDatabase = {
+            contadorEmCadaTentativa += contador.ler()
+            if (arquivo.exists()) throw SQLiteDatabaseLockedException("database is locked")
+            BancoLocal.construir(contexto)
+        }
+
+        for (vez in 1..2) {
+            val abertura = abrir(abrirNoArquivo = ocupado)
+
+            assertTrue(abertura.aberturaPassageira)
+            assertTrue(abertura.soEmMemoria)
+            assertFalse(abertura.semEspacoNoDisco)
+            assertNull(abertura.pastaDeBackup)
+            assertEquals(vez, contador.ler())
+            assertEquals(vez, preferencias().getInt(BancoLocal.CHAVE_PASSAGEIRAS_SEGUIDAS, -1))
+            // Nenhum arquivo movido, apagado ou escrito.
+            assertEquals(conteudos, lerArquivosDoBanco())
+            assertEquals(emptyList<String>(), backups())
+            // O banco em memória responde (vazio).
+            assertEquals(emptyList<CicloSoftex>(), abertura.banco.cicloDao().listar("u1"))
+        }
+
+        val terceira = abrir(abrirNoArquivo = ocupado)
+
+        // A 3ª tentou o arquivo com o contador em 2, somou para 3 e foi para a
+        // quarentena; o banco novo abriu com o contador ainda em 3.
+        assertEquals(listOf(0, 1, 2, 3), contadorEmCadaTentativa)
+        assertFalse(terceira.aberturaPassageira)
+        assertFalse(terceira.soEmMemoria)
+        val backup = terceira.pastaDeBackup!!
+        assertEquals("softspend-backup-20261207-042945", backup.name)
+        assertEquals(conteudos, conteudos.keys.associateWith { File(backup, it).readText() })
+        assertEquals(0, contador.ler())
+        assertFalse(preferencias().contains(BancoLocal.CHAVE_PASSAGEIRAS_SEGUIDAS))
+    }
+
+    /** Se a 3ª quarentena não resolve, o contador fica em 3 e o erro é o de sempre. */
+    @Test fun terceiraPassageiraQueNaoResolveDeixaOContadorEm3() {
+        escreverArquivosDoBanco()
+        contador.gravar(2)
+
+        try {
+            abrir(abrirNoArquivo = { throw SQLiteDatabaseLockedException("database is locked") })
+            fail("devia falhar")
+        } catch (e: IllegalStateException) {
+            assertEquals("Não foi possível criar o banco local", e.message)
+        }
+        assertEquals(3, contador.ler())
+        assertEquals(listOf("softspend-backup-20261207-042945"), backups())
+    }
+
+    /** Uma abertura boa zera o contador: a próxima passageira volta a contar do 1 e não vai para a quarentena. */
+    @Test fun aberturaBoaZeraOContador() {
+        val conteudos = escreverArquivosDoBanco()
+        val ocupado: () -> SoftSpendDatabase = { throw SQLiteAccessPermException("attempt to write a readonly database") }
+        abrir(abrirNoArquivo = ocupado)
+        abrir(abrirNoArquivo = ocupado)
+        assertEquals(2, contador.ler())
+
+        abrir(abrirNoArquivo = { BancoLocal.construirEmMemoria(contexto) })
+        assertEquals(0, contador.ler())
+        assertFalse(preferencias().contains(BancoLocal.CHAVE_PASSAGEIRAS_SEGUIDAS))
+
+        val depois = abrir(abrirNoArquivo = ocupado)
+        assertTrue(depois.aberturaPassageira)
+        assertEquals(1, contador.ler())
+        assertEquals(conteudos, lerArquivosDoBanco())
+        assertEquals(emptyList<String>(), backups())
+    }
+
+    /** Como causa (um `ErrnoException` por baixo) vale o mesmo: só em memória, nada movido. */
+    @Test fun passageiroComoCausaAbreEmMemoria() {
+        val conteudos = escreverArquivosDoBanco()
+
+        val abertura = abrir(
+            abrirNoArquivo = {
+                throw IllegalStateException("falha ao abrir", IOException("open", ErrnoException("open", OsConstants.EAGAIN)))
+            },
+        )
+
+        assertTrue(abertura.aberturaPassageira)
+        assertEquals(1, contador.ler())
+        assertEquals(conteudos, lerArquivosDoBanco())
+        assertEquals(emptyList<String>(), backups())
+    }
+
+    /** Sem arquivo, o "ocupado" não é passageiro: segue o caminho de sempre e o contador não soma. */
+    @Test fun passageiroSemArquivoNaoContaNemAbreEmMemoria() {
+        var tentativas = 0
+
+        val abertura = abrir(
+            abrirNoArquivo = {
+                tentativas += 1
+                if (tentativas == 1) throw SQLiteCantOpenDatabaseException("unable to open database file")
+                BancoLocal.construir(contexto)
+            },
+        )
+
+        assertFalse(abertura.aberturaPassageira)
+        assertFalse(abertura.soEmMemoria)
+        assertNull(abertura.pastaDeBackup)
+        assertEquals(2, tentativas)
+        assertEquals(0, contador.ler())
+    }
+
+    /** A falta de espaço segue igual: não soma no contador das passageiras. */
+    @Test fun faltaDeEspacoNaoMexeNoContador() {
+        escreverArquivosDoBanco()
+        contador.gravar(1)
+
+        val abertura = abrir(abrirNoArquivo = { throw SQLiteFullException("database or disk is full") })
+
+        assertTrue(abertura.semEspacoNoDisco)
+        assertFalse(abertura.aberturaPassageira)
+        assertEquals(1, contador.ler())
+    }
+
     // MARK: - Nome e poda das pastas (`QuarentenaArquivoTests`)
 
     /** Mesmo carimbo: o segundo destino ganha o sufixo de 8 caracteres e não colide com o primeiro. */
@@ -317,7 +484,13 @@ class BancoLocalTest {
             agora = { agora },
             abrirNoArquivo = abrirNoArquivo,
             abrirEmMemoria = { BancoLocal.construirEmMemoria(contexto) },
+            contador = contador,
         ).also { abertos += it.banco }
+
+    private fun acao(erro: Throwable, arquivoExiste: Boolean = false): BancoLocal.AcaoFalhaAbertura =
+        BancoLocal.acaoAposFalhaDeAbertura(erro, arquivoExiste)
+
+    private fun preferencias() = contexto.getSharedPreferences(BancoLocal.ARQUIVO_PREFERENCIAS, Context.MODE_PRIVATE)
 
     /** Os três arquivos do banco com um conteúdo conhecido; devolve nome → conteúdo. */
     private fun escreverArquivosDoBanco(): Map<String, String> {
