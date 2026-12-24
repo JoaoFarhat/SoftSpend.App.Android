@@ -16,6 +16,7 @@ import br.com.softspend.app.network.FakeSyncApi.Endpoint.POST_CICLO
 import br.com.softspend.app.network.FakeSyncApi.Endpoint.POST_DIAS_LOTE
 import br.com.softspend.app.network.FakeSyncApi.Endpoint.POST_GASTO
 import br.com.softspend.app.network.FakeSyncApi.Endpoint.PUT_GASTO
+import br.com.softspend.app.network.FakeSyncApi.Endpoint.UPLOAD_COMPROVANTE
 import br.com.softspend.app.network.SyncApi
 import br.com.softspend.app.network.jsonDaAPI
 import java.io.IOException
@@ -1037,6 +1038,341 @@ class SyncEngineTest {
         assertNull(gasto.quemPagou)
         assertEquals(SyncStatus.SYNCED, gasto.syncStatus)
         assertEquals(1, cenario.gastos().size)
+    }
+
+    // endregion
+
+    // region P4: gasto recusado pelo conteúdo para (docs/tratamento-erros-rede.md §6 e §7, casos 15 a 22)
+
+    private var enviosForcados = 0
+    private val repoP4 by lazy {
+        RepositorioViagens(
+            banco = cenario.banco,
+            api = listas,
+            usuarioAtual = { cenario.usuario.id },
+            estaConectado = { true },
+            semEspaco = { false },
+            relogio = cenario.relogio,
+            pedirEnvioForcado = { enviosForcados++ },
+        )
+    }
+
+    private fun recusa(codigo: Int) = APIError.ServerError("Dados inválidos", "req-teste", codigo)
+
+    /** Viagem e dia já no servidor e um gasto novo (R$ 25, sem `backendId`): só ele fica pendente. */
+    private suspend fun CenarioDeSync.gastoNovoComViagemNoServidor(): GastosDia {
+        criarViagemOffline(comGasto = false, gastoTotal = BigDecimal("25"))
+        check(sync(forcar = true) == 0)
+        val gasto = inserirGasto(dias().single().id)
+        api.limparChamadas()
+        return gasto
+    }
+
+    /** Viagem, dia e gasto no servidor, depois o gasto editado no aparelho: o PUT fica pendente. */
+    private suspend fun CenarioDeSync.gastoEditadoNoServidor(): GastosDia {
+        criarViagemOffline(gastoTotal = BigDecimal("25"))
+        check(sync(forcar = true) == 0)
+        val gasto = gastos().single()
+        editarGasto(gasto.id) { it.copy(titulo = "Almoço caro") }
+        api.limparChamadas()
+        return checkNotNull(gasto(gasto.id))
+    }
+
+    /** As três tentativas com o erro de conteúdo; confere o backoff das duas primeiras e a parada da 3ª. */
+    private suspend fun CenarioDeSync.tresRecusas(gastoId: java.util.UUID) {
+        val inicio = agora
+        assertEquals(1, sync(forcar = true))
+        checkNotNull(gasto(gastoId)).let {
+            assertEquals(SyncStatus.FAILED, it.syncStatus)
+            assertEquals(1, it.tentativas)
+            assertEquals(inicio.plusSeconds(120), it.proximaTentativaEm)
+            assertEquals("Dados inválidos", it.syncError)
+        }
+        relogio.avancar(121)
+        assertEquals(1, sync())
+        checkNotNull(gasto(gastoId)).let {
+            assertEquals(SyncStatus.FAILED, it.syncStatus)
+            assertEquals(2, it.tentativas)
+            assertEquals(agora.plusSeconds(240), it.proximaTentativaEm)
+            assertFalse(it.parou)
+        }
+        relogio.avancar(241)
+        assertEquals(1, sync())
+        checkNotNull(gasto(gastoId)).let {
+            assertEquals(SyncStatus.FAILED, it.syncStatus)
+            assertEquals(SyncEngine.ERRO_PAROU_DE_ENVIAR, it.syncError)
+            assertEquals(3, it.tentativas)
+            assertNull(it.proximaTentativaEm)
+            assertTrue(it.parou)
+        }
+    }
+
+    /** Caso 15: 400, 409, 413 e 422 no POST e no PUT do gasto: falhas 1 e 2 com backoff, a 3ª para. */
+    @Test fun erroDeConteudoNoPostENoPutParaNaTerceira() = runTest {
+        for (codigo in listOf(400, 409, 413, 422)) {
+            CenarioDeSync().use { c ->
+                val novo = c.gastoNovoComViagemNoServidor()
+                c.api.falhar(POST_GASTO, recusa(codigo))
+                c.tresRecusas(novo.id)
+                assertEquals("POST $codigo", listOf(POST_GASTO, POST_GASTO, POST_GASTO), c.api.chamadas)
+            }
+            CenarioDeSync().use { c ->
+                val editado = c.gastoEditadoNoServidor()
+                c.api.falhar(PUT_GASTO, recusa(codigo))
+                c.tresRecusas(editado.id)
+                assertEquals("PUT $codigo", listOf(PUT_GASTO, PUT_GASTO, PUT_GASTO), c.api.chamadas)
+            }
+        }
+    }
+
+    /** Caso 15, comprovante: 413 no envio da nota para o gasto na 3ª vez; depois nem o `forcar` manda a nota de novo. */
+    @Test fun notaGrandeDemaisParaOGasto() = runTest {
+        CenarioDeNota().use { c ->
+            val gasto = c.subirGastoSemNota()
+            c.repo.anexarComprovante(gasto.id, CenarioDeNota.foto(), "image/jpeg")
+            c.api.falhar(UPLOAD_COMPROVANTE, recusa(413))
+
+            repeat(2) {
+                assertEquals(1, c.sync(forcar = true))
+                val falhou = c.gasto()
+                assertFalse(falhou.parou)
+                assertEquals(it + 1, falhou.tentativas)
+                assertNotNull(falhou.proximaTentativaEm)
+            }
+            assertEquals(1, c.sync(forcar = true))
+            val parado = c.gasto()
+            assertTrue(parado.parou)
+            assertEquals(3, parado.tentativas)
+            assertNull(parado.proximaTentativaEm)
+            assertEquals(3, c.api.chamadas.count { it == UPLOAD_COMPROVANTE })
+            // A nota segue guardada no aparelho para o "Tentar de novo".
+            assertNotNull(parado.comprovanteDataCriptografado)
+
+            c.api.limparChamadas()
+            c.sync(forcar = true)
+            assertTrue(c.api.chamadas.isEmpty())
+        }
+    }
+
+    /** Caso 16: rede, 5xx, 403, 404 sem `request_id` e `daily_ai_limit` repetidos 10 vezes nunca param o gasto. */
+    @Test fun errosQueNaoSaoDeConteudoNuncaParam() = runTest {
+        val erros = listOf<Exception>(
+            FakeSyncApi.erroSimulado(),
+            APIError.ServerError("Indisponível", "req-teste", 503),
+            IOException("sem rede"),
+            APIError.ServerError("forbidden", "req-teste", 403),
+            FakeSyncApi.rotaInexistente(),
+            APIError.ServerError(APIError.CODIGO_LIMITE_DIARIO_IA, "req-teste", 429),
+        )
+        for (erro in erros) {
+            CenarioDeSync().use { c ->
+                val gasto = c.gastoNovoComViagemNoServidor()
+                c.api.falhar(POST_GASTO, erro)
+                repeat(10) { assertEquals(1, c.sync(forcar = true)) }
+                val depois = checkNotNull(c.gasto(gasto.id))
+                assertFalse("$erro", depois.parou)
+                assertEquals("$erro", 10, depois.tentativas)
+                assertEquals(SyncStatus.FAILED, depois.syncStatus)
+                assertNotNull(depois.proximaTentativaEm)
+                assertEquals(10, c.api.chamadas.count { it == POST_GASTO })
+            }
+        }
+    }
+
+    /** Caso 17: o gasto parado não é tentado nem com `forcar`; o outro gasto da fila sobe. Também vale para a exclusão. */
+    @Test fun gastoParadoNaoEhTentadoNemComForcar() = runTest {
+        val parado = cenario.gastoNovoComViagemNoServidor()
+        val outro = cenario.inserirGasto(cenario.dias().single().id, titulo = "Jantar")
+        cenario.alterarGasto(parado.id) {
+            it.copy(syncStatusRaw = SyncStatus.FAILED.valor, syncError = SyncEngine.ERRO_PAROU_DE_ENVIAR, tentativas = 3, proximaTentativaEm = null)
+        }
+
+        cenario.sync()
+        cenario.sync(forcar = true)
+
+        val criados = api.pedidosGasto.filterIsInstance<FakeSyncApi.PedidoDeGasto.Criar>().map { it.pedido.clientId }
+        assertEquals(listOf(outro.clientId), criados)
+        assertEquals(SyncStatus.SYNCED, cenario.gasto(outro.id)?.syncStatus)
+        assertTrue(checkNotNull(cenario.gasto(parado.id)).parou)
+        // Continua contando em "N alterações aguardando envio".
+        assertEquals(1, cenario.engine.contarPendentes(cenario.userId))
+
+        // Um parado já com `backendId` e apagado (sem passar pelo repositório) também não manda o DELETE.
+        cenario.alterarGasto(outro.id) {
+            it.copy(
+                deletadoEm = cenario.agora,
+                syncStatusRaw = SyncStatus.FAILED.valor,
+                syncError = SyncEngine.ERRO_PAROU_DE_ENVIAR,
+                tentativas = 3,
+                proximaTentativaEm = null,
+            )
+        }
+        api.limparChamadas()
+        cenario.sync(forcar = true)
+        assertFalse(DELETE_GASTO in api.chamadas)
+        assertTrue(api.chamadas.isEmpty())
+    }
+
+    /** Caso 18: "Tentar de novo" volta a `pending` do zero, pede o envio forçado, e o sync forçado sobe o gasto. */
+    @Test fun tentarDeNovoVoltaAFilaESobe() = runTest {
+        val gasto = cenario.gastoNovoComViagemNoServidor()
+        api.falhar(POST_GASTO, recusa(422))
+        cenario.tresRecusas(gasto.id)
+        api.pararDeFalhar(POST_GASTO)
+
+        repoP4.tentarDeNovoGasto(gasto.id)
+
+        val depois = checkNotNull(cenario.gasto(gasto.id))
+        assertEquals(SyncStatus.PENDING, depois.syncStatus)
+        assertEquals(0, depois.tentativas)
+        assertNull(depois.syncError)
+        assertNull(depois.proximaTentativaEm)
+        assertEquals(1, enviosForcados)
+
+        api.limparChamadas()
+        assertEquals(0, cenario.sync(forcar = true))
+        assertEquals(listOf(POST_GASTO), api.chamadas)
+        val enviado = checkNotNull(cenario.gasto(gasto.id))
+        assertEquals(SyncStatus.SYNCED, enviado.syncStatus)
+        assertNotNull(enviado.backendId)
+
+        // Num gasto que não parou, o botão não faz nada.
+        repoP4.tentarDeNovoGasto(gasto.id)
+        assertEquals(1, enviosForcados)
+        assertEquals(SyncStatus.SYNCED, cenario.gasto(gasto.id)?.syncStatus)
+    }
+
+    /** Caso 19: editar um gasto parado zera `tentativas` e o prazo; ele sobe na rodada seguinte, sem `forcar`. */
+    @Test fun editarGastoParadoVoltaDoZero() = runTest {
+        val gasto = cenario.gastoNovoComViagemNoServidor()
+        api.falhar(POST_GASTO, recusa(422))
+        cenario.tresRecusas(gasto.id)
+        api.pararDeFalhar(POST_GASTO)
+
+        repoP4.editarGasto(gasto.id, gasto.diaId, "Almoço corrigido", BigDecimal("30"), Categoria.ALIMENTACAO)
+
+        val editado = checkNotNull(cenario.gasto(gasto.id))
+        assertEquals(SyncStatus.PENDING, editado.syncStatus)
+        assertEquals(0, editado.tentativas)
+        assertNull(editado.proximaTentativaEm)
+        assertNull(editado.syncError)
+
+        api.limparChamadas()
+        assertEquals(0, cenario.sync())
+        assertEquals(listOf(POST_GASTO), api.chamadas)
+        assertEquals("Almoço corrigido", api.gastos.single().titulo)
+        assertEquals(SyncStatus.SYNCED, cenario.gasto(gasto.id)?.syncStatus)
+    }
+
+    /** Caso 10 segue valendo: editar um gasto em backoff comum mantém `tentativas` e o prazo. */
+    @Test fun editarGastoEmBackoffComumMantemAContagem() = runTest {
+        val gasto = cenario.gastoNovoComViagemNoServidor()
+        api.falhar(POST_GASTO, recusa(422))
+        assertEquals(1, cenario.sync(forcar = true))
+        val antes = checkNotNull(cenario.gasto(gasto.id))
+
+        repoP4.editarGasto(gasto.id, gasto.diaId, "Almoço corrigido", BigDecimal("30"), Categoria.ALIMENTACAO)
+
+        val depois = checkNotNull(cenario.gasto(gasto.id))
+        assertEquals(1, depois.tentativas)
+        assertEquals(antes.proximaTentativaEm, depois.proximaTentativaEm)
+    }
+
+    /** Caso 20 sem `backendId`: apagar o parado tira do banco e do total, sem nenhuma chamada. */
+    @Test fun apagarGastoParadoSemBackendIdSaiSemChamada() = runTest {
+        val gasto = cenario.gastoNovoComViagemNoServidor()
+        api.falhar(POST_GASTO, recusa(422))
+        cenario.tresRecusas(gasto.id)
+        assertValor("25", cenario.ciclo().gastoTotal)
+
+        repoP4.apagarGasto(gasto.id)
+
+        assertNull(cenario.gasto(gasto.id))
+        assertValor("0", cenario.ciclo().gastoTotal)
+        api.limparChamadas()
+        assertEquals(0, cenario.sync(forcar = true))
+        assertTrue(api.chamadas.isEmpty())
+    }
+
+    /** Caso 20 com `backendId`: apagar o parado marca a exclusão do zero e o DELETE sobe. */
+    @Test fun apagarGastoParadoComBackendIdMandaODelete() = runTest {
+        val gasto = cenario.gastoEditadoNoServidor()
+        api.falhar(PUT_GASTO, recusa(409))
+        cenario.tresRecusas(gasto.id)
+
+        repoP4.apagarGasto(gasto.id)
+
+        val marcado = checkNotNull(cenario.gasto(gasto.id))
+        assertNotNull(marcado.deletadoEm)
+        assertEquals(SyncStatus.PENDING, marcado.syncStatus)
+        assertEquals(0, marcado.tentativas)
+        assertNull(marcado.proximaTentativaEm)
+        assertNull(marcado.syncError)
+        assertValor("0", cenario.ciclo().gastoTotal)
+
+        api.limparChamadas()
+        assertEquals(0, cenario.sync())
+        assertEquals(listOf(DELETE_GASTO), api.chamadas)
+        assertTrue(api.gastos.isEmpty())
+        assertEquals(SyncStatus.SYNCED, cenario.gasto(gasto.id)?.syncStatus)
+    }
+
+    /** Caso 21: falha, falha, sucesso, falha, falha (todas de conteúdo) não para: o sucesso zera `tentativas`. */
+    @Test fun sucessoNoMeioZeraAContagemDeRecusas() = runTest {
+        val gasto = cenario.gastoNovoComViagemNoServidor()
+        api.falhar(POST_GASTO, recusa(422))
+        repeat(2) { assertEquals(1, cenario.sync(forcar = true)) }
+        api.pararDeFalhar(POST_GASTO)
+        assertEquals(0, cenario.sync(forcar = true))
+        assertEquals(0, cenario.gasto(gasto.id)?.tentativas)
+
+        cenario.editarGasto(gasto.id) { it.copy(titulo = "Almoço caro") }
+        api.falhar(PUT_GASTO, recusa(422))
+        repeat(2) { assertEquals(1, cenario.sync(forcar = true)) }
+
+        val depois = checkNotNull(cenario.gasto(gasto.id))
+        assertFalse(depois.parou)
+        assertEquals(2, depois.tentativas)
+        assertNotNull(depois.proximaTentativaEm)
+    }
+
+    /** Caso 22: a conta troca durante a 3ª recusa: nada é gravado (o gasto segue com 2 falhas, sem parar). */
+    @Test fun trocaDeContaNaTerceiraRecusaNaoGrava() = runTest {
+        val gasto = cenario.gastoNovoComViagemNoServidor()
+        api.falhar(POST_GASTO, recusa(422))
+        repeat(2) { assertEquals(1, cenario.sync(forcar = true)) }
+        val antes = checkNotNull(cenario.gasto(gasto.id))
+
+        val portao = api.segurar(POST_GASTO)
+        val tarefa = with(cenario) { iniciarSync(forcar = true) }
+        portao.aguardarChegada()
+        cenario.usuario.id = "outra-conta"
+        portao.liberar()
+        tarefa.await()
+
+        val depois = checkNotNull(cenario.gasto(gasto.id))
+        assertEquals(antes, depois)
+        assertEquals(2, depois.tentativas)
+        assertFalse(depois.parou)
+    }
+
+    /** Erro de conteúdo com o gasto editado durante o pedido: o conteúdo novo ainda não foi tentado, então não para. */
+    @Test fun recusaDeGastoEditadoDuranteOPedidoNaoPara() = runTest {
+        val gasto = cenario.gastoNovoComViagemNoServidor()
+        api.falhar(POST_GASTO, recusa(422))
+        repeat(2) { assertEquals(1, cenario.sync(forcar = true)) }
+
+        val portao = api.segurar(POST_GASTO)
+        val tarefa = with(cenario) { iniciarSync(forcar = true) }
+        portao.aguardarChegada()
+        cenario.editarGasto(gasto.id) { it.copy(titulo = "Almoço corrigido") }
+        portao.liberar()
+        tarefa.await()
+
+        val depois = checkNotNull(cenario.gasto(gasto.id))
+        assertFalse(depois.parou)
+        assertEquals(3, depois.tentativas)
+        assertNotNull(depois.proximaTentativaEm)
     }
 
     // endregion

@@ -108,13 +108,20 @@ sealed interface EstadoEnvio {
     data object ApagadoEmOutroAparelho : EstadoEnvio
     data object AguardandoAssinatura : EstadoEnvio
 
+    /**
+     * Erro de conteúdo (400, 409, 413, 422) na 3ª falha seguida: o motor parou
+     * de tentar este gasto (docs/tratamento-erros-rede.md §6, P4). O detalhe
+     * mostra "Tentar de novo" e "Apagar".
+     */
+    data object ParouDeEnviar : EstadoEnvio
+
     /** Ícone nas listas (`simbolo` do iOS): nulo quando enviado. */
     val simbolo: SimboloEnvio?
         get() = when (this) {
             Enviado -> null
             Aguardando -> SimboloEnvio.NUVEM_CORTADA
             AguardandoAssinatura -> SimboloEnvio.CADEADO
-            is Falhou, ApagadoEmOutroAparelho -> SimboloEnvio.ALERTA
+            is Falhou, ApagadoEmOutroAparelho, ParouDeEnviar -> SimboloEnvio.ALERTA
         }
 
     /** Frase do TalkBack; nula quando enviado. */
@@ -125,6 +132,7 @@ sealed interface EstadoEnvio {
             AguardandoAssinatura -> "Assinatura necessária"
             is Falhou -> "Falha ao enviar"
             ApagadoEmOutroAparelho -> SyncEngine.ERRO_APAGADO_EM_OUTRO_APARELHO
+            ParouDeEnviar -> SyncEngine.ERRO_PAROU_DE_ENVIAR
         }
 
     /** Texto do estado na linha "Envio" do detalhe. */
@@ -135,6 +143,7 @@ sealed interface EstadoEnvio {
             AguardandoAssinatura -> "Assinatura necessária"
             is Falhou -> "Falha ao enviar"
             ApagadoEmOutroAparelho -> "Apagado em outro aparelho"
+            ParouDeEnviar -> SyncEngine.ERRO_PAROU_DE_ENVIAR
         }
 
     /** Detalhe embaixo do [rotulo] no detalhe. */
@@ -149,12 +158,16 @@ sealed interface EstadoEnvio {
     enum class SimboloEnvio { NUVEM_CORTADA, CADEADO, ALERTA }
 
     companion object {
-        /** Precedência do `EstadoEnvio.de`: "apagado em outro aparelho" > "aguardando assinatura" > `syncStatus`. */
+        /**
+         * Precedência do `EstadoEnvio.de`: "apagado em outro aparelho" >
+         * "aguardando assinatura" > "parou de enviar" > `syncStatus`.
+         */
         fun de(syncStatus: SyncStatus, syncError: String?, syncErrorDaViagem: String?): EstadoEnvio {
             if (syncError == SyncEngine.ERRO_APAGADO_EM_OUTRO_APARELHO) return ApagadoEmOutroAparelho
             if (syncStatus != SyncStatus.SYNCED && syncErrorDaViagem == SyncEngine.ERRO_ASSINATURA_NECESSARIA) {
                 return AguardandoAssinatura
             }
+            if (syncStatus == SyncStatus.FAILED && syncError == SyncEngine.ERRO_PAROU_DE_ENVIAR) return ParouDeEnviar
             return when (syncStatus) {
                 SyncStatus.SYNCED -> Enviado
                 SyncStatus.FAILED -> Falhou(syncError ?: "Não foi possível enviar")

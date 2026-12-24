@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.softspend.app.componentes.BarraDeNavegacao
+import br.com.softspend.app.componentes.BotaoSecundario
 import br.com.softspend.app.componentes.DialogoDeErro
 import br.com.softspend.app.componentes.FalhaDeLeitura
 import br.com.softspend.app.componentes.ValorMonetario
@@ -166,6 +167,7 @@ fun DetalheGastoView(
                     aoDescartar = { vm.pedirDescarte() },
                     aoLancarDeNovo = { vm.lancarDeNovo() },
                     aoApagar = { vm.pedirApagar() },
+                    aoTentarDeNovo = { vm.tentarEnviarDeNovo() },
                 )
             }
         }
@@ -249,6 +251,7 @@ private fun Conteudo(
     aoDescartar: () -> Unit,
     aoLancarDeNovo: () -> Unit,
     aoApagar: () -> Unit,
+    aoTentarDeNovo: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -326,6 +329,28 @@ private fun Conteudo(
             }
             Divisoria()
             Linha("Envio") { Envio(item.gasto.estadoEnvio) }
+            // Gasto que parou de enviar (P4): as duas saídas embaixo da linha, uma
+            // em cima da outra (com letra 2x cada uma quebra a própria linha).
+            if (item.gasto.estadoEnvio == EstadoEnvio.ParouDeEnviar) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(Espaco.p),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = Espaco.g)
+                        .padding(bottom = Espaco.m),
+                ) {
+                    BotaoSecundario(titulo = "Tentar de novo", onClick = aoTentarDeNovo)
+                    TextButton(
+                        onClick = aoApagar,
+                        enabled = !apagando,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Text("Apagar", fontSize = 17.sp, color = coresTema.estouro, textAlign = TextAlign.Center)
+                    }
+                }
+            }
         }
 
         Spacer(Modifier.height(Espaco.g))
@@ -635,7 +660,7 @@ private fun Envio(estado: EstadoEnvio) {
     val cor: Color = when (estado) {
         EstadoEnvio.Enviado -> coresTema.texto
         EstadoEnvio.Aguardando, EstadoEnvio.AguardandoAssinatura -> coresTema.textoFraco
-        is EstadoEnvio.Falhou, EstadoEnvio.ApagadoEmOutroAparelho -> coresTema.estouro
+        is EstadoEnvio.Falhou, EstadoEnvio.ApagadoEmOutroAparelho, EstadoEnvio.ParouDeEnviar -> coresTema.estouro
     }
     val icone = when (estado.simbolo) {
         EstadoEnvio.SimboloEnvio.NUVEM_CORTADA -> Icons.Filled.CloudOff

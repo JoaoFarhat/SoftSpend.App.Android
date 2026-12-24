@@ -96,6 +96,21 @@ object PoliticaDeReenvio {
     fun ehFalhaDeTransporteOuServidor(erro: Throwable): Boolean =
         ehErroDeTransporte(erro) || (erro is APIError.ServerError && erro.statusCode in 500..599)
 
+    /** Códigos em que o servidor recusa o pedido pelo conteúdo: repetir o mesmo pedido dá o mesmo erro (P4). */
+    private val CODIGOS_DE_CONTEUDO = setOf(400, 409, 413, 422)
+
+    /**
+     * O servidor recusou o pedido pelo que ele leva (400, 409, 413 ou 422):
+     * na falha nº [FALHAS_ATE_PARAR] o gasto para de ser tentado
+     * (docs/tratamento-erros-rede.md §6, P4). Nenhum outro código conta: rede,
+     * 5xx, 401, 403, 404 e 429 (inclusive `daily_ai_limit`) nunca param.
+     */
+    fun ehErroDeConteudo(erro: Throwable): Boolean =
+        erro is APIError.ServerError && erro.statusCode in CODIGOS_DE_CONTEUDO
+
+    /** Falhas seguidas por erro de conteúdo até o gasto parar (P4). */
+    const val FALHAS_ATE_PARAR = 3
+
     /** Erro de transporte, o mesmo caso que conta como rede fora em [ehFalhaDeTransporteOuServidor]. */
     private fun ehErroDeTransporte(erro: Throwable): Boolean = erro is IOException
 

@@ -245,6 +245,7 @@ class ContainerDoApp(
         semEspaco = { bancoSoEmMemoria },
         bancoPassageiro = { aberturaPassageira },
         pedirEnvio = { syncManager.pedirSync() },
+        pedirEnvioForcado = { syncManager.pedirSync(forcar = true) },
         notas = notas,
         avisos = avisosDaViagem,
     )
