@@ -455,6 +455,26 @@ class DetalheGastoViewModel(
         _estado.update { it.copy(rotaLancarDeNovo = null) }
     }
 
+    // MARK: Gasto que parou de enviar (P4, docs/tratamento-erros-rede.md §6)
+
+    /**
+     * "Tentar de novo" da linha "Envio" do gasto parado: volta à fila e pede o
+     * envio forçado. Sem frase nova: se a gravação falhar, o gasto segue parado
+     * na tela e o botão continua lá.
+     */
+    fun tentarEnviarDeNovo() {
+        val id = gastoId ?: return
+        viewModelScope.launch {
+            try {
+                repositorio.tentarDeNovoGasto(id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // O gasto continua parado e o botão segue na tela.
+            }
+        }
+    }
+
     // MARK: Apagar gasto
 
     /** "Apagar gasto": pede confirmação antes. */

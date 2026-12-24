@@ -188,6 +188,13 @@ interface Repositorio {
         quemPagou: MarcaQuemPagou = MarcaQuemPagou.NaoMexeu,
     )
     suspend fun apagarGasto(gastoId: UUID)
+
+    /**
+     * "Tentar de novo" do gasto que parou de ser enviado (P4,
+     * docs/tratamento-erros-rede.md §6): volta a `pending`, sem erro, sem
+     * tentativa e sem prazo, e pede o envio forçado. Gasto que não parou fica como está.
+     */
+    suspend fun tentarDeNovoGasto(gastoId: UUID)
     suspend fun contarAlteracoesDaViagem(cicloId: UUID): Int
 
     /** Anexa (ou troca) a nota do gasto: arquivo cifrado novo, `pending`, e pede o envio. */
@@ -326,6 +333,8 @@ class RepositorioViagens(
     private val bancoPassageiro: () -> Boolean = { false },
     /** Pedido de envio depois de cada alteração local (produção: `SyncManager.pedirSync()`). */
     private val pedirEnvio: () -> Unit = {},
+    /** Pedido de envio forçado ("Tentar de novo"; produção: `SyncManager.pedirSync(forcar = true)`). */
+    private val pedirEnvioForcado: () -> Unit = pedirEnvio,
     /** As notas cifradas no aparelho (fase 5a); `null` nos testes que não mexem em nota. */
     private val notas: NotasCifradas? = null,
     /** Chamado a cada `Viagem` montada para as telas (o teste de releitura conta por viagem). */
@@ -1638,10 +1647,13 @@ class RepositorioViagens(
             val ciclo = cicloDao.buscar(diaNovo.cicloId, userId)?.takeIf { it.deletadoEm == null }
                 ?: throw DiaApagado()
             val diferenca = valor.subtract(gasto.valor)
+            // Gasto parado (P4): o conteúdo mudou, vale tentar já, do zero. Fora
+            // disso a edição mantém `tentativas` e o prazo (o backoff segue).
+            val base = if (gasto.parou) gasto.copy(tentativas = 0, proximaTentativaEm = null) else gasto
             gastoDao.atualizar(
                 quemPagou.aplicar(
                     moeda.aplicar(
-                        gasto.copy(
+                        base.copy(
                             titulo = LimiteTexto.titulo(titulo), valor = valor, categoriaRaw = categoria.valorServidor,
                             diaId = diaId, syncStatusRaw = SyncStatus.PENDING.valor, syncError = null,
                         ),
@@ -1662,19 +1674,40 @@ class RepositorioViagens(
 
     override suspend fun apagarGasto(gastoId: UUID) {
         val userId = usuarioAtual() ?: return
+        var notaSemDono: ComprovanteCifrado? = null
         banco.withTransaction {
             val gasto = gastoDao.buscar(gastoId, userId)?.takeIf { it.deletadoEm == null }
                 ?: return@withTransaction
             val dia = diaDao.buscar(gasto.diaId, userId)
             val ciclo = dia?.let { cicloDao.buscar(it.cicloId, userId) }
             if (ciclo != null) cicloDao.atualizar(ciclo.copy(gastoTotal = ciclo.gastoTotal.subtract(gasto.valor)), userId)
+            if (gasto.parou && gasto.backendId == null) {
+                // Parado (P4) sem `backendId`: o servidor recusou o POST pelo conteúdo,
+                // então o gasto não existe lá. Sai do aparelho sem DELETE nem POST de recuperação.
+                gastoDao.apagar(gasto.id, userId)
+                notaSemDono = gasto.comprovanteDataCriptografado
+                return@withTransaction
+            }
+            // Parado com `backendId`: o DELETE sobe do zero (sem erro, tentativa nem prazo).
+            val base = if (gasto.parou) gasto.copy(syncError = null, tentativas = 0, proximaTentativaEm = null) else gasto
             // Sempre marca (com ou sem backendId, T7): o syncDeletions decide.
             gastoDao.atualizar(
-                gasto.copy(deletadoEm = Instant.now(relogio), syncStatusRaw = SyncStatus.PENDING.valor),
+                base.copy(deletadoEm = Instant.now(relogio), syncStatusRaw = SyncStatus.PENDING.valor),
                 userId,
             )
         }
+        notaSemDono?.let { ponteiro -> notas?.apagar(userId, ponteiro) }
         pedirEnvio()
+    }
+
+    override suspend fun tentarDeNovoGasto(gastoId: UUID) {
+        val userId = usuarioAtual() ?: return
+        var voltou = false
+        banco.withTransaction {
+            val gasto = gastoDao.buscar(gastoId, userId)?.takeIf { it.parou } ?: return@withTransaction
+            voltou = gastoDao.atualizar(gasto.com(EstadoSync.tentarDeNovo()), userId)
+        }
+        if (voltou) pedirEnvioForcado()
     }
 
     /** `alteracoesNaoEnviadas` do iOS (só o Fechar viagem usa). */

@@ -227,7 +227,9 @@ class SyncEngine(
             return resultado
         }
 
-        fun falha(atual: EstadoSync, erro: String) = EstadoSync.falha(atual, erro, agoraDoRelogio(), sorteio)
+        /** [erroDeConteudo] só nos gastos (P4): a 3ª falha seguida por conteúdo para o gasto. */
+        fun falha(atual: EstadoSync, erro: String, erroDeConteudo: Boolean = false) =
+            EstadoSync.falha(atual, erro, agoraDoRelogio(), sorteio, erroDeConteudo)
 
         /** "Mudou durante o envio": o estado e o pedido de outra passada. */
         fun marcarMudou(): EstadoSync {
@@ -793,7 +795,8 @@ class SyncEngine(
         suspend fun syncGastos() {
             if (deveParar) return
             val gastos = gastoDao.listarParaEnviar(userId)
-                .filter { deveTentar(it.gasto.proximaTentativaEm) && it.gasto.id !in esperandoComprovante }
+                // Gasto parado (P4) nunca entra, nem com `forcar`: o prazo nulo dele quer dizer "tentar já".
+                .filter { !it.gasto.parou && deveTentar(it.gasto.proximaTentativaEm) && it.gasto.id !in esperandoComprovante }
                 .filterNot { jaEnviadoSemMudanca(it.gasto) }
             registrar("syncGastos: ${gastos.size} gasto(s) pendente(s)")
 
@@ -890,7 +893,12 @@ class SyncEngine(
                                 gravarGasto(gasto.id, "syncGastos-catch") { it.com(falha(it.estadoSync, ERRO_GASTO_NAO_ENCONTRADO)) }
                             }
                         } else {
-                            gravarGasto(gasto.id, "syncGastos-catch") { it.com(falha(it.estadoSync, mensagem(erro))) }
+                            // Editado durante o pedido recusado: o conteúdo novo ainda não foi
+                            // tentado, então a falha é comum (não para).
+                            val conteudo = PoliticaDeReenvio.ehErroDeConteudo(erro)
+                            gravarGasto(gasto.id, "syncGastos-catch") {
+                                it.com(falha(it.estadoSync, mensagem(erro), conteudo && FotoGasto(it) == foto))
+                            }
                         }
                     }
                 }
@@ -903,14 +911,16 @@ class SyncEngine(
 
         suspend fun syncComprovantes() {
             if (deveParar) return
-            val gastos = gastoDao.listarComprovantesParaEnviar(userId).filter { deveTentar(it.gasto.proximaTentativaEm) }
+            val gastos = gastoDao.listarComprovantesParaEnviar(userId)
+                .filter { !it.gasto.parou && deveTentar(it.gasto.proximaTentativaEm) }
             for (item in gastos) {
                 if (deveParar) break
                 val gasto = item.gasto
                 val backendId = gasto.backendId ?: continue
                 if (gastoSaiuComAViagem(gasto.id)) continue
+                val foto = FotoGasto(gasto)
                 val resultado = chamar(AlvoDoEnvio.Item(gasto.id), houveRequisicao = { it }) {
-                    envioDeComprovante.sincronizar(gasto, backendId, FotoGasto(gasto), this)
+                    envioDeComprovante.sincronizar(gasto, backendId, foto, this)
                 }
                 if (resultado is Resultado.Erro) {
                     val erro = resultado.erro
@@ -929,7 +939,11 @@ class SyncEngine(
                         registrar("syncComprovantes: nota indisponível agora, espera 60 s")
                         continue
                     }
-                    gravarGasto(gasto.id, "syncComprovantes-catch") { it.com(falha(it.estadoSync, mensagem(erro))) }
+                    // 413 da nota (grande demais) também é erro de conteúdo: a 3ª falha para o gasto.
+                    val conteudo = PoliticaDeReenvio.ehErroDeConteudo(erro)
+                    gravarGasto(gasto.id, "syncComprovantes-catch") {
+                        it.com(falha(it.estadoSync, mensagem(erro), conteudo && FotoGasto(it) == foto))
+                    }
                 }
             }
         }
@@ -948,7 +962,8 @@ class SyncEngine(
             if (deveParar) return
             val gastosApagados = gastoDao.listarApagadosNaoConcluidos(userId)
 
-            val gastos = gastoDao.listarApagadosParaEnviar(userId).filter { deveTentar(it.gasto.proximaTentativaEm) }
+            val gastos = gastoDao.listarApagadosParaEnviar(userId)
+                .filter { !it.gasto.parou && deveTentar(it.gasto.proximaTentativaEm) }
             registrar("syncDeletions: ${gastos.size} gasto(s) para apagar")
             for (item in gastos) {
                 if (deveParar) break
@@ -1247,6 +1262,12 @@ class SyncEngine(
 
         /** `syncError` da nota que a chave atual não abre (fase 5). A tela usa. */
         const val ERRO_NOTA_NAO_ABRE = "Nota não abre com a chave atual"
+
+        /**
+         * `syncError` do gasto que parou de ser tentado (P4, docs/tratamento-erros-rede.md §6):
+         * 3 erros de conteúdo (400, 409, 413, 422). É o marcador do [EstadoSync.parou]. A tela usa.
+         */
+        const val ERRO_PAROU_DE_ENVIAR = "Não foi possível enviar este gasto"
 
         /** `syncError` do dia que não voltou na resposta do lote. */
         const val ERRO_DIA_AUSENTE = "Falha ao sincronizar dia"
