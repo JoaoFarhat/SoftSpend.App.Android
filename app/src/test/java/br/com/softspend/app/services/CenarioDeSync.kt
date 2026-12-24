@@ -5,6 +5,7 @@ import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.CicloSoftex
 import br.com.softspend.app.models.DiaSoftex
 import br.com.softspend.app.models.GastosDia
+import br.com.softspend.app.models.PapelNaViagem
 import br.com.softspend.app.models.SoftSpendDatabase
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.bancoEmMemoria
@@ -94,6 +95,7 @@ internal class CenarioDeSync(val userId: String = "usuario-teste") : AutoCloseab
         diaria: BigDecimal = BigDecimal("100"),
         periodo: String = "01/09 - 03/09",
         dono: String = userId,
+        papel: String = PapelNaViagem.DONO,
     ): CicloSoftex {
         val ciclo = CicloSoftex(
             userId = dono,
@@ -103,6 +105,7 @@ internal class CenarioDeSync(val userId: String = "usuario-teste") : AutoCloseab
             periodo = periodo,
             titulo = titulo,
             criadoEm = criadoEm(),
+            papel = papel,
         )
         check(banco.cicloDao().inserir(ciclo, dono))
         return ciclo

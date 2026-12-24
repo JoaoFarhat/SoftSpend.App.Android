@@ -178,6 +178,8 @@ data class IntervaloDeViagem(
     val criadoEm: Instant,
     /** `null` = sem dias vivos e `periodo` ilegível (não entra na escolha). */
     val intervalo: Pair<LocalDate, LocalDate>?,
+    /** O papel de quem está logado; o início não usa, o destino dos atalhos usa. */
+    val papel: String = PapelNaViagem.DONO,
 )
 
 /**
@@ -220,7 +222,7 @@ fun cicloIdProximoDoPainel(intervalos: List<IntervaloDeViagem>, cicloAtualId: UU
 /** A [cicloIdProximoDoPainel] sobre viagens inteiras, para quem já tem a lista. */
 fun proximaViagemDoPainel(viagens: List<Viagem>, atual: Viagem?, fuso: ZoneId): Viagem? {
     val id = cicloIdProximoDoPainel(
-        viagens.map { IntervaloDeViagem(it.id, it.criadoEm, intervaloViagem(it, fuso)) },
+        viagens.map { IntervaloDeViagem(it.id, it.criadoEm, intervaloViagem(it, fuso), it.papel) },
         atual?.id,
     )
     return viagens.firstOrNull { it.id == id }
@@ -232,7 +234,7 @@ fun proximaViagemDoPainel(viagens: List<Viagem>, atual: Viagem?, fuso: ZoneId): 
  */
 fun cicloDoInicio(viagens: List<Viagem>, hoje: LocalDate, fuso: ZoneId): Viagem? {
     val id = cicloIdDoInicio(
-        viagens.map { IntervaloDeViagem(it.id, it.criadoEm, intervaloViagem(it, fuso)) },
+        viagens.map { IntervaloDeViagem(it.id, it.criadoEm, intervaloViagem(it, fuso), it.papel) },
         hoje,
     )
     return viagens.firstOrNull { it.id == id }
@@ -245,6 +247,25 @@ fun comecouAntes(a: Viagem, iniA: LocalDate, que: Viagem, iniB: LocalDate): Bool
 /** O mesmo desempate pelos `criadoEm` crus (a escolha leve do início, `cicloIdDoInicio`). */
 fun comecouAntes(criadoA: Instant, iniA: LocalDate, criadoB: Instant, iniB: LocalDate): Boolean =
     if (iniA != iniB) iniA < iniB else criadoA < criadoB
+
+/**
+ * Ordem da sobreposição nos atalhos: a viagem que não é de convidado vence a
+ * de convidado; entre duas do mesmo tipo vale o [comecouAntes]. Devolve
+ * `true` quando a primeira das duas viagens é a escolhida.
+ */
+fun vencePrimeiro(
+    papelA: String,
+    criadoA: Instant,
+    iniA: LocalDate,
+    papelB: String,
+    criadoB: Instant,
+    iniB: LocalDate,
+): Boolean {
+    val convidadoA = papelA == PapelNaViagem.CONVIDADO
+    val convidadoB = papelB == PapelNaViagem.CONVIDADO
+    if (convidadoA != convidadoB) return !convidadoA
+    return comecouAntes(criadoA, iniA, criadoB, iniB)
+}
 
 object ValoresViagem {
     /** Diária = total / dias, arredondada a 2 casas (`HALF_UP`). `dias <= 0` devolve 0. */

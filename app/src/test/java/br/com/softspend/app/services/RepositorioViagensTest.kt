@@ -7,6 +7,7 @@ import br.com.softspend.app.models.DiaSoftex
 import br.com.softspend.app.models.DiaSoftexResponse
 import br.com.softspend.app.models.GastosDia
 import br.com.softspend.app.models.GastosDiaResponse
+import br.com.softspend.app.models.PapelNaViagem
 import br.com.softspend.app.models.QuemPagou
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.Viagem
@@ -1380,6 +1381,56 @@ class RepositorioViagensTest {
         assertEquals(100, c.s.gastos().single().titulo.length)
         c.repo.criarViagem("B".repeat(120), LocalDate.of(2026, 9, 1), LocalDate.of(2026, 9, 2), BigDecimal("10"))
         assertEquals(100, c.s.ciclos().first { it.titulo.startsWith("B") }.titulo.length)
+    }
+
+    // endregion
+
+    // region destinoNoDia
+
+    private suspend fun viagemComDias(
+        cenario: Cenario,
+        titulo: String,
+        comecaEm: Long,
+        terminaEm: Long,
+        papel: String = PapelNaViagem.DONO,
+    ): CicloSoftex {
+        val ciclo = cenario.s.inserirCiclo(titulo = titulo, papel = papel)
+        for (deslocamento in comecaEm..terminaEm) {
+            cenario.s.inserirDia(ciclo.id, data = cenario.s.hoje(deslocamento))
+        }
+        return ciclo
+    }
+
+    @Test fun destinoNoDiaComConvidadoAntesEscolheASua() = runTest {
+        c = Cenario()
+        viagemComDias(c, "Do grupo", comecaEm = -2, terminaEm = 1, papel = PapelNaViagem.CONVIDADO)
+        val sua = viagemComDias(c, "Minha", comecaEm = -1, terminaEm = 1)
+
+        val destino = c.repo.destinoNoDia(c.s.hoje(), ZoneId.systemDefault())
+
+        assertEquals(sua.id, destino?.viagem?.id)
+        assertEquals(c.s.hoje(), destino?.dia?.data)
+    }
+
+    @Test fun destinoNoDiaEntreConvidadosEscolheAQueComecouPrimeiro() = runTest {
+        c = Cenario()
+        val primeira = viagemComDias(c, "Primeira", comecaEm = -2, terminaEm = 1, papel = PapelNaViagem.CONVIDADO)
+        viagemComDias(c, "Depois", comecaEm = -1, terminaEm = 1, papel = PapelNaViagem.CONVIDADO)
+
+        val destino = c.repo.destinoNoDia(c.s.hoje(), ZoneId.systemDefault())
+
+        assertEquals(primeira.id, destino?.viagem?.id)
+    }
+
+    @Test fun destinoNoDiaSoComConvidadoCobrindoEscolheEla() = runTest {
+        c = Cenario()
+        val convidado = viagemComDias(c, "Do grupo", comecaEm = -2, terminaEm = 1, papel = PapelNaViagem.CONVIDADO)
+        viagemComDias(c, "Minha futura", comecaEm = 2, terminaEm = 3)
+
+        val destino = c.repo.destinoNoDia(c.s.hoje(), ZoneId.systemDefault())
+
+        assertEquals(convidado.id, destino?.viagem?.id)
+        assertEquals(c.s.hoje(), destino?.dia?.data)
     }
 
     // endregion

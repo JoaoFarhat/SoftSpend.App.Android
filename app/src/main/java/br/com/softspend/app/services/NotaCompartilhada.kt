@@ -20,7 +20,7 @@ sealed interface DestinoDaNota {
     /** Logado, mas sem viagem para o botão "+" do Início: cria a viagem antes de lançar. */
     data object InicioSemViagem : DestinoDaNota
 
-    /** Abre o "Confirmar gasto" da viagem que o Início mostra, no dia de hoje. */
+    /** Abre o "Confirmar gasto" da viagem escolhida para hoje. */
     data class Lancar(val cicloId: UUID) : DestinoDaNota
 
     /** Há um formulário aberto: pergunta se descarta o que estava sendo preenchido. */
@@ -28,9 +28,10 @@ sealed interface DestinoDaNota {
 }
 
 /**
- * O destino da nota recebida. [viagemDoInicio] é o id da viagem do Início
- * apenas quando ela está em andamento — a mesma condição em que o botão "+"
- * aparece; nas viagens futuras e encerradas entra `null`, como quando não há
+ * O destino da nota recebida. [viagemDoInicio] é o id escolhido para receber
+ * o lançamento: a viagem do `destinoNoDia` de hoje; sem ela, a do Início
+ * apenas quando está em andamento — a mesma condição em que o botão "+"
+ * aparece. Nas viagens futuras e encerradas entra `null`, como quando não há
  * viagem nenhuma.
  *
  * Sem viagem aberta não há onde lançar, então o aviso dela vem antes da

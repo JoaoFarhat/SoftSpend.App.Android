@@ -4,6 +4,7 @@ import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.EstadoDaLeitura
 import br.com.softspend.app.models.Gasto
 import br.com.softspend.app.models.GastoComViagem
+import br.com.softspend.app.models.PapelNaViagem
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.cicloDoInicio
@@ -278,6 +279,7 @@ internal fun viagemDeTeste(
     total: BigDecimal = BigDecimal("2700"),
     diaria: BigDecimal = BigDecimal("450"),
     criadoEm: Instant = Instant.parse("2026-01-01T12:00:00Z"),
+    papel: String = PapelNaViagem.DONO,
 ): Viagem {
     val dias = generateSequence(ida) { it.plusDays(1) }
         .takeWhile { !it.isAfter(volta) }
@@ -287,6 +289,7 @@ internal fun viagemDeTeste(
         id = UUID.randomUUID(), backendId = null, titulo = titulo, valorTotal = total,
         gastoTotal = BigDecimal.ZERO, diaria = diaria, periodo = "", criadoEm = criadoEm,
         syncStatus = SyncStatus.SYNCED, syncError = null, podeTerSidoCriadoNoServidor = false, dias = dias,
+        papel = papel,
     )
 }
 

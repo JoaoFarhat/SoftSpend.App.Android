@@ -607,7 +607,9 @@ private fun ReceberNotaNasAbas(
         if (!pode || !navPronto || !nota.aguardando) return@LaunchedEffect
         // A viagem é procurada antes de tomar: se o efeito cair no meio (o app
         // trancou, foi para o fundo), a nota continua esperando.
-        val viagem = viagemDoBotaoMais(repositorio, container.relogio.hoje.value)
+        val hoje = container.relogio.hoje.value
+        val viagem = repositorio.destinoNoDia(hoje, container.relogio.fusoAgora())?.viagem?.id
+            ?: viagemDoBotaoMais(repositorio, hoje)
         // A consulta pode voltar em outra thread; o NavController só aceita a principal.
         withContext(Dispatchers.Main.immediate) {
             val formularioAberto = escondeAbas(navAbas.currentDestination?.route)
