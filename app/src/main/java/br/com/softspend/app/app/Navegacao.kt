@@ -49,7 +49,9 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import androidx.navigation.navigation
 import br.com.softspend.app.componentes.DialogoDeErro
+import br.com.softspend.app.componentes.FaixaBancoSoEmMemoria
 import br.com.softspend.app.componentes.larguraLegivel
+import br.com.softspend.app.componentes.textoDaFaixaDoBanco
 import br.com.softspend.app.models.EstadoViagem
 import br.com.softspend.app.models.ResumoViagem
 import br.com.softspend.app.models.textoAlteracoesAguardando
@@ -292,6 +294,9 @@ fun AbasApp(
 
     Scaffold(
         containerColor = coresTema.fundo,
+        topBar = {
+            FaixaBancoSoEmMemoria(textoDaFaixaDoBanco(container.semEspacoNoDisco, container.aberturaPassageira))
+        },
         bottomBar = {
             Column {
                 if (pendentes > 0) {
