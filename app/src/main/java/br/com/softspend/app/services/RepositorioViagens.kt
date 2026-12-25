@@ -35,9 +35,9 @@ import br.com.softspend.app.models.copiarOpenFinance
 import br.com.softspend.app.models.copiarPagoPor
 import br.com.softspend.app.models.diasValidos
 import br.com.softspend.app.models.intervaloDoPeriodo
+import br.com.softspend.app.models.ordemDosAtalhos
 import br.com.softspend.app.models.temAlteracaoLocal
 import br.com.softspend.app.models.temComprovanteValido
-import br.com.softspend.app.models.vencePrimeiro
 import br.com.softspend.app.network.APIError
 import br.com.softspend.app.network.ListasAPI
 import java.math.BigDecimal
@@ -478,13 +478,12 @@ class RepositorioViagens(
                     if (data < intervalo.first || data > intervalo.second) return@mapNotNull null
                     Triple(intervaloViagem, intervalo.first, intervalo.second)
                 }
-            val escolhido = candidatos.minWithOrNull { a, b ->
-                when {
-                    vencePrimeiro(a.first.papel, a.first.criadoEm, a.second, b.first.papel, b.first.criadoEm, b.second) -> -1
-                    vencePrimeiro(b.first.papel, b.first.criadoEm, b.second, a.first.papel, a.first.criadoEm, a.second) -> 1
-                    else -> 0
-                }
-            }?.first ?: return@withContext null
+            val ordem = ordemDosAtalhos<Triple<IntervaloDeViagem, LocalDate, LocalDate>>(
+                papel = { it.first.papel },
+                criadoEm = { it.first.criadoEm },
+                inicio = { it.second },
+            )
+            val escolhido = candidatos.minWithOrNull(ordem)?.first ?: return@withContext null
             val viagem = cicloDao.buscarComDias(escolhido.id, userId)
                 ?.takeIf { it.ciclo.deletadoEm == null }
                 ?.paraViagem() ?: return@withContext null

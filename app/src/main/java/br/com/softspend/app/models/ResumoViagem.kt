@@ -267,6 +267,24 @@ fun vencePrimeiro(
     return comecouAntes(criadoA, iniA, criadoB, iniB)
 }
 
+fun <T> ordemDosAtalhos(
+    papel: (T) -> String,
+    criadoEm: (T) -> Instant,
+    inicio: (T) -> LocalDate,
+): Comparator<T> = Comparator { a, b ->
+    when {
+        vencePrimeiro(
+            papel(a), criadoEm(a), inicio(a),
+            papel(b), criadoEm(b), inicio(b),
+        ) -> -1
+        vencePrimeiro(
+            papel(b), criadoEm(b), inicio(b),
+            papel(a), criadoEm(a), inicio(a),
+        ) -> 1
+        else -> 0
+    }
+}
+
 object ValoresViagem {
     /** Diária = total / dias, arredondada a 2 casas (`HALF_UP`). `dias <= 0` devolve 0. */
     fun diaria(total: BigDecimal, dias: Int): BigDecimal =

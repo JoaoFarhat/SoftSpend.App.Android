@@ -4,7 +4,7 @@ import br.com.softspend.app.models.Dia
 import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.diasValidos
 import br.com.softspend.app.models.intervaloViagem
-import br.com.softspend.app.models.vencePrimeiro
+import br.com.softspend.app.models.ordemDosAtalhos
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Collections
@@ -79,13 +79,12 @@ object ViagemDoDia {
             if (data < intervalo.first || data > intervalo.second) return@mapNotNull null
             viagem to intervalo.first
         }
-        val viagem = contendo.minWithOrNull { a, b ->
-            when {
-                vencePrimeiro(a.first.papel, a.first.criadoEm, a.second, b.first.papel, b.first.criadoEm, b.second) -> -1
-                vencePrimeiro(b.first.papel, b.first.criadoEm, b.second, a.first.papel, a.first.criadoEm, a.second) -> 1
-                else -> 0
-            }
-        }?.first ?: return null
+        val ordem = ordemDosAtalhos<Pair<Viagem, LocalDate>>(
+            papel = { it.first.papel },
+            criadoEm = { it.first.criadoEm },
+            inicio = { it.second },
+        )
+        val viagem = contendo.minWithOrNull(ordem)?.first ?: return null
         val dia = diasValidos(viagem).firstOrNull { it.data == data } ?: return null
         return Destino(viagem, dia)
     }
