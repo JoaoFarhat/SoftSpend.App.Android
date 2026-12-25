@@ -25,6 +25,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -103,7 +106,7 @@ fun ComprasSemViagemView(
                         color = coresTema.marcaTexto,
                         modifier = Modifier
                             .heightIn(min = 48.dp)
-                            .clickable(onClick = aoFechar)
+                            .clickable(role = Role.Button, onClick = aoFechar)
                             .padding(vertical = 12.dp),
                     )
                 }
@@ -154,6 +157,14 @@ private fun subtitulo(compra: CompraAguardandoViagem, fuso: ZoneId): String {
     return compra.cartao?.takeIf { it.isNotEmpty() }?.let { "$it · $quando" } ?: quando
 }
 
+internal fun rotuloDescartar(compra: CompraAguardandoViagem): String =
+    "Descartar ${compra.estabelecimento}, ${formatarBRL(compra.valor)}"
+
+internal fun rotuloLancar(compra: CompraAguardandoViagem, destino: ViagemDoDia.Destino): String =
+    "Lançar ${compra.estabelecimento}, ${formatarBRL(compra.valor)} em ${destino.viagem.titulo}, ${dataCurta(destino.dia.data)}"
+
+internal fun empilharAcoesDaCompra(fontScale: Float): Boolean = fontScale >= 1.5f
+
 /** O cartão de cada compra: ícone, estabelecimento, data e valor; as ações embaixo. */
 @Composable
 private fun CartaoCompra(
@@ -196,43 +207,83 @@ private fun CartaoCompra(
             }
             ValorMonetario(compra.valor, simbolo = false, cor = coresTema.texto)
         }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().padding(top = Espaco.m),
-        ) {
-            if (destino != null) {
-                Text(
-                    "Lançar em ${destino.viagem.titulo} · ${dataCurta(destino.dia.data)}",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = coresTema.marcaTexto,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .clickable(onClick = aoLancar)
-                        .padding(vertical = 12.dp),
+        if (empilharAcoesDaCompra(LocalDensity.current.fontScale)) {
+            Column(
+                horizontalAlignment = Alignment.Start,
+                modifier = Modifier.fillMaxWidth().padding(top = Espaco.m),
+            ) {
+                DestinoDaCompra(
+                    compra = compra,
+                    destino = destino,
+                    aoLancar = aoLancar,
+                    modifier = Modifier.fillMaxWidth(),
                 )
-            } else {
-                Text(
-                    "Crie a viagem desta data para lançar",
-                    fontSize = 13.sp,
-                    color = coresTema.textoFraco,
-                    maxLines = 2,
+                BotaoDescartar(compra = compra, aoDescartar = aoDescartar)
+            }
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(top = Espaco.m),
+            ) {
+                DestinoDaCompra(
+                    compra = compra,
+                    destino = destino,
+                    aoLancar = aoLancar,
                     modifier = Modifier.weight(1f),
                 )
+                Spacer(Modifier.padding(start = Espaco.p))
+                BotaoDescartar(compra = compra, aoDescartar = aoDescartar)
             }
-            Spacer(Modifier.padding(start = Espaco.p))
-            Text(
-                "Descartar",
-                fontSize = 13.sp,
-                color = coresTema.estouro,
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .clickable(onClick = aoDescartar)
-                    .padding(vertical = 12.dp),
-            )
         }
     }
+}
+
+@Composable
+private fun DestinoDaCompra(
+    compra: CompraAguardandoViagem,
+    destino: ViagemDoDia.Destino?,
+    aoLancar: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (destino != null) {
+        Text(
+            "Lançar em ${destino.viagem.titulo} · ${dataCurta(destino.dia.data)}",
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = coresTema.marcaTexto,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = modifier
+                .heightIn(min = 48.dp)
+                .clickable(role = Role.Button, onClick = aoLancar)
+                .padding(vertical = 12.dp)
+                .semantics { contentDescription = rotuloLancar(compra, destino) },
+        )
+    } else {
+        Text(
+            "Crie a viagem desta data para lançar",
+            fontSize = 13.sp,
+            color = coresTema.textoFraco,
+            maxLines = 2,
+            modifier = modifier,
+        )
+    }
+}
+
+@Composable
+private fun BotaoDescartar(
+    compra: CompraAguardandoViagem,
+    aoDescartar: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        "Descartar",
+        fontSize = 13.sp,
+        color = coresTema.estouro,
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clickable(role = Role.Button, onClick = aoDescartar)
+            .padding(vertical = 12.dp)
+            .semantics { contentDescription = rotuloDescartar(compra) },
+    )
 }
