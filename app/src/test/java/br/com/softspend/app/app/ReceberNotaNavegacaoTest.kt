@@ -1,5 +1,6 @@
 package br.com.softspend.app.app
 
+import android.database.sqlite.SQLiteException
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -17,8 +18,10 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import androidx.test.core.app.ApplicationProvider
 import br.com.softspend.app.models.AuthResponse
+import br.com.softspend.app.models.ERRO_LER_DADOS
 import br.com.softspend.app.models.PapelNaViagem
 import br.com.softspend.app.models.UserDTO
+import br.com.softspend.app.models.Viagem
 import br.com.softspend.app.models.bancoEmMemoria
 import br.com.softspend.app.network.CofreDeTokensFalso
 import br.com.softspend.app.network.FakeListasAPI
@@ -29,17 +32,24 @@ import br.com.softspend.app.services.ConsentimentoEmMemoria
 import br.com.softspend.app.services.GuardaUsuarioEmMemoria
 import br.com.softspend.app.services.NotaFiscal
 import br.com.softspend.app.services.RelogioDoDia
+import br.com.softspend.app.services.Repositorio
 import br.com.softspend.app.services.RepositorioViagens
 import br.com.softspend.app.services.SyncManager
+import br.com.softspend.app.services.ViagemDoDia
 import br.com.softspend.app.services.fusoDoCelular
+import br.com.softspend.app.services.viagemDeTeste
 import br.com.softspend.app.tema.SoftSpendTema
 import br.com.softspend.app.viewmodels.LancarGastoViewModel
 import java.math.BigDecimal
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -117,6 +127,27 @@ class ReceberNotaNavegacaoTest {
 
     private fun pdf() = NotaFiscal.Arquivo.Pdf(byteArrayOf(0x25, 0x50, 0x44, 0x46))
 
+    private class RepositorioDaNotaFalso(
+        base: Repositorio,
+        var destino: ViagemDoDia.Destino? = null,
+        var erroNoDestino: Exception? = null,
+        var viagemDoInicio: Viagem? = null,
+        var erroNaViagemDoInicio: Exception? = null,
+    ) : Repositorio by base {
+        override suspend fun destinoNoDia(data: LocalDate, fuso: ZoneId): ViagemDoDia.Destino? {
+            erroNoDestino?.let { throw it }
+            return destino
+        }
+
+        override fun observarViagemDoInicio(hoje: Flow<LocalDate>): Flow<Viagem?> = flow {
+            erroNaViagemDoInicio?.let { throw it }
+            emit(viagemDoInicio)
+        }
+    }
+
+    private fun repositorioDeBase(): Repositorio =
+        container(auth(logado = true)).repositorio.value!!
+
     private fun criarViagem(
         container: ContainerDoApp,
         titulo: String = "Recife, PE",
@@ -141,14 +172,23 @@ class ReceberNotaNavegacaoTest {
     private var aberto by mutableStateOf(true)
 
     /** As abas por baixo da cortina de verdade (`BloqueioView`), como na `MainActivity`. */
-    private fun abrirAbas(container: ContainerDoApp, repositorio: RepositorioViagens = container.repositorio.value!!) {
+    private fun abrirAbas(
+        container: ContainerDoApp,
+        repositorio: RepositorioViagens = container.repositorio.value!!,
+        repositorioDaNota: Repositorio = repositorio,
+    ) {
         regra.setContent {
             SoftSpendTema {
                 BloqueioView(trancado = trancado, aoDesbloquear = {}, aoVoltar = {}, aoSair = {}) {
                     if (aberto) {
                         val controlador = rememberNavController()
                         nav = controlador
-                        AbasApp(container = container, repositorio = repositorio, navAbas = controlador)
+                        AbasApp(
+                            container = container,
+                            repositorio = repositorio,
+                            navAbas = controlador,
+                            repositorioDaNota = repositorioDaNota,
+                        )
                     }
                 }
             }
@@ -160,6 +200,69 @@ class ReceberNotaNavegacaoTest {
     }
 
     private fun rotaAtual(): String? = nav?.currentDestination?.route
+
+    private val hojeDaBusca: LocalDate = LocalDate.of(2026, 7, 10)
+    private val fusoDaBusca: ZoneId = ZoneId.of("America/Sao_Paulo")
+
+    private fun viagemEmAndamentoDaBusca(): Viagem =
+        viagemDeTeste(ida = hojeDaBusca.plusDays(-1), volta = hojeDaBusca.plusDays(1))
+
+    @Test fun destinoNoDiaLancandoDevolveFalhouLeitura() = runBlocking {
+        val repositorio = RepositorioDaNotaFalso(
+            repositorioDeBase(),
+            erroNoDestino = SQLiteException("leitura"),
+        )
+
+        assertEquals(BuscaDaNota.FalhouLeitura, viagemParaANota(repositorio, hojeDaBusca, fusoDaBusca))
+    }
+
+    @Test fun viagemDoInicioLancandoDevolveFalhouLeitura() = runBlocking {
+        val repositorio = RepositorioDaNotaFalso(
+            repositorioDeBase(),
+            erroNaViagemDoInicio = SQLiteException("leitura"),
+        )
+
+        assertEquals(BuscaDaNota.FalhouLeitura, viagemParaANota(repositorio, hojeDaBusca, fusoDaBusca))
+    }
+
+    @Test fun destinoNoDiaComViagemDevolveAchou() = runBlocking {
+        val viagem = viagemEmAndamentoDaBusca()
+        val dia = viagem.dias.first { it.data == hojeDaBusca }
+        val repositorio = RepositorioDaNotaFalso(
+            repositorioDeBase(),
+            destino = ViagemDoDia.Destino(viagem, dia),
+        )
+
+        assertEquals(BuscaDaNota.Achou(viagem.id), viagemParaANota(repositorio, hojeDaBusca, fusoDaBusca))
+    }
+
+    @Test fun viagemDoInicioEmAndamentoDevolveAchou() = runBlocking {
+        val viagem = viagemEmAndamentoDaBusca()
+        val repositorio = RepositorioDaNotaFalso(repositorioDeBase(), viagemDoInicio = viagem)
+
+        assertEquals(BuscaDaNota.Achou(viagem.id), viagemParaANota(repositorio, hojeDaBusca, fusoDaBusca))
+    }
+
+    @Test fun semViagemParaANotaDevolveAchouNulo() = runBlocking {
+        val repositorio = RepositorioDaNotaFalso(repositorioDeBase())
+
+        assertEquals(BuscaDaNota.Achou(null), viagemParaANota(repositorio, hojeDaBusca, fusoDaBusca))
+    }
+
+    @Test fun leituraDoBancoFalhandoAvisaENotaSegueAguardando() {
+        val container = container(auth(logado = true))
+        val repositorio = RepositorioDaNotaFalso(
+            container.repositorio.value!!,
+            erroNoDestino = SQLiteException("leitura"),
+        )
+        container.notaRecebida.guardar(pdf())
+
+        abrirAbas(container, repositorioDaNota = repositorio)
+
+        esperarTexto(ERRO_LER_DADOS.mensagem)
+        assertTrue(container.notaRecebida.aguardando)
+        assertEquals(Rotas.INICIO, rotaAtual())
+    }
 
     // Regra 6: sem conta.
     @Test fun semSessaoAvisaNoEntrarENaoGuarda() {
