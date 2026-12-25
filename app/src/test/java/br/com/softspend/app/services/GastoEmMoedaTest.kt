@@ -23,6 +23,9 @@ class GastoEmMoedaTest {
         override fun gravar(chave: String, valor: String) {
             valores[chave] = valor
         }
+        override fun apagarTudo() {
+            valores.clear()
+        }
     }
 
     /** O arquivo do serviço não importa nada de Android nem de androidx: quem
@@ -122,6 +125,17 @@ class GastoEmMoedaTest {
         GastoEmMoeda.gravarUltimaCotacao(d("6.220000"), moeda = " eur ", guarda = guarda)
         assertEquals(d("6.22"), GastoEmMoeda.ultimaCotacao(moeda = "EUR", guarda = guarda))
         assertEquals(d("5.4321"), GastoEmMoeda.ultimaCotacao(moeda = "USD", guarda = guarda))
+    }
+
+    @Test fun apagarTudoLimpaAsUltimasCotacoes() {
+        val guarda = GuardaDeCotacoesEmMemoria()
+        GastoEmMoeda.gravarUltimaCotacao(d("6.21"), moeda = "EUR", guarda = guarda)
+        GastoEmMoeda.gravarUltimaCotacao(d("5.4321"), moeda = "USD", guarda = guarda)
+
+        guarda.apagarTudo()
+
+        assertNull(GastoEmMoeda.ultimaCotacao(moeda = "EUR", guarda = guarda))
+        assertNull(GastoEmMoeda.ultimaCotacao(moeda = "USD", guarda = guarda))
     }
 
     @Test fun ultimaCotacaoPequenaVoltaSemPassarPorDouble() {

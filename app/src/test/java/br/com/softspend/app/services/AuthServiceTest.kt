@@ -59,6 +59,7 @@ class AuthServiceTest {
         val dadosApagados = mutableListOf<String>()
         val notaRecebida = NotaRecebida()
         val consentimento = ConsentimentoEmMemoria()
+        val guardaCotacoes = GuardaDeCotacoesEmMemoria()
         /** Limpezas só da conta excluída (outra conta logada). */
         val dadosDaContaApagados = mutableListOf<String>()
         /** O marcador "apagar dados pendente": sobrevive a um novo [servico] (a "próxima abertura"). */
@@ -102,6 +103,7 @@ class AuthServiceTest {
             },
             esvaziarNotaRecebida = notaRecebida::esvaziar,
             consentimento = consentimento,
+            apagarCotacoes = guardaCotacoes::apagarTudo,
             relogio = { agora },
         )
     }
@@ -317,6 +319,19 @@ class AuthServiceTest {
         assertFalse(b.consentimento.avisoFatura)
     }
 
+    /** A última cotação usada é da conta que saiu, nunca do aparelho. */
+    @Test fun logoutApagaAsUltimasCotacoes() {
+        val b = bancada()
+        GastoEmMoeda.gravarUltimaCotacao(BigDecimal("6.21"), moeda = "EUR", guarda = b.guardaCotacoes)
+        GastoEmMoeda.gravarUltimaCotacao(BigDecimal("5.4321"), moeda = "USD", guarda = b.guardaCotacoes)
+        val auth = b.servico()
+
+        auth.logout()
+
+        assertNull(GastoEmMoeda.ultimaCotacao(moeda = "EUR", guarda = b.guardaCotacoes))
+        assertNull(GastoEmMoeda.ultimaCotacao(moeda = "USD", guarda = b.guardaCotacoes))
+    }
+
     /** Regra 8 do compartilhamento: sair da conta apaga a nota que ainda esperava. */
     @Test fun logoutEsvaziaANotaRecebida() {
         val b = bancada()
@@ -439,6 +454,7 @@ class AuthServiceTest {
         val auth = b.servico()
         auth.login("u1@x.com", "senha")
         b.refreshParaRevogar = "refresh-teste"
+        GastoEmMoeda.gravarUltimaCotacao(BigDecimal("6.21"), moeda = "EUR", guarda = b.guardaCotacoes)
 
         auth.deleteAccount()
 
@@ -451,6 +467,7 @@ class AuthServiceTest {
         assertNull(b.usuario.salvo)
         assertNull(b.cofre.accessToken)
         assertNull(b.cofre.refreshToken)
+        assertNull(GastoEmMoeda.ultimaCotacao(moeda = "EUR", guarda = b.guardaCotacoes))
         assertEquals(1, b.apagadas)
         assertEquals(1, b.descartadas)
         assertTrue(b.revogadas.isEmpty())

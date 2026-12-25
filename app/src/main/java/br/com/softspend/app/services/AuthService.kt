@@ -164,6 +164,11 @@ class AuthService(
      */
     private val consentimento: Consentimento = ConsentimentoEmMemoria(),
     /**
+     * Apaga a "última cotação usada" de cada moeda (`GuardaDeCotacoes.apagarTudo`):
+     * toda saída de sessão chama — ela é da conta que saiu, não do aparelho.
+     */
+    private val apagarCotacoes: () -> Unit = {},
+    /**
      * O marcador "apagar dados de <userId> pendente" (docs/exclusao-de-conta.md):
      * gravado antes do `DELETE /auth/conta`, só sai quando a limpeza local
      * terminou sem falha. No aparelho é um arquivo em `noBackupFilesDir`
@@ -330,6 +335,8 @@ class AuthService(
         runCatching { desligarBloqueio() }
         // O aceite da leitura por IA era da conta que saiu: a próxima responde por si.
         runCatching { consentimento.zerar() }
+        // A última cotação usada também era da conta que saiu: não pode aparecer para a próxima.
+        runCatching { apagarCotacoes() }
         _estado.update { it.copy(usuarioAtual = null, autenticado = false) }
         // O resumo do widget sai depois de a sessão já estar sem usuário: um
         // resumo que o atualizador montou antes não é regravado por cima (ele
@@ -642,6 +649,7 @@ class AuthService(
             desligarBloqueio: () -> Unit = {},
             esvaziarNotaRecebida: () -> Unit = {},
             cancelarLembrete: () -> Unit = {},
+            apagarCotacoes: () -> Unit = {},
         ): AuthService {
             val escopo = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
             val cofre = CofreKeystore(contexto)
@@ -714,6 +722,7 @@ class AuthService(
                 esvaziarNotaRecebida = esvaziarNotaRecebida,
                 cancelarLembrete = cancelarLembrete,
                 consentimento = ConsentimentoSalvo(contexto),
+                apagarCotacoes = apagarCotacoes,
                 relogio = relogio,
                 comTravaDosTokens = { bloco -> rede.comTravaDosTokens(bloco) },
                 apiDeViagemCompartilhada = rede,

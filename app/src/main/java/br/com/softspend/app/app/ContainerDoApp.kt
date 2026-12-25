@@ -28,6 +28,7 @@ import br.com.softspend.app.services.ConsentimentoSalvo
 import br.com.softspend.app.services.FotoDoServidor
 import br.com.softspend.app.services.GuardaDeCotacoes
 import br.com.softspend.app.services.GuardaTema
+import br.com.softspend.app.services.GuardaValoresDeTexto
 import br.com.softspend.app.services.LeituraComprovante
 import br.com.softspend.app.services.NotaFiscal
 import br.com.softspend.app.services.NotaRecebida
@@ -92,6 +93,8 @@ class ContainerDoApp(
     private val contexto: Context,
     /** O tema de Perfil e ajustes; a raiz (`MainActivity`) observa o mesmo. */
     val guardaTema: GuardaTema = TemaSalvo(contexto),
+    /** A última cotação usada em cada moeda; a mesma que a saída de sessão apaga. */
+    private val guardaCotacoes: GuardaValoresDeTexto = GuardaDeCotacoes(contexto),
     /** As notas cifradas (fase 5a); `null` nos testes de navegação. */
     val notas: NotasCifradas? = null,
     /** A fila "sem viagem" (fase 5e); `null` nos testes que não a usam. */
@@ -385,9 +388,6 @@ class ContainerDoApp(
             guardaCotacoes = guardaCotacoes,
         )
     }
-
-    /** A última cotação usada em cada moeda (o `UserDefaults` do iOS). */
-    private val guardaCotacoes by lazy { GuardaDeCotacoes(contexto) }
 
     /**
      * O Detalhe com o comprovante (fase 5c, §8.4): a nota local abre pela

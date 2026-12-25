@@ -15,6 +15,7 @@ import java.util.Locale
 interface GuardaValoresDeTexto {
     fun ler(chave: String): String?
     fun gravar(chave: String, valor: String)
+    fun apagarTudo()
 }
 
 /**
