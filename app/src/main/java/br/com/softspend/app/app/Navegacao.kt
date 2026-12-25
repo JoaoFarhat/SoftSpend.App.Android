@@ -52,6 +52,7 @@ import br.com.softspend.app.componentes.DialogoDeErro
 import br.com.softspend.app.componentes.FaixaBancoSoEmMemoria
 import br.com.softspend.app.componentes.larguraLegivel
 import br.com.softspend.app.componentes.textoDaFaixaDoBanco
+import br.com.softspend.app.models.ERRO_LER_DADOS
 import br.com.softspend.app.models.EstadoViagem
 import br.com.softspend.app.models.ResumoViagem
 import br.com.softspend.app.models.textoAlteracoesAguardando
@@ -82,7 +83,9 @@ import br.com.softspend.app.services.Repositorio
 import br.com.softspend.app.services.destinoDaNota
 import br.com.softspend.app.tema.coresTema
 import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import br.com.softspend.app.viewmodels.AbasViewModel
@@ -280,6 +283,7 @@ fun AbasApp(
     container: ContainerDoApp,
     repositorio: br.com.softspend.app.services.RepositorioViagens,
     navAbas: NavHostController = rememberNavController(),
+    repositorioDaNota: Repositorio = repositorio,
 ) {
     val fabrica = remember(repositorio) { container.fabrica(repositorio) }
     val abas: AbasViewModel = viewModel(factory = fabrica)
@@ -290,7 +294,7 @@ fun AbasApp(
     val abaAtual = Aba.entries.firstOrNull { entradaAtual?.destination?.parent?.route == it.grafo || rotaAtual == it.grafo }
 
     val entrega = remember { EntregaDaNota() }
-    ReceberNotaNasAbas(container = container, repositorio = repositorio, navAbas = navAbas, entrega = entrega)
+    ReceberNotaNasAbas(container = container, repositorio = repositorioDaNota, navAbas = navAbas, entrega = entrega)
 
     Scaffold(
         containerColor = coresTema.fundo,
@@ -570,6 +574,23 @@ internal suspend fun viagemDoBotaoMais(repositorio: Repositorio, hoje: LocalDate
     return viagem.id.takeIf { ResumoViagem(viagem, hoje).estado is EstadoViagem.Durante }
 }
 
+internal sealed interface BuscaDaNota {
+    data class Achou(val cicloId: UUID?) : BuscaDaNota
+    data object FalhouLeitura : BuscaDaNota
+}
+
+internal suspend fun viagemParaANota(repositorio: Repositorio, hoje: LocalDate, fuso: ZoneId): BuscaDaNota =
+    try {
+        BuscaDaNota.Achou(
+            repositorio.destinoNoDia(hoje, fuso)?.viagem?.id
+                ?: viagemDoBotaoMais(repositorio, hoje),
+        )
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        BuscaDaNota.FalhouLeitura
+    }
+
 /** Sem ninguém logado (regra 6): a nota sai sem ser guardada e o "Entrar" avisa. */
 @Composable
 private fun NotaRecebidaSemConta(nota: NotaRecebida) {
@@ -599,6 +620,7 @@ private fun ReceberNotaNasAbas(
     val chegadas by nota.chegadas.collectAsState()
     var pergunta by remember { mutableStateOf<NotaParaLancar?>(null) }
     var semViagem by remember { mutableStateOf(false) }
+    var erroLeitura by remember { mutableStateOf(false) }
     // O NavHost das abas é composto depois (dentro do Scaffold): antes da primeira tela, o
     // controlador ainda não tem o mapa e navegar derruba o app (app aberto pelo "Compartilhar").
     val navPronto = navAbas.currentBackStackEntryAsState().value != null
@@ -607,9 +629,15 @@ private fun ReceberNotaNasAbas(
         if (!pode || !navPronto || !nota.aguardando) return@LaunchedEffect
         // A viagem é procurada antes de tomar: se o efeito cair no meio (o app
         // trancou, foi para o fundo), a nota continua esperando.
+        erroLeitura = false
         val hoje = container.relogio.hoje.value
-        val viagem = repositorio.destinoNoDia(hoje, container.relogio.fusoAgora())?.viagem?.id
-            ?: viagemDoBotaoMais(repositorio, hoje)
+        val viagem = when (val busca = viagemParaANota(repositorio, hoje, container.relogio.fusoAgora())) {
+            BuscaDaNota.FalhouLeitura -> {
+                erroLeitura = true
+                return@LaunchedEffect
+            }
+            is BuscaDaNota.Achou -> busca.cicloId
+        }
         // A consulta pode voltar em outra thread; o NavController só aceita a principal.
         withContext(Dispatchers.Main.immediate) {
             val formularioAberto = escondeAbas(navAbas.currentDestination?.route)
@@ -630,6 +658,7 @@ private fun ReceberNotaNasAbas(
     }
 
     if (semViagem) AvisoDaNotaRecebida(TextosNotaRecebida.SEM_VIAGEM) { semViagem = false }
+    if (erroLeitura) AvisoDaNotaRecebida(ERRO_LER_DADOS.mensagem) { erroLeitura = false }
 
     pergunta?.let { aguardando ->
         QuandoDestrancado {
