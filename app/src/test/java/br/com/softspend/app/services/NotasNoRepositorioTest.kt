@@ -237,6 +237,67 @@ class NotasNoRepositorioTest {
         assertEquals(envios + 1, c.envios)
     }
 
+    private suspend fun marcarParado(gastoId: UUID) {
+        c.s.alterarGasto(gastoId) {
+            it.copy(
+                syncStatusRaw = SyncStatus.FAILED.valor,
+                syncError = SyncEngine.ERRO_PAROU_DE_ENVIAR,
+                tentativas = 3,
+                proximaTentativaEm = null,
+            )
+        }
+    }
+
+    @Test fun trocarANotaDeGastoParadoRecomecaAContagem() = runTest {
+        val gasto = c.subirGastoSemNota()
+        c.repo.anexarComprovante(gasto.id, foto, "image/jpeg")
+        marcarParado(gasto.id)
+
+        c.repo.anexarComprovante(gasto.id, CenarioDeNota.foto("MENOR"), "image/jpeg")
+
+        val depois = c.gasto()
+        assertEquals(SyncStatus.PENDING, depois.syncStatus)
+        assertNull(depois.syncError)
+        assertEquals(0, depois.tentativas)
+        assertNull(depois.proximaTentativaEm)
+    }
+
+    @Test fun removerANotaDeGastoParadoRecomecaAContagem() = runTest {
+        val gasto = c.subirGastoSemNota()
+        c.repo.anexarComprovante(gasto.id, foto, "image/jpeg")
+        marcarParado(gasto.id)
+
+        c.repo.removerComprovante(gasto.id)
+
+        val depois = c.gasto()
+        assertEquals(SyncStatus.PENDING, depois.syncStatus)
+        assertNull(depois.syncError)
+        assertEquals(0, depois.tentativas)
+        assertNull(depois.proximaTentativaEm)
+    }
+
+    @Test fun trocarANotaEmFalhaComumMantemTentativasEPrazo() = runTest {
+        val gasto = c.subirGastoSemNota()
+        c.repo.anexarComprovante(gasto.id, foto, "image/jpeg")
+        val prazo = c.s.agora.plusSeconds(240)
+        c.s.alterarGasto(gasto.id) {
+            it.copy(
+                syncStatusRaw = SyncStatus.FAILED.valor,
+                syncError = "Dados inválidos",
+                tentativas = 2,
+                proximaTentativaEm = prazo,
+            )
+        }
+
+        c.repo.anexarComprovante(gasto.id, CenarioDeNota.foto("MENOR"), "image/jpeg")
+
+        val depois = c.gasto()
+        assertEquals(SyncStatus.PENDING, depois.syncStatus)
+        assertEquals("Dados inválidos", depois.syncError)
+        assertEquals(2, depois.tentativas)
+        assertEquals(prazo, depois.proximaTentativaEm)
+    }
+
     /** Remover um gasto que não existe não apaga arquivo nenhum. */
     @Test fun removerQueFalhaNaoApagaArquivo() = runTest {
         val gasto = c.subirGastoSemNota()

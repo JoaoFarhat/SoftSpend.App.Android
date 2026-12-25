@@ -30,8 +30,8 @@ data class EstadoSync(
      * P4 (docs/tratamento-erros-rede.md §6): o gasto parou de ser tentado
      * depois de 3 erros de conteúdo. O `proximaTentativaEm` dele é `null`
      * (que quer dizer "tentar já"), então o motor o filtra fora de todas as
-     * etapas, inclusive com `forcar`. Só "Tentar de novo", editar ou apagar
-     * o tiram daqui.
+     * etapas, inclusive com `forcar`. Só "Tentar de novo", editar, trocar ou
+     * remover a nota, ou apagar o tiram daqui.
      */
     val parou: Boolean
         get() = syncStatus == SyncStatus.FAILED && syncError == SyncEngine.ERRO_PAROU_DE_ENVIAR
