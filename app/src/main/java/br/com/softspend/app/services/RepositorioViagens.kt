@@ -1552,7 +1552,10 @@ class RepositorioViagens(
                 val gasto = gastoDao.buscar(gastoId, userId)?.takeIf { it.deletadoEm == null }
                     ?: throw GastoApagado()
                 anterior = gasto.comprovanteDataCriptografado
-                val atualizado = gasto.copy(
+                // Gasto parado (P4): a nota mudou, vale tentar já, do zero. Fora
+                // disso a troca mantém `tentativas` e o prazo (o backoff segue).
+                val base = if (gasto.parou) gasto.copy(syncError = null, tentativas = 0, proximaTentativaEm = null) else gasto
+                val atualizado = base.copy(
                     comprovanteDataCriptografado = novo,
                     comprovanteMime = mime,
                     comprovanteParaRemover = false,
@@ -1580,7 +1583,9 @@ class RepositorioViagens(
             val gasto = gastoDao.buscar(gastoId, userId)?.takeIf { it.deletadoEm == null }
                 ?: throw GastoApagado()
             anterior = gasto.comprovanteDataCriptografado
-            val atualizado = gasto.copy(
+            // Como na troca: gasto parado recomeça do zero; falha comum segue o backoff.
+            val base = if (gasto.parou) gasto.copy(syncError = null, tentativas = 0, proximaTentativaEm = null) else gasto
+            val atualizado = base.copy(
                 comprovanteDataCriptografado = null,
                 comprovanteParaRemover = true,
                 syncStatusRaw = SyncStatus.PENDING.valor,

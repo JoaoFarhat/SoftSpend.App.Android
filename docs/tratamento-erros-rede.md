@@ -122,7 +122,8 @@ com o teto de 3600 s depois do sorteio (§2), e o freio é o do §4. As demais:
   - **Tentar de novo** (`RepositorioViagens.tentarDeNovoGasto`): `pending`, sem erro, `tentativas = 0`, sem prazo, e
     pede `sync(forcar = true)`. **Apagar** usa o `apagarGasto` de hoje (com o diálogo de confirmação da tela): sem
     `backendId` sai do banco e desconta do total; com `backendId` marca a exclusão (`pending`, `tentativas = 0`) e o
-    DELETE sobe. **Editar** um gasto parado também zera `tentativas` e o prazo (o conteúdo mudou, vale tentar).
+    DELETE sobe. **Editar** um gasto parado também zera `tentativas` e o prazo (o conteúdo mudou, vale tentar);
+    **trocar ou remover a nota** de um parado faz o mesmo (sem erro, `tentativas = 0`, sem prazo).
   - **Tela:** `EstadoEnvio.ParouDeEnviar` (símbolo de alerta, rótulo "Não foi possível enviar este gasto", sem
     detalhe) no detalhe do gasto (`scenes/DetalheGastoView.kt`, linha "Envio"), com os botões "Tentar de novo" e
     "Apagar". Nenhuma outra frase nova; a lista usa o mesmo símbolo (`IconeEstadoEnvio`).
