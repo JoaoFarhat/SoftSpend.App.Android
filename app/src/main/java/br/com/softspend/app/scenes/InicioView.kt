@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
@@ -221,7 +222,7 @@ fun InicioView(
                                             modifier = Modifier
                                                 .widthIn(min = 48.dp)
                                                 .heightIn(min = 48.dp)
-                                                .clickable { irPara("todos_gastos?filtro=todos") }
+                                                .clickable(role = Role.Button) { irPara("todos_gastos?filtro=todos") }
                                                 .padding(vertical = 12.dp),
                                         )
                                     }
@@ -434,7 +435,7 @@ private fun TopoInicio(usuario: UsuarioMenu, aoPerfil: () -> Unit, aoSair: () ->
                 destacado = menuAberto,
                 modifier = Modifier
                     .heightIn(min = 48.dp)
-                    .clickable { menuAberto = !menuAberto }
+                    .clickable(role = Role.Button) { menuAberto = !menuAberto }
                     .padding(Espaco.p)
                     .semantics {
                         contentDescription = if (menuAberto) "Fechar menu da conta" else "Menu da conta"

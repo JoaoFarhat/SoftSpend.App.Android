@@ -1,11 +1,24 @@
 package br.com.softspend.app.scenes
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.comoLocalDate
 import br.com.softspend.app.services.CompraAguardandoViagem
@@ -20,6 +33,8 @@ import java.util.TimeZone
 import java.util.UUID
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -58,13 +73,22 @@ class ComprasSemViagemViewTest {
     )
 
     /** Destino da compra na viagem 13–15/11 (como o `abrirFila` do Início resolve). */
-    private fun destino(compra: CompraAguardandoViagem): ViagemDoDia.Destino {
+    private fun destino(compra: CompraAguardandoViagem, titulo: String = "Cuiabá, MT"): ViagemDoDia.Destino {
         val viagem = viagemDeTeste(
-            titulo = "Cuiabá, MT",
+            titulo = titulo,
             ida = LocalDate.of(2026, 11, 13),
             volta = LocalDate.of(2026, 11, 15),
         )
         return ViagemDoDia.viagemEDia(compra.recebidaEm.comoLocalDate(fuso), listOf(viagem), fuso)!!
+    }
+
+    private fun destinoRecife(): ViagemDoDia.Destino {
+        val viagem = viagemDeTeste(
+            titulo = "Recife",
+            ida = LocalDate.of(2026, 7, 21),
+            volta = LocalDate.of(2026, 7, 23),
+        )
+        return ViagemDoDia.Destino(viagem, viagem.dias.first { it.data == LocalDate.of(2026, 7, 21) })
     }
 
     private fun desenhar(
@@ -73,20 +97,117 @@ class ComprasSemViagemViewTest {
         aoFechar: () -> Unit = {},
         aoLancar: (CompraAguardandoViagem) -> Unit = {},
         aoDescartar: (CompraAguardandoViagem) -> Unit = {},
+        fontScale: Float = 1f,
     ) {
         regra.setContent {
             SoftSpendTema {
-                ComprasSemViagemView(
-                    compras = compras,
-                    destinos = destinos,
-                    aoFechar = aoFechar,
-                    aoLancar = aoLancar,
-                    aoDescartar = aoDescartar,
-                    fuso = fuso,
-                )
+                if (fontScale == 1f) {
+                    ComprasSemViagemView(
+                        compras = compras,
+                        destinos = destinos,
+                        aoFechar = aoFechar,
+                        aoLancar = aoLancar,
+                        aoDescartar = aoDescartar,
+                        fuso = fuso,
+                    )
+                } else {
+                    CompositionLocalProvider(
+                        LocalDensity provides Density(LocalDensity.current.density, fontScale),
+                    ) {
+                        ComprasSemViagemView(
+                            compras = compras,
+                            destinos = destinos,
+                            aoFechar = aoFechar,
+                            aoLancar = aoLancar,
+                            aoDescartar = aoDescartar,
+                            fuso = fuso,
+                        )
+                    }
+                }
             }
         }
         regra.waitForIdle()
+    }
+
+    private fun assertBotao(matcher: SemanticsMatcher) {
+        val interacao = regra.onNode(matcher and hasClickAction()).performScrollTo().assertIsDisplayed()
+        assertEquals(Role.Button, interacao.fetchSemanticsNode().config.getOrNull(SemanticsProperties.Role))
+    }
+
+    private fun layoutDe(no: SemanticsNode): TextLayoutResult {
+        val acao = no.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action
+        assertNotNull("nó sem GetTextLayoutResult: $no", acao)
+        val layouts = mutableListOf<TextLayoutResult>()
+        assertTrue("GetTextLayoutResult recusado", acao!!(layouts))
+        return layouts.single()
+    }
+
+    private fun textoVisivel(no: SemanticsNode, texto: String): String {
+        val layout = layoutDe(no)
+        assertTrue("texto sem linhas medidas", layout.lineCount > 0)
+        return texto.take(layout.getLineEnd(layout.lineCount - 1, visibleEnd = true))
+    }
+
+    @Test fun rotulosComCartaoDizemCompraViagemEDia() {
+        val compra = compra(cartao = "Nubank")
+        val destino = destinoRecife()
+
+        assertEquals("Descartar Spoleto, R$ 43,10", rotuloDescartar(compra))
+        assertEquals("Lançar Spoleto, R$ 43,10 em Recife, 21/07", rotuloLancar(compra, destino))
+    }
+
+    @Test fun rotulosSemCartaoFormatamMilhar() {
+        val compra = compra(valor = BigDecimal("1234.56"), cartao = null)
+        val destino = destinoRecife()
+
+        assertEquals("Descartar Spoleto, R$ 1.234,56", rotuloDescartar(compra))
+        assertEquals("Lançar Spoleto, R$ 1.234,56 em Recife, 21/07", rotuloLancar(compra, destino))
+    }
+
+    @Test fun empilhamentoDasAcoesComecaEm150PorCento() {
+        assertFalse(empilharAcoesDaCompra(1.0f))
+        assertFalse(empilharAcoesDaCompra(1.3f))
+        assertTrue(empilharAcoesDaCompra(1.5f))
+        assertTrue(empilharAcoesDaCompra(2.0f))
+    }
+
+    @Test fun botoesTemPapelDeBotaoERotuloDaCompraCerta() {
+        val primeira = compra()
+        val segunda = compra(
+            valor = BigDecimal("104.60"),
+            estabelecimento = "Taxi Aeroporto",
+            cartao = null,
+        )
+        desenhar(
+            listOf(primeira, segunda),
+            mapOf(primeira.id to destino(primeira), segunda.id to destino(segunda)),
+        )
+
+        assertBotao(hasText("Fechar"))
+        for (rotulo in listOf(
+            "Lançar Spoleto, R$ 43,10 em Cuiabá, MT, 14/11",
+            "Descartar Spoleto, R$ 43,10",
+            "Lançar Taxi Aeroporto, R$ 104,60 em Cuiabá, MT, 14/11",
+            "Descartar Taxi Aeroporto, R$ 104,60",
+        )) {
+            assertBotao(hasContentDescription(rotulo))
+        }
+    }
+
+    @Test fun fonte200MostraADataDoLancar() {
+        val compra = compra()
+        val texto = "Lançar em São José dos Campos · 14/11"
+        desenhar(
+            listOf(compra),
+            mapOf(compra.id to destino(compra, titulo = "São José dos Campos")),
+            fontScale = 2f,
+        )
+
+        val no = regra.onNodeWithText(texto).performScrollTo().assertIsDisplayed().fetchSemanticsNode()
+        assertTrue(
+            "data fora da parte visível: ${textoVisivel(no, texto)}",
+            textoVisivel(no, texto).contains("14/11"),
+        )
     }
 
     @Test fun comViagemMostraCartaoELancarEm() {

@@ -3,7 +3,9 @@ package br.com.softspend.app.scenes
 import android.database.sqlite.SQLiteException
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
@@ -41,6 +43,7 @@ import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -290,6 +293,20 @@ class InicioViewTest {
         desenhar(vm(repo, 5))
         regra.onNodeWithText("Viagem encerrada").assertIsDisplayed()
         regra.onNodeWithText("Fechar viagem").assertIsDisplayed()
+    }
+
+    @Test fun todosOsGastosEAvatarTemPapelDeBotao() {
+        val repo = FakeRepositorioViagens()
+        repo.viagens.value = listOf(viagemDeTeste(ida = LocalDate.of(2026, 7, 1), volta = LocalDate.of(2026, 7, 10)))
+        desenhar(vm(repo, 5))
+
+        val avatar = regra.onNode(hasContentDescription("Menu da conta") and hasClickAction())
+            .assertIsDisplayed().fetchSemanticsNode()
+        assertEquals(Role.Button, avatar.config.getOrNull(SemanticsProperties.Role))
+
+        val todosOsGastos = regra.onNode(hasText("Todos os gastos") and hasClickAction())
+            .performScrollTo().assertIsDisplayed().fetchSemanticsNode()
+        assertEquals(Role.Button, todosOsGastos.config.getOrNull(SemanticsProperties.Role))
     }
 
     @Test fun avatarAbreMenuDaConta() {
