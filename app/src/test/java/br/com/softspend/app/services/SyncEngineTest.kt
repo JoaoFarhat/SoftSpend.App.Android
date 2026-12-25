@@ -1154,6 +1154,35 @@ class SyncEngineTest {
         }
     }
 
+    /** Trocar a nota do gasto parado recomeça a contagem: um novo 413 é a 1ª falha, com espera. */
+    @Test fun trocarNotaDeGastoParadoFaz413VoltarComoPrimeiraFalha() = runTest {
+        CenarioDeNota().use { c ->
+            val gasto = c.subirGastoSemNota()
+            c.repo.anexarComprovante(gasto.id, CenarioDeNota.foto("GRANDE"), "image/jpeg")
+            c.api.falhar(UPLOAD_COMPROVANTE, recusa(413))
+            repeat(3) { assertEquals(1, c.sync(forcar = true)) }
+            assertTrue(c.gasto().parou)
+
+            c.repo.anexarComprovante(gasto.id, CenarioDeNota.foto("MENOR"), "image/jpeg")
+            c.gasto().let {
+                assertEquals(SyncStatus.PENDING, it.syncStatus)
+                assertNull(it.syncError)
+                assertEquals(0, it.tentativas)
+                assertNull(it.proximaTentativaEm)
+            }
+            c.api.limparChamadas()
+            assertEquals(1, c.sync(forcar = true))
+
+            val depois = c.gasto()
+            assertFalse(depois.parou)
+            assertEquals(SyncStatus.FAILED, depois.syncStatus)
+            assertEquals("Dados inválidos", depois.syncError)
+            assertEquals(1, depois.tentativas)
+            assertEquals(c.s.agora.plusSeconds(120), depois.proximaTentativaEm)
+            assertEquals(listOf(PUT_GASTO, UPLOAD_COMPROVANTE), c.api.chamadas)
+        }
+    }
+
     /** Caso 16: rede, 5xx, 403, 404 sem `request_id` e `daily_ai_limit` repetidos 10 vezes nunca param o gasto. */
     @Test fun errosQueNaoSaoDeConteudoNuncaParam() = runTest {
         val erros = listOf<Exception>(

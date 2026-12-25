@@ -13,6 +13,7 @@ import br.com.softspend.app.models.PapelNaViagem
 import br.com.softspend.app.models.ResultadoComprovante
 import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.Viagem
+import br.com.softspend.app.models.paraErro
 import br.com.softspend.app.services.FakeRepositorioViagens
 import br.com.softspend.app.services.GastoApagado
 import br.com.softspend.app.services.NotaFiscal
@@ -294,6 +295,22 @@ class DetalheGastoViewModelTest {
         repo.segurarEscrita!!.complete(Unit)
         scheduler.advanceUntilIdle()
         assertEquals(1, repo.gastosApagados.size)
+    }
+
+    // MARK: Gasto que parou de enviar
+
+    @Test fun tentarDeNovoComFalhaMostraOErro() {
+        val (viagem, id) = viagemComGasto()
+        repo.viagens.value = listOf(viagem)
+        val vm = abrir(id)
+        val falha = SQLiteException("página corrompida")
+        repo.erroNaProximaEscrita = falha
+
+        vm.tentarEnviarDeNovo()
+        scheduler.advanceUntilIdle()
+
+        assertEquals(falha.paraErro(), vm.estado.value.erro)
+        assertTrue(repo.gastosTentadosDeNovo.isEmpty())
     }
 
     // MARK: Lançar de novo

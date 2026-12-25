@@ -12,6 +12,7 @@ import br.com.softspend.app.models.GastoComViagem
 import br.com.softspend.app.models.MensagemDeErro
 import br.com.softspend.app.models.ResultadoComprovante
 import br.com.softspend.app.models.diasValidos
+import br.com.softspend.app.models.paraErro
 import br.com.softspend.app.models.textoLancadoPor
 import br.com.softspend.app.services.ErroSemEspaco
 import br.com.softspend.app.services.GastoApagado
@@ -459,8 +460,8 @@ class DetalheGastoViewModel(
 
     /**
      * "Tentar de novo" da linha "Envio" do gasto parado: volta à fila e pede o
-     * envio forçado. Sem frase nova: se a gravação falhar, o gasto segue parado
-     * na tela e o botão continua lá.
+     * envio forçado. Sem frase nova: uma falha da gravação aparece pelo caminho
+     * de erro do detalhe, e o botão continua lá.
      */
     fun tentarEnviarDeNovo() {
         val id = gastoId ?: return
@@ -470,7 +471,7 @@ class DetalheGastoViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // O gasto continua parado e o botão segue na tela.
+                _estado.update { it.copy(erro = e.paraErro()) }
             }
         }
     }
