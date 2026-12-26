@@ -43,6 +43,9 @@ class LogicaTelasTest {
         assertEquals("SAO", codigoCidade("São Paulo"))
         assertEquals("---", codigoCidade(""))
     }
+    @Test fun codigoCidadeComTituloEmNfd() {
+        assertEquals("SAO", codigoCidade("Sa\u0303o Paulo"))
+    }
     @Test fun nomeCidadeSemUF() {
         assertEquals("Cuiabá", nomeCidade("Cuiabá, MT"))
     }

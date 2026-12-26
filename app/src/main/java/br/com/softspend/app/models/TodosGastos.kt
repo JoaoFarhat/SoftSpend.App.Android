@@ -77,11 +77,12 @@ data class SecaoGastosDia(
 fun valorCurtoSemSimbolo(valor: BigDecimal): String = formatarBRLCurto(valor).replace("R$ ", "")
 
 private val PT_BR = Locale.forLanguageTag("pt-BR")
+private val MARCAS = Regex("\\p{M}+")
 
 /** Minúsculas e sem acento: a comparação do `localizedStandardContains` do iOS. */
 private fun normalizarBusca(texto: String): String =
     Normalizer.normalize(texto, Normalizer.Form.NFD)
-        .replace(Regex("\\p{M}"), "")
+        .replace(MARCAS, "")
         .lowercase(PT_BR)
 
 /** O título contém o termo, ignorando maiúsculas e acentos. */
@@ -98,10 +99,11 @@ fun secoesTodosGastos(viagem: Viagem?, filtro: FiltroGastos, busca: String): Lis
     val porDia = LinkedHashMap<LocalDate, MutableList<Gasto>>()
     for (dia in viagem.dias) porDia.getOrPut(dia.data) { mutableListOf() }.addAll(dia.gastos)
     val termo = busca.trim()
+    val termoNormalizado = normalizarBusca(termo)
     return porDia.keys.sortedDescending().mapNotNull { data ->
         val doDia = porDia[data].orEmpty()
         val visiveis = doDia
-            .filter { filtro.aceita(it) && (termo.isEmpty() || tituloContem(it.titulo, termo)) }
+            .filter { filtro.aceita(it) && (termo.isEmpty() || normalizarBusca(it.titulo).contains(termoNormalizado)) }
             .sortedByDescending { it.criadoEm }
         if (visiveis.isEmpty()) {
             null

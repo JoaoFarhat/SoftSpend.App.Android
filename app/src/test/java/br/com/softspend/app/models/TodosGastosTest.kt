@@ -51,6 +51,15 @@ class TodosGastosTest {
         )
     }
 
+    private fun viagemComUmGasto(titulo: String): Viagem {
+        val base = viagem()
+        val dia = base.dias.first()
+        return base.copy(dias = listOf(dia.copy(gastos = listOf(dia.gastos.first().copy(titulo = titulo)))))
+    }
+
+    private fun titulosDaBusca(viagem: Viagem, termo: String): List<String> =
+        secoesTodosGastos(viagem, FiltroGastos.Todos, termo).flatMap { it.gastos }.map { it.titulo }
+
     @Test fun secoesDoMaisRecenteAoMaisAntigoSemDiaVazio() {
         val secoes = secoesTodosGastos(viagem(), FiltroGastos.Todos, "")
         assertEquals(listOf(d(23), d(21)), secoes.map { it.data })
@@ -93,6 +102,29 @@ class TodosGastosTest {
         assertEquals(listOf("Táxi"), secoesTodosGastos(viagem(), FiltroGastos.Todos, "taxi").flatMap { it.gastos }.map { it.titulo })
         assertTrue(secoesTodosGastos(viagem(), FiltroGastos.Todos, "hotel").isEmpty())
         assertTrue(tituloContem("Pão de Açúcar", "acucar"))
+    }
+
+    @Test fun buscaCasaTituloEmNfd() {
+        val titulo = "Cafe\u0301"
+        val viagem = viagemComUmGasto(titulo)
+
+        assertEquals(listOf(titulo), titulosDaBusca(viagem, "café"))
+        assertEquals(listOf(titulo), titulosDaBusca(viagem, "CAFE"))
+        assertTrue(tituloContem(titulo, "café"))
+        assertTrue(tituloContem(titulo, "CAFE"))
+    }
+
+    @Test fun buscaComTermoSoDeEspacosMostraTodosOsGastos() {
+        assertEquals(listOf("Jantar", "Almoço", "Táxi", "Café"), titulosDaBusca(viagem(), "   "))
+    }
+
+    @Test fun buscaComAcentoCasaTituloSemAcentoEViceVersa() {
+        val acentuado = "Açaí"
+
+        assertEquals(listOf("acai"), titulosDaBusca(viagemComUmGasto("acai"), acentuado))
+        assertEquals(listOf(acentuado), titulosDaBusca(viagemComUmGasto(acentuado), "acai"))
+        assertTrue(tituloContem("acai", acentuado))
+        assertTrue(tituloContem(acentuado, "acai"))
     }
 
     @Test fun cabecalhoComEstouro() {
