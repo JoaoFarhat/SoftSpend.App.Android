@@ -100,6 +100,10 @@ class GuardaDeCotacoes(private val preferencias: SharedPreferences) : GuardaValo
         preferencias.edit().putString(chave, valor).apply()
     }
 
+    override fun apagarTudo() {
+        preferencias.edit().clear().apply()
+    }
+
     companion object {
         const val ARQUIVO = "moeda"
     }
@@ -111,5 +115,8 @@ class GuardaDeCotacoesEmMemoria : GuardaValoresDeTexto {
     override fun ler(chave: String): String? = valores[chave]
     override fun gravar(chave: String, valor: String) {
         valores[chave] = valor
+    }
+    override fun apagarTudo() {
+        valores.clear()
     }
 }

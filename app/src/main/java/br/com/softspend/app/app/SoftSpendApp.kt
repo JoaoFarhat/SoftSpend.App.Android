@@ -22,6 +22,8 @@ import br.com.softspend.app.services.BloqueioSalvo
 import br.com.softspend.app.services.ComprasAguardandoViagem
 import br.com.softspend.app.services.ComprovanteCrypto
 import br.com.softspend.app.services.EnvioDeComprovanteDoAparelho
+import br.com.softspend.app.services.GuardaDeCotacoes
+import br.com.softspend.app.services.GuardaValoresDeTexto
 import br.com.softspend.app.services.NotaRecebida
 import br.com.softspend.app.services.NotasCifradas
 import br.com.softspend.app.services.NotificacoesDoAparelho
@@ -64,6 +66,9 @@ class SoftSpendApp : Application() {
     /** As voltas do app ao primeiro plano (o `onStart` do processo); o container as entrega ao Detalhe da viagem. */
     private val primeiroPlano = PrimeiroPlano()
 
+    /** A última cotação usada em cada moeda: o Lançar grava e a saída de sessão apaga. */
+    private val guardaCotacoes: GuardaValoresDeTexto by lazy { GuardaDeCotacoes(this) }
+
     /** Sair e apagar a conta desligam o bloqueio e descartam a nota compartilhada que esperava. */
     val authService: AuthService by lazy {
         AuthService.doAparelho(
@@ -72,6 +77,7 @@ class SoftSpendApp : Application() {
             desligarBloqueio = { bloqueio.desligar() },
             esvaziarNotaRecebida = notaRecebida::esvaziar,
             cancelarLembrete = { lembreteFimDoDia.sair() },
+            apagarCotacoes = guardaCotacoes::apagarTudo,
         )
     }
 
@@ -228,6 +234,7 @@ class SoftSpendApp : Application() {
             relogio = relogio,
             estaConectado = { monitorDeRede.isConnected },
             contexto = this,
+            guardaCotacoes = guardaCotacoes,
             notas = notas,
             notaRecebida = notaRecebida,
             filaCompras = filaCompras,
