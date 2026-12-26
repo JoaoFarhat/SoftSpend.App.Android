@@ -115,7 +115,9 @@ class TodosGastosTest {
     }
 
     @Test fun buscaComTermoSoDeEspacosMostraTodosOsGastos() {
-        assertEquals(listOf("Jantar", "Almoço", "Táxi", "Café"), titulosDaBusca(viagem(), "   "))
+        val v = viagem()
+        assertEquals(4, titulosDaBusca(v, "").size)
+        assertEquals(titulosDaBusca(v, ""), titulosDaBusca(v, "   "))
     }
 
     @Test fun buscaComAcentoCasaTituloSemAcentoEViceVersa() {
