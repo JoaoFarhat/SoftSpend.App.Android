@@ -1,6 +1,8 @@
 package br.com.softspend.app.scenes
 
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -8,6 +10,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -91,6 +94,15 @@ class ImportarFaturaViewTest {
         regra.waitForIdle()
     }
 
+    private fun areaDaCompra(nome: String) =
+        regra.onNode(hasText(nome, substring = true) and isToggleable())
+
+    private fun assertAreaDaCompra(nome: String, estado: ToggleableState) {
+        val area = areaDaCompra(nome).performScrollTo().assertIsDisplayed()
+        area.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
+        area.assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, estado))
+    }
+
     private fun conferindo(fatura: FaturaLida? = null): ImportarFaturaViewModel {
         val vm = viewModel()
         api.lida = fatura ?: faturaPadrao()
@@ -136,6 +148,28 @@ class ImportarFaturaViewTest {
         regra.onNodeWithText("Importar").assertIsDisplayed()
     }
 
+    @Test fun areaDaCompraQueFaltaDizSeEstaMarcada() {
+        val vm = conferindo()
+        desenhar(vm)
+
+        assertAreaDaCompra("Uber Brasil", ToggleableState.Off)
+
+        val area = areaDaCompra("Uber Brasil")
+        area.performScrollTo().performClick()
+        regra.waitForIdle()
+
+        assertTrue(vm.estado.value.faltam.first { it.id == 1 }.marcada)
+        assertAreaDaCompra("Uber Brasil", ToggleableState.On)
+        regra.onNode(hasContentDescription("Desmarcar compra Uber Brasil, R$ 50,00")).assertExists()
+
+        area.performScrollTo().performClick()
+        regra.waitForIdle()
+
+        assertTrue(!vm.estado.value.faltam.first { it.id == 1 }.marcada)
+        assertAreaDaCompra("Uber Brasil", ToggleableState.Off)
+        regra.onNode(hasContentDescription("Marcar compra Uber Brasil, R$ 50,00")).assertExists()
+    }
+
     @Test fun marcarTodasMarcaAsQueFaltamEViraDesmarcarTodas() {
         val vm = conferindo()
         desenhar(vm)
@@ -148,10 +182,14 @@ class ImportarFaturaViewTest {
         regra.onNodeWithText("Desmarcar todas").assertExists()
         regra.onNode(hasContentDescription("Desmarcar compra Uber Brasil, R$ 50,00")).assertExists()
         regra.onNode(hasContentDescription("Desmarcar compra Cafe Central, R$ 30,00")).assertExists()
+        assertAreaDaCompra("Uber Brasil", ToggleableState.On)
+        assertAreaDaCompra("Cafe Central", ToggleableState.On)
         assertTrue(vm.estado.value.faltam.all { it.marcada })
 
         regra.onNodeWithText("Desmarcar todas").performScrollTo().performClick()
         regra.waitForIdle()
+        assertAreaDaCompra("Uber Brasil", ToggleableState.Off)
+        assertAreaDaCompra("Cafe Central", ToggleableState.Off)
         assertTrue(vm.estado.value.faltam.none { it.marcada })
     }
 
