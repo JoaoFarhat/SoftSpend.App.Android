@@ -5,20 +5,26 @@ import android.content.BroadcastReceiver
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
+import br.com.softspend.app.componentes.AbridorDeLinkSeguro
 import br.com.softspend.app.tema.PreferenciaTema
 import br.com.softspend.app.tema.SoftSpendTema
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private const val FALHA_ABRIR_LINK = "Não foi possível abrir o link. Confira se o celular tem um navegador."
 
 /**
  * `FragmentActivity` (e não só `ComponentActivity`) por causa do
@@ -82,19 +88,25 @@ class MainActivity : FragmentActivity() {
                         PreferenciaTema.automatico -> isSystemInDarkTheme()
                     },
                 ) {
-                    // A cortina por cima da navegação, sem tirá-la da composição.
-                    ConteudoComBloqueio(
-                        bloqueio = app.bloqueio,
-                        pedir = pedidoDeBiometria.pedir,
-                        aoVoltar = { moveTaskToBack(true) },
-                        // O `logout()` desliga o bloqueio (a cortina abre) e a navegação vai para "Entrar".
-                        aoSair = { app.authService.logout() },
+                    CompositionLocalProvider(
+                        LocalUriHandler provides AbridorDeLinkSeguro(LocalUriHandler.current) {
+                            Toast.makeText(this@MainActivity, FALHA_ABRIR_LINK, Toast.LENGTH_SHORT).show()
+                        },
                     ) {
-                        NavegacaoApp(
-                            authService = app.authService,
-                            container = app.container,
-                            aoAbrirComSessao = { app.prepararSync() },
-                        )
+                        // A cortina por cima da navegação, sem tirá-la da composição.
+                        ConteudoComBloqueio(
+                            bloqueio = app.bloqueio,
+                            pedir = pedidoDeBiometria.pedir,
+                            aoVoltar = { moveTaskToBack(true) },
+                            // O `logout()` desliga o bloqueio (a cortina abre) e a navegação vai para "Entrar".
+                            aoSair = { app.authService.logout() },
+                        ) {
+                            NavegacaoApp(
+                                authService = app.authService,
+                                container = app.container,
+                                aoAbrirComSessao = { app.prepararSync() },
+                            )
+                        }
                     }
                 }
             }
