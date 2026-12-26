@@ -21,6 +21,7 @@ import kotlin.math.abs
 
 private val PT_BR = Locale.forLanguageTag("pt-BR")
 private val ZERO = BigDecimal.ZERO
+private val MARCAS = Regex("\\p{M}+")
 
 /** Um dia da viagem, já com os valores derivados para as barras. */
 data class DiaResumo(
@@ -298,7 +299,7 @@ object ValoresViagem {
 fun codigoCidade(titulo: String): String {
     val cidade = titulo.split(",", limit = 2).first()
     val letras = Normalizer.normalize(cidade, Normalizer.Form.NFD)
-        .replace(Regex("\\p{M}"), "")
+        .replace(MARCAS, "")
         .filter { it.isLetter() }
         .uppercase(PT_BR)
     return if (letras.isEmpty()) "---" else letras.take(3)
