@@ -26,11 +26,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.softspend.app.models.DiaResumo
@@ -50,6 +49,15 @@ fun textoAcessivelBarra(dia: DiaResumo): String {
     }
 }
 
+private val espacamentoBarras = 6.dp
+private val larguraToqueBarras = 48.dp
+
+internal fun barrasCabemSemRolar(largura: Dp, quantidade: Int): Boolean {
+    if (quantidade <= 0) return true
+    val larguraMinima = larguraToqueBarras * quantidade + espacamentoBarras * (quantidade - 1)
+    return largura >= larguraMinima
+}
+
 /**
  * Uma barra por dia da viagem; altura = gasto / diária (teto em 125%).
  * Hoje em `marca`, dia que passou em `estouro`, normal em `barraDia`,
@@ -59,24 +67,21 @@ fun textoAcessivelBarra(dia: DiaResumo): String {
 fun BarrasPorDia(dias: List<DiaResumo>, aoTocar: (DiaResumo) -> Unit, modifier: Modifier = Modifier) {
     if (dias.isEmpty()) return
 
-    val espacamento = 6.dp
-    val larguraToque = 48.dp
-    val larguraMinima = larguraToque * dias.size + espacamento * (dias.size - 1)
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        if (maxWidth >= larguraMinima) {
-            Row(horizontalArrangement = Arrangement.spacedBy(espacamento), verticalAlignment = Alignment.Bottom) {
+        if (barrasCabemSemRolar(maxWidth, dias.size)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(espacamentoBarras), verticalAlignment = Alignment.Bottom) {
                 for (dia in dias) {
                     ColunaDia(dia, aoTocar, modifier = Modifier.weight(1f))
                 }
             }
         } else {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(espacamento),
+                horizontalArrangement = Arrangement.spacedBy(espacamentoBarras),
                 verticalAlignment = Alignment.Bottom,
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
             ) {
                 for (dia in dias) {
-                    ColunaDia(dia, aoTocar, modifier = Modifier.width(larguraToque))
+                    ColunaDia(dia, aoTocar, modifier = Modifier.width(larguraToqueBarras))
                 }
             }
         }
@@ -92,10 +97,8 @@ private fun ColunaDia(dia: DiaResumo, aoTocar: (DiaResumo) -> Unit, modifier: Mo
         modifier = modifier
             .semantics {
                 contentDescription = textoAcessivelBarra(dia)
-                onClick(label = "Ver o total do dia") { aoTocar(dia); true }
-                role = Role.Button
             }
-            .clickable { aoTocar(dia) }
+            .clickable(onClickLabel = "Ver o total do dia", role = Role.Button) { aoTocar(dia) }
             .heightIn(min = 48.dp),
     ) {
         Box(contentAlignment = Alignment.BottomCenter, modifier = Modifier.height(alturaDiaria * 1.25f).fillMaxWidth()) {

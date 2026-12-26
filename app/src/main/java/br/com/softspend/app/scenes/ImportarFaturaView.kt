@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -672,7 +673,11 @@ private fun LinhaFaltam(item: CompraConferencia, vm: ImportarFaturaViewModel) {
             IconeCategoria(item.compra.categoria)
             InfoCompra(
                 item.compra,
-                Modifier.weight(1f).clickable(role = Role.Checkbox) { vm.alternarMarcada(item.id) },
+                Modifier.weight(1f).toggleable(
+                    value = item.marcada,
+                    role = Role.Checkbox,
+                    onValueChange = { vm.alternarMarcada(item.id) },
+                ),
             )
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 ValorMonetario(item.compra.valor, cor = coresTema.texto)
