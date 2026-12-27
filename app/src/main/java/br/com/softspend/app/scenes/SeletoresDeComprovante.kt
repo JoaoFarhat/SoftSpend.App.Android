@@ -1,11 +1,11 @@
 package br.com.softspend.app.scenes
 
 import android.Manifest
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.util.Log
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -65,6 +65,22 @@ interface SeletoresDeComprovante {
 /** Tag de log desta parte (só a classe da exceção vai para o log). */
 private const val TAG = "SeletoresDeComprovante"
 
+internal const val FALHA_ABRIR_SELETOR =
+    "Não foi possível abrir a escolha de arquivos. Confira se o app Arquivos do celular está ligado."
+
+/**
+ * Abre um seletor do sistema sem derrubar o app quando nenhum app atende.
+ * Só `Exception` é esperada aqui; um `Error` segue subindo.
+ */
+internal fun abrirSeletorSemCair(abrir: () -> Unit, aoFalhar: () -> Unit) {
+    try {
+        abrir()
+    } catch (e: Exception) {
+        Log.w(TAG, "seletor do sistema: não abriu (${e::class.simpleName})")
+        aoFalhar()
+    }
+}
+
 /** O aparelho tem câmera (qualquer uma). */
 fun temCameraNoAparelho(contexto: Context): Boolean =
     contexto.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
@@ -118,8 +134,15 @@ fun rememberSeletoresDeComprovante(aoEscolher: (ResultadoComprovante) -> Unit): 
         }
     }
 
+    fun avisarQueNaoAbriu() {
+        Toast.makeText(contexto, FALHA_ABRIR_SELETOR, Toast.LENGTH_SHORT).show()
+    }
+
     fun abrirFotosAgora() {
-        fotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        abrirSeletorSemCair(
+            abrir = { fotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            aoFalhar = ::avisarQueNaoAbriu,
+        )
     }
 
     fun abrirCameraAgora() {
@@ -129,11 +152,14 @@ fun rememberSeletoresDeComprovante(aoEscolher: (ResultadoComprovante) -> Unit): 
             pasta.mkdirs()
             val uri = FileProvider.getUriForFile(contexto, autoridadeDosArquivos(contexto), arquivo)
             arquivoDaCamera = arquivo.absolutePath
-            camera.launch(uri)
-        } catch (e: ActivityNotFoundException) {
-            arquivoDaCamera = null
-            arquivo.delete()
-            abrirFotosAgora()
+            abrirSeletorSemCair(
+                abrir = { camera.launch(uri) },
+                aoFalhar = {
+                    arquivoDaCamera = null
+                    arquivo.delete()
+                    abrirFotosAgora()
+                },
+            )
         } catch (e: Exception) {
             Log.w(TAG, "câmera do sistema: não abriu (${e::class.simpleName})")
             arquivoDaCamera = null
@@ -155,7 +181,10 @@ fun rememberSeletoresDeComprovante(aoEscolher: (ResultadoComprovante) -> Unit): 
             override fun abrirFotos() = abrirFotosAgora()
 
             override fun abrirArquivos() {
-                arquivos.launch(arrayOf("image/*", NotaFiscal.MIME_PDF))
+                abrirSeletorSemCair(
+                    abrir = { arquivos.launch(arrayOf("image/*", NotaFiscal.MIME_PDF)) },
+                    aoFalhar = ::avisarQueNaoAbriu,
+                )
             }
 
             override fun tirarFotoComCameraDoSistema() {

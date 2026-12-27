@@ -1,5 +1,6 @@
 package br.com.softspend.app.scenes
 
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -57,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -127,6 +129,7 @@ object TextosFatura {
 fun ImportarFaturaView(vm: ImportarFaturaViewModel, aoFechar: () -> Unit) {
     val estado by vm.estado.collectAsState()
     val senha by vm.senha.collectAsState()
+    val contexto = LocalContext.current
     val seletor = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         // Cancelar o seletor fica na tela atual.
         if (uri != null) vm.receberArquivo(uri)
@@ -141,7 +144,12 @@ fun ImportarFaturaView(vm: ImportarFaturaViewModel, aoFechar: () -> Unit) {
                 estado = estado,
                 senha = senha,
                 vm = vm,
-                escolherArquivo = { seletor.launch(ArquivoFatura.TIPOS_DO_SELETOR) },
+                escolherArquivo = {
+                    abrirSeletorSemCair(
+                        abrir = { seletor.launch(ArquivoFatura.TIPOS_DO_SELETOR) },
+                        aoFalhar = { Toast.makeText(contexto, FALHA_ABRIR_SELETOR, Toast.LENGTH_SHORT).show() },
+                    )
+                },
                 aoFechar = aoFechar,
             )
         }
