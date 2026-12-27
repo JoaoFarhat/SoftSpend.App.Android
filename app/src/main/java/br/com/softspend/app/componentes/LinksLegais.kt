@@ -4,8 +4,8 @@ package br.com.softspend.app.componentes
  * `Services/LinksLegais.swift` do iOS: endereços dos textos legais exigidos
  * pela loja (docs/publicacao.md §2). Abrem no navegador.
  *
- * PENDENTE (§6): os textos ainda não estão hospedados (rascunhos em
- * `docs/legal/`). O app não vai para a loja antes de essas URLs responderem.
+ * As páginas estão no ar desde 27/12 e são servidas pelo `deploy/site/`
+ * do repositório do servidor.
  */
 object LinksLegais {
     const val termos = "https://softspend.com.br/termos"
