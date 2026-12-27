@@ -10,11 +10,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -37,6 +40,8 @@ fun CampoAcesso(
     onValorChange: (String) -> Unit,
     seguro: Boolean = false,
     teclado: KeyboardType = KeyboardType.Text,
+    tipoDeConteudo: ContentType? = null,
+    acaoDoTeclado: ImeAction = ImeAction.Default,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -52,12 +57,15 @@ fun CampoAcesso(
             onValueChange = onValorChange,
             singleLine = true,
             visualTransformation = if (seguro) PasswordVisualTransformation() else VisualTransformation.None,
-            keyboardOptions = KeyboardOptions(keyboardType = teclado),
+            keyboardOptions = KeyboardOptions(keyboardType = teclado, imeAction = acaoDoTeclado),
             textStyle = TextStyle(fontSize = 17.sp, color = coresTema.texto),
             cursorBrush = SolidColor(coresTema.marcaTexto),
             modifier = Modifier
                 .fillMaxWidth()
-                .semantics { contentDescription = rotulo },
+                .semantics {
+                    contentDescription = rotulo
+                    tipoDeConteudo?.let { contentType = it }
+                },
             decorationBox = { campo ->
                 Column(modifier = Modifier.padding(horizontal = Espaco.g + 4.dp, vertical = Espaco.m)) {
                     Text(

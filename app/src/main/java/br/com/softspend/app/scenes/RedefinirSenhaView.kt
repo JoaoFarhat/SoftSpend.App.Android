@@ -20,12 +20,14 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -132,6 +134,8 @@ private fun EtapaEmail(vm: RedefinirSenhaViewModel, escopo: kotlinx.coroutines.C
         valor = vm.email,
         onValorChange = { vm.email = it },
         teclado = KeyboardType.Email,
+        tipoDeConteudo = ContentType.EmailAddress + ContentType.Username,
+        acaoDoTeclado = ImeAction.Done,
     )
 
     ErroAtual(vm)
@@ -164,6 +168,8 @@ private fun EtapaCodigo(vm: RedefinirSenhaViewModel, escopo: kotlinx.coroutines.
         valor = vm.codigo,
         onValorChange = { vm.codigo = it },
         teclado = KeyboardType.NumberPassword,
+        tipoDeConteudo = ContentType.SmsOtpCode,
+        acaoDoTeclado = ImeAction.Next,
     )
 
     CampoAcesso(
@@ -172,6 +178,8 @@ private fun EtapaCodigo(vm: RedefinirSenhaViewModel, escopo: kotlinx.coroutines.
         onValorChange = { vm.novaSenha = it },
         seguro = true,
         teclado = KeyboardType.Password,
+        tipoDeConteudo = ContentType.NewPassword,
+        acaoDoTeclado = ImeAction.Next,
     )
 
     if (vm.novaSenha.isNotEmpty() && !vm.regra.valida) {
@@ -184,6 +192,8 @@ private fun EtapaCodigo(vm: RedefinirSenhaViewModel, escopo: kotlinx.coroutines.
         onValorChange = { vm.confirmarSenha = it },
         seguro = true,
         teclado = KeyboardType.Password,
+        tipoDeConteudo = ContentType.NewPassword,
+        acaoDoTeclado = ImeAction.Done,
     )
 
     if (vm.confirmarSenha.isNotEmpty() && vm.novaSenha != vm.confirmarSenha) {

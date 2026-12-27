@@ -25,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.heading
@@ -32,6 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.withStyle
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -129,6 +131,8 @@ fun LoginView(
                     valor = email,
                     onValorChange = { email = it },
                     teclado = KeyboardType.Email,
+                    tipoDeConteudo = ContentType.EmailAddress + ContentType.Username,
+                    acaoDoTeclado = ImeAction.Next,
                 )
                 CampoAcesso(
                     rotulo = "Senha",
@@ -136,6 +140,8 @@ fun LoginView(
                     onValorChange = { senha = it },
                     seguro = true,
                     teclado = KeyboardType.Password,
+                    tipoDeConteudo = ContentType.Password,
+                    acaoDoTeclado = ImeAction.Done,
                 )
             }
 
