@@ -33,6 +33,7 @@ class BarrasPorDiaTest {
     @get:Rule val regra = createComposeRule()
 
     private val ehBotao = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)
+    private val rolagemHorizontal = SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)
     private val rotuloDoToque = "Ver o total do dia"
 
     private fun rotuloDeToque(rotulo: String) = SemanticsMatcher("toque \"$rotulo\"") {
@@ -75,6 +76,24 @@ class BarrasPorDiaTest {
         }
     }
 
+    @Test fun trintaDiasRolamDeLadoECadaBarraSegueBotaoComDescricaoEAcao() {
+        val dias = diasDeExemplo(30)
+        desenhar(dias)
+
+        regra.onAllNodes(rolagemHorizontal).assertCountEquals(1)
+        val eixo = regra.onNode(rolagemHorizontal)
+            .fetchSemanticsNode()
+            .config[SemanticsProperties.HorizontalScrollAxisRange]
+        assertTrue(eixo.maxValue() > 0f)
+
+        regra.onAllNodes(ehBotao).assertCountEquals(dias.size)
+        for (dia in dias) {
+            regra.onNode(
+                ehBotao and hasContentDescription(textoAcessivelBarra(dia)) and rotuloDeToque(rotuloDoToque),
+            ).assertExists()
+        }
+    }
+
     @Test fun tocarNumaBarraChamaAoTocarUmaVezComAqueleDia() {
         val dias = diasDeExemplo()
         var toques = 0
@@ -100,30 +119,20 @@ class BarrasPorDiaTest {
         regra.waitForIdle()
     }
 
-    private fun diasDeExemplo(): List<DiaResumo> {
+    private fun diasDeExemplo(quantidade: Int = 3): List<DiaResumo> {
         val inicio = LocalDate.of(2026, 7, 21)
-        return listOf(
+        return List(quantidade) { indice ->
             DiaResumo(
-                data = inicio,
-                gasto = BigDecimal("50"),
+                data = inicio.plusDays(indice.toLong()),
+                gasto = when (indice) {
+                    0 -> BigDecimal("50")
+                    1 -> BigDecimal("130")
+                    else -> BigDecimal.ZERO
+                },
                 diaria = BigDecimal("100"),
-                ehHoje = false,
-                futuro = false,
-            ),
-            DiaResumo(
-                data = inicio.plusDays(1),
-                gasto = BigDecimal("130"),
-                diaria = BigDecimal("100"),
-                ehHoje = true,
-                futuro = false,
-            ),
-            DiaResumo(
-                data = inicio.plusDays(2),
-                gasto = BigDecimal.ZERO,
-                diaria = BigDecimal("100"),
-                ehHoje = false,
-                futuro = true,
-            ),
-        )
+                ehHoje = indice == 1,
+                futuro = indice >= 2,
+            )
+        }
     }
 }
