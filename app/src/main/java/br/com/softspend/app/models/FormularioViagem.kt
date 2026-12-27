@@ -32,7 +32,11 @@ fun lerValorDigitado(texto: String): BigDecimal? {
     if (s.isEmpty() || s.length > MAX_CARACTERES_VALOR) return null
     val pontos = s.count { it == '.' }
     if (s.contains(',')) {
-        s = s.replace(".", "").replace(",", ".")
+        s = if (s.contains('.') && s.lastIndexOf('.') > s.lastIndexOf(',')) {
+            s.replace(",", "")
+        } else {
+            s.replace(".", "").replace(",", ".")
+        }
     } else if (pontos == 1 && s.length - s.indexOf('.') - 1 <= 2) {
         // "450.5" ou "450.50": ponto decimal; "2.700" segue como milhar.
     } else {

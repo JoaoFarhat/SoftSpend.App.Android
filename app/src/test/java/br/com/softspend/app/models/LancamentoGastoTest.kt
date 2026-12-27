@@ -41,6 +41,10 @@ class LancamentoGastoTest {
         assertValor("1183", valor("R$ 1.183"))
     }
 
+    @Test fun valorColadoNoFormatoAmericanoEntraInteiro() {
+        assertValor("1234.56", RascunhoGasto().comValor("1,234.56").valorDigitado)
+    }
+
     @Test fun valorArredondaEInvalidoVale0() {
         assertValor("12.35", valor("12,345"))
         assertValor("0", valor(""))

@@ -311,6 +311,14 @@ class FormularioViagemTest {
         assertNull(lerValorDigitado("9".repeat(25)))
     }
 
+    @Test fun leValorColadoNoFormatoAmericano() {
+        assertValor("1234.56", lerValorDigitado("1,234.56"))
+        assertValor("1234.56", lerValorDigitado("R$ 1,234.56"))
+        assertValor("1234567.89", lerValorDigitado("1,234,567.89"))
+        assertValor("12345.60", lerValorDigitado("12,345.6"))
+        assertValor("1234.56", lerValorDigitado("1.234,56"))
+    }
+
     @Test fun campoDeValorCortaTextoColadoEm24Caracteres() {
         assertEquals(24, formulario().editarTotal("1".repeat(100)).totalTexto.length)
         assertEquals(24, formulario().editarDiaria("1".repeat(100)).diariaTexto.length)
