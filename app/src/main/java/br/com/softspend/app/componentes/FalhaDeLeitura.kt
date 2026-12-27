@@ -7,6 +7,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.sp
 import br.com.softspend.app.tema.Espaco
@@ -29,6 +32,7 @@ fun FalhaDeLeitura(aoTentarDeNovo: () -> Unit, modifier: Modifier = Modifier) {
             fontSize = 15.sp,
             color = coresTema.textoFraco,
             textAlign = TextAlign.Center,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )
         BotaoSecundario("Tentar de novo", onClick = aoTentarDeNovo)
     }
