@@ -44,7 +44,7 @@ internal class ListasDoServidorFalso(private val api: FakeSyncApi) : ListasAPI {
                 gastoTotal = api.gastos.filter { it.diaId in idsDias }
                     .fold(BigDecimal.ZERO) { total, g -> total + g.valor },
                 periodo = c.periodo, diaria = c.diaria, titulo = c.titulo, moeda = c.moeda,
-                papel = c.papel, membros = c.membros,
+                papel = c.papel, membros = c.membros, criadoEm = c.criadoEm,
             ),
         )
     }
@@ -65,6 +65,7 @@ internal class ListasDoServidorFalso(private val api: FakeSyncApi) : ListasAPI {
                                 moedaOriginal = g.moedaOriginal, valorOriginal = g.valorOriginal, cotacao = g.cotacao,
                                 pagoPor = g.pagoPor,
                                 lancadoPor = g.lancadoPor,
+                                criadoEm = g.criadoEm,
                             ),
                         )
                     },

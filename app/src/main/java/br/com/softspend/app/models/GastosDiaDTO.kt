@@ -2,6 +2,7 @@ package br.com.softspend.app.models
 
 import br.com.softspend.app.network.ComChavesNulas
 import br.com.softspend.app.network.DataDaAPI
+import br.com.softspend.app.network.DataOuNulaDaAPI
 import br.com.softspend.app.network.DecimalDaAPI
 import br.com.softspend.app.network.DecimalOuNuloDaAPI
 import br.com.softspend.app.network.TextoOuNuloDaAPI
@@ -49,6 +50,11 @@ data class GastoCreateRequest(
     @Serializable(with = DecimalDaAPI::class) val cotacao: BigDecimal? = null,
     /** Quem pagou (texto cru): sem marca (`null`), a chave não vai (o servidor grava "não informado"). */
     @SerialName(CHAVE_PAGO_POR) val pagoPor: String? = null,
+    /**
+     * A hora em que o gasto foi lançado no aparelho (o `criadoEm`), em ISO 8601
+     * UTC sem fração. Só no `POST`: o `PUT` não leva o campo.
+     */
+    @SerialName(CHAVE_CRIADO_EM) @Serializable(with = DataDaAPI::class) val criadoEm: Instant? = null,
 ) {
     companion object {
         /** O corpo do pedido com as três chaves de moeda sempre presentes. */
@@ -85,6 +91,9 @@ data class GastoUpdateRequest(
 }
 
 internal const val CHAVE_PAGO_POR = "pago_por"
+
+/** A hora de criação do gasto e da viagem: vai no `POST` e volta na resposta. */
+internal const val CHAVE_CRIADO_EM = "criado_em"
 
 /**
  * O corpo do `PUT` do gasto. O [jsonDaAPI][br.com.softspend.app.network.jsonDaAPI]
@@ -137,6 +146,8 @@ data class GastosDiaResponse(
     @SerialName(CHAVE_PAGO_POR) @Serializable(with = TextoOuNuloDaAPI::class) val pagoPor: String? = null,
     /** Id da conta que lançou (viagem compartilhada); ausente, `null` ou de outro tipo vira `null` (= do dono). */
     @SerialName("lancado_por") @Serializable(with = TextoOuNuloDaAPI::class) val lancadoPor: String? = null,
+    /** Quando o gasto foi lançado, pelo servidor; ausente, `null` ou ilegível vira `null` (fica a hora do aparelho). */
+    @SerialName(CHAVE_CRIADO_EM) @Serializable(with = DataOuNulaDaAPI::class) val criadoEm: Instant? = null,
 )
 
 /**

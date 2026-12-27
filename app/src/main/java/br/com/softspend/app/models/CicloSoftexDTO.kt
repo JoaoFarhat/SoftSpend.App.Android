@@ -3,9 +3,12 @@
 
 package br.com.softspend.app.models
 
+import br.com.softspend.app.network.DataDaAPI
+import br.com.softspend.app.network.DataOuNulaDaAPI
 import br.com.softspend.app.network.DecimalDaAPI
 import br.com.softspend.app.network.TextoOuNuloDaAPI
 import java.math.BigDecimal
+import java.time.Instant
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
@@ -26,6 +29,11 @@ data class CicloCreateRequest(
     @Serializable(with = DecimalDaAPI::class) val diaria: BigDecimal,
     val periodo: String,
     @EncodeDefault val moeda: String = CicloSoftex.MOEDA_PADRAO,
+    /**
+     * A hora em que a viagem foi criada no aparelho (o `criadoEm`), em ISO 8601
+     * UTC sem fração. Só no `POST`: o `PUT` não leva o campo.
+     */
+    @SerialName(CHAVE_CRIADO_EM) @Serializable(with = DataDaAPI::class) val criadoEm: Instant? = null,
 )
 
 /** `PUT /ciclos/{id}`. Não leva a lista de dias (T3): dia novo sobe pelo
@@ -63,6 +71,8 @@ data class CicloResponse(
      * no servidor (as duas versões do servidor funcionam).
      */
     @JsonNames("participantes") @Serializable(with = MembrosDaAPI::class) val membros: List<MembroResponse>? = null,
+    /** Quando a viagem foi criada, pelo servidor; ausente, `null` ou ilegível vira `null` (fica a hora do aparelho). */
+    @SerialName(CHAVE_CRIADO_EM) @Serializable(with = DataOuNulaDaAPI::class) val criadoEm: Instant? = null,
 ) {
     /** A moeda a gravar no aparelho: a do servidor ou "BRL" (o `CicloSoftex(from:)` do iOS). */
     val moedaOuPadrao: String get() = moeda ?: CicloSoftex.MOEDA_PADRAO
