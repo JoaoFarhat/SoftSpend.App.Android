@@ -26,6 +26,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -33,6 +34,7 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withLink
@@ -155,7 +157,13 @@ fun RegisterView(
                         .semantics { heading() },
                 )
 
-                CampoAcesso(rotulo = "Nome completo", valor = nome, onValorChange = { nome = it })
+                CampoAcesso(
+                    rotulo = "Nome completo",
+                    valor = nome,
+                    onValorChange = { nome = it },
+                    tipoDeConteudo = ContentType.PersonFullName,
+                    acaoDoTeclado = ImeAction.Next,
+                )
 
                 CampoAcesso(
                     rotulo = "E-mail",
@@ -166,6 +174,8 @@ fun RegisterView(
                         if (authService.emailJaCadastrado) authService.limparErro()
                     },
                     teclado = KeyboardType.Email,
+                    tipoDeConteudo = ContentType.EmailAddress + ContentType.NewUsername,
+                    acaoDoTeclado = ImeAction.Next,
                 )
 
                 CampoAcesso(
@@ -174,6 +184,8 @@ fun RegisterView(
                     onValorChange = { senha = it },
                     seguro = true,
                     teclado = KeyboardType.Password,
+                    tipoDeConteudo = ContentType.NewPassword,
+                    acaoDoTeclado = ImeAction.Next,
                 )
 
                 // Os requisitos aparecem enquanto a senha não atende a todos.
@@ -187,6 +199,8 @@ fun RegisterView(
                     onValorChange = { confirmarSenha = it },
                     seguro = true,
                     teclado = KeyboardType.Password,
+                    tipoDeConteudo = ContentType.NewPassword,
+                    acaoDoTeclado = ImeAction.Done,
                 )
 
                 if (confirmarSenha.isNotEmpty() && senha != confirmarSenha) {
