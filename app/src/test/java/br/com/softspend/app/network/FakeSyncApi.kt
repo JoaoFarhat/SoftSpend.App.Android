@@ -64,6 +64,8 @@ class FakeSyncApi : SyncApi {
         val papel: String? = null,
         /** Os `membros`; `null` = o servidor não manda a lista. */
         val membros: List<MembroResponse>? = null,
+        /** O `criado_em` que o servidor guarda (o do `POST`); `null` = servidor antigo, sem o campo. */
+        val criadoEm: Instant? = null,
     )
 
     /** [dataLocal] é o `data_local` recebido: o servidor o grava e devolve. */
@@ -94,6 +96,8 @@ class FakeSyncApi : SyncApi {
         val pagoPor: String? = null,
         /** A conta que lançou (`lancado_por`); `null` = gasto antigo, vale como do dono. */
         val lancadoPor: String? = null,
+        /** O `criado_em` que o servidor guarda (o do `POST`); `null` = servidor antigo, sem o campo. */
+        val criadoEm: Instant? = null,
     )
 
     /** Os corpos JSON dos `putGasto`, como o NetworkManager os mandaria (para conferir a chave `pago_por`). */
@@ -208,9 +212,12 @@ class FakeSyncApi : SyncApi {
         periodo: String = "01/09 - 03/09",
         papel: String? = null,
         membros: List<MembroResponse>? = null,
+        criadoEm: Instant? = null,
     ): CicloRemoto = synchronized(trava) {
-        CicloRemoto(novoId(), "remoto-${proximoId}", titulo, valorTotal, diaria, periodo, papel = papel, membros = membros)
-            .also { _ciclos += it }
+        CicloRemoto(
+            novoId(), "remoto-${proximoId}", titulo, valorTotal, diaria, periodo,
+            papel = papel, membros = membros, criadoEm = criadoEm,
+        ).also { _ciclos += it }
     }
 
     fun semearDia(cicloId: Long, data: LocalDate, saldo: BigDecimal = BigDecimal("100")): DiaRemoto = synchronized(trava) {
@@ -224,9 +231,21 @@ class FakeSyncApi : SyncApi {
         titulo: String,
         lancadoPor: String? = null,
         categoria: String = "ALIMENTACAO",
+        criadoEm: Instant? = null,
     ): GastoRemoto = synchronized(trava) {
-        GastoRemoto(novoId(), "gasto-remoto-${proximoId}", diaId, titulo, valor, categoria, lancadoPor = lancadoPor)
-            .also { _gastos += it }
+        GastoRemoto(
+            novoId(), "gasto-remoto-${proximoId}", diaId, titulo, valor, categoria,
+            lancadoPor = lancadoPor, criadoEm = criadoEm,
+        ).also { _gastos += it }
+    }
+
+    /** Troca o `criado_em` do gasto no servidor (o gasto lançado antes da leitura). */
+    fun mudarCriadoEmNoServidor(gastoId: Long, criadoEm: Instant?) {
+        synchronized(trava) {
+            val i = _gastos.indexOfFirst { it.id == gastoId }
+            check(i >= 0) { "gasto $gastoId não está no servidor" }
+            _gastos[i] = _gastos[i].copy(criadoEm = criadoEm)
+        }
     }
 
     /** 404 da API para a viagem de que a conta saiu. Chamar com a trava. */
@@ -303,7 +322,7 @@ class FakeSyncApi : SyncApi {
         return CicloResponse(
             id = c.id, clientId = c.clientId, valorTotal = c.valorTotal, gastoTotal = gastoTotal,
             periodo = c.periodo, diaria = c.diaria, titulo = c.titulo, moeda = c.moeda,
-            papel = c.papel, membros = c.membros,
+            papel = c.papel, membros = c.membros, criadoEm = c.criadoEm,
         )
     }
 
@@ -316,6 +335,7 @@ class FakeSyncApi : SyncApi {
         moedaOriginal = g.moedaOriginal, valorOriginal = g.valorOriginal, cotacao = g.cotacao,
         pagoPor = g.pagoPor,
         lancadoPor = g.lancadoPor,
+        criadoEm = g.criadoEm,
     )
 
     /** Cria o dia se não existe um com o mesmo `client_id` na viagem. Chamar com a trava. */
@@ -346,6 +366,7 @@ class FakeSyncApi : SyncApi {
             } else {
                 val ciclo = CicloRemoto(
                     novoId(), pedido.clientId, pedido.titulo, pedido.valorTotal, pedido.diaria, pedido.periodo, pedido.moeda,
+                    criadoEm = pedido.criadoEm,
                 )
                 _ciclos += ciclo
                 respostaCiclo(ciclo)
@@ -423,6 +444,7 @@ class FakeSyncApi : SyncApi {
                 val gasto = GastoRemoto(
                     novoId(), pedido.clientId, pedido.diaId, pedido.titulo, pedido.valor, pedido.categoria,
                     pedido.moedaOriginal, pedido.valorOriginal, pedido.cotacao, pedido.pagoPor, lancadoPor = contaQueLanca,
+                    criadoEm = pedido.criadoEm,
                 )
                 _gastos += gasto
                 respostaGasto(gasto)

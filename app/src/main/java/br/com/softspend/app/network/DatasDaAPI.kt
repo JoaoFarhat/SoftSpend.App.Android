@@ -10,14 +10,18 @@ import java.time.format.DateTimeParseException
 import java.time.format.ResolverStyle
 import java.time.temporal.ChronoField
 import java.time.temporal.ChronoUnit
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.descriptors.nullable
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * O JSON da API, como o `decoder`/`encoder` do `NetworkManager.swift`: chave
@@ -75,5 +79,30 @@ object DataDaAPI : KSerializer<Instant> {
 
     override fun serialize(encoder: Encoder, value: Instant) {
         encoder.encodeString(DateTimeFormatter.ISO_INSTANT.format(value.truncatedTo(ChronoUnit.SECONDS)))
+    }
+}
+
+/**
+ * Data opcional e tolerante (o `try? decodeIfPresent(Date.self)` do iOS),
+ * para o `criado_em` do gasto e da viagem: lê os formatos de [lerDataDaAPI];
+ * ausente, `null`, outro tipo ou texto ilegível vira `null` sem derrubar a
+ * leitura da lista. Escreve como o [DataDaAPI]. O texto lido nunca vai para
+ * mensagem de erro nem log.
+ */
+object DataOuNulaDaAPI : KSerializer<Instant?> {
+    @OptIn(ExperimentalSerializationApi::class)
+    override val descriptor: SerialDescriptor =
+        PrimitiveSerialDescriptor("br.com.softspend.app.network.DataOuNulaDaAPI", PrimitiveKind.STRING).nullable
+
+    override fun deserialize(decoder: Decoder): Instant? {
+        if (decoder !is JsonDecoder) return lerDataDaAPI(decoder.decodeString())
+        val primitivo = decoder.decodeJsonElement() as? JsonPrimitive ?: return null
+        if (!primitivo.isString) return null
+        return lerDataDaAPI(primitivo.content)
+    }
+
+    @OptIn(ExperimentalSerializationApi::class)
+    override fun serialize(encoder: Encoder, value: Instant?) {
+        if (value == null) encoder.encodeNull() else DataDaAPI.serialize(encoder, value)
     }
 }

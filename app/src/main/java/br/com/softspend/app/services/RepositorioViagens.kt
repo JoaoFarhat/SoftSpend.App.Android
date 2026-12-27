@@ -1114,9 +1114,10 @@ class RepositorioViagens(
             // Alteração local ainda não enviada vence a versão do servidor; a
             // que mudou durante o `GET` (e talvez já subiu) também: a resposta
             // é mais velha que ela. Nos dois casos só completa o backendId — e
-            // o papel e os membros, que são só leitura (nunca sobem).
+            // o papel, os membros e a hora de criação, que nunca sobem por PUT.
             if (temAlteracaoLocal(existente.syncStatus, existente.deletadoEm) || foto.mudou(existente)) {
-                val lido = existente.copy(backendId = existente.backendId ?: resp.id).comCompartilhamento(resp)
+                val lido = existente.copy(backendId = existente.backendId ?: resp.id)
+                    .comCompartilhamento(resp).comHoraDoServidor(resp)
                 if (lido != existente && cicloDao.atualizar(lido, userId)) foto.registrar(lido)
                 return existente
             }
@@ -1130,7 +1131,7 @@ class RepositorioViagens(
                 moeda = resp.moedaOuPadrao,
                 backendId = resp.id ?: existente.backendId,
                 syncStatusRaw = SyncStatus.SYNCED.valor, syncError = null,
-            ).comCompartilhamento(resp)
+            ).comCompartilhamento(resp).comHoraDoServidor(resp)
             if (cicloDao.atualizar(atualizado, userId)) foto.registrar(atualizado)
             return existente
         }
@@ -1139,7 +1140,7 @@ class RepositorioViagens(
             backendId = resp.id, userId = userId, valorTotal = resp.valorTotal,
             gastoTotal = resp.gastoTotal, diaria = resp.diaria, periodo = resp.periodo,
             titulo = resp.titulo, moeda = resp.moedaOuPadrao, syncStatusRaw = SyncStatus.SYNCED.valor,
-        ).comCompartilhamento(resp)
+        ).comCompartilhamento(resp).comHoraDoServidor(resp)
         if (cicloDao.inserir(novo, userId)) foto.registrar(novo)
         return novo
     }
@@ -1153,6 +1154,17 @@ class RepositorioViagens(
         papel = resp.papelOuPadrao,
         membros = resp.membros?.map { it.paraMembro() } ?: membros,
     )
+
+    /**
+     * A hora de criação mais antiga entre a do aparelho e a do servidor
+     * ([HoraDoServidor.menor]): a cópia lida não fica com a hora da leitura.
+     * Não mexe em estado de envio, título nem valor.
+     */
+    private fun CicloSoftex.comHoraDoServidor(resp: CicloResponse): CicloSoftex =
+        copy(criadoEm = HoraDoServidor.menor(criadoEm, resp.criadoEm))
+
+    private fun GastosDia.comHoraDoServidor(resp: GastosDiaResponse): GastosDia =
+        copy(criadoEm = HoraDoServidor.menor(criadoEm, resp.criadoEm))
 
     /**
      * A viagem recebida inteira (a resposta do `POST /convites/aceitar`): grava
@@ -1310,10 +1322,10 @@ class RepositorioViagens(
             ?: resp.clientId?.let { contexto.gastosPorClientIdNoDia(it, dia.id).firstOrNull() }
         if (existente != null) {
             // Pendente ou mudou durante o `GET` (edição que já subiu e voltou a
-            // `synced`): a resposta é mais velha; fora o backendId, só entra o
-            // `lancadoPor` (só leitura, nunca disputado pela alteração local).
+            // `synced`): a resposta é mais velha; fora o backendId, só entram o
+            // `lancadoPor` e a hora de criação (nunca disputados pela alteração local).
             if (temAlteracaoLocal(existente.syncStatus, existente.deletadoEm) || contexto.mudouNaLeitura(existente)) {
-                val comLancadoPor = existente.copiarLancadoPor(resp)
+                val comLancadoPor = existente.copiarLancadoPor(resp).comHoraDoServidor(resp)
                 val atualizado = if (comLancadoPor.backendId == null && resp.id != null) {
                     comLancadoPor.copy(backendId = resp.id)
                 } else {
@@ -1329,7 +1341,8 @@ class RepositorioViagens(
                     titulo = resp.titulo, valor = resp.valor, categoriaRaw = resp.categoria,
                     comprovanteUrl = resp.comprovanteUrl, diaId = dia.id,
                     syncStatusRaw = SyncStatus.SYNCED.valor, syncError = null,
-                ).copiarOpenFinance(resp).copiarMoeda(resp).copiarPagoPor(resp).copiarLancadoPor(resp),
+                ).copiarOpenFinance(resp).copiarMoeda(resp).copiarPagoPor(resp).copiarLancadoPor(resp)
+                    .comHoraDoServidor(resp),
                 userId,
                 contexto,
             )
@@ -1341,6 +1354,7 @@ class RepositorioViagens(
             categoriaRaw = resp.categoria, comprovanteUrl = resp.comprovanteUrl,
             syncStatusRaw = SyncStatus.SYNCED.valor,
         ).copiarOpenFinance(resp).copiarMoeda(resp).copiarPagoPor(resp).copiarLancadoPor(resp)
+            .comHoraDoServidor(resp)
         if (gastoDao.inserir(novo, userId)) contexto.gravarGasto(novo)
     }
 

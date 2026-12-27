@@ -1284,6 +1284,8 @@ class SyncEngine(
             diaria = ciclo.diaria,
             periodo = ciclo.periodo,
             moeda = ciclo.moeda,
+            // Só no POST (o PUT não leva): o servidor guarda a hora em que a viagem nasceu no aparelho.
+            criadoEm = ciclo.criadoEm.truncatedTo(ChronoUnit.SECONDS),
         )
 
         /**
@@ -1310,6 +1312,8 @@ class SyncEngine(
             cotacao = gasto.cotacao,
             // Sem marca, a chave não vai (o servidor grava "não informado").
             pagoPor = gasto.pagoPor,
+            // Só no POST (o PUT não leva): o servidor guarda a hora em que o gasto foi lançado.
+            criadoEm = gasto.criadoEm.truncatedTo(ChronoUnit.SECONDS),
         )
 
         /** Nota a enviar ou a apagar segura o gasto até o `syncComprovantes` (olha só o campo, sem decifrar). */
