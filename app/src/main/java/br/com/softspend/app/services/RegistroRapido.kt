@@ -155,10 +155,13 @@ object RegistroRapido {
 
     /**
      * Já existe gasto vivo do usuário **ou item da fila** com o mesmo valor e o
-     * mesmo título, criado depois de [limite]. Os [gastos] já vêm só do
-     * usuário, vivos e dentro da janela (o repositório filtra `userId`,
-     * `deletadoEm` e `criadoEm` no SQLite); a conferência do instante aqui é
-     * só cinto e suspensório para um repositório de teste menos fiel.
+     * mesmo título, criado depois de [limite]. Na viagem compartilhada, o gasto
+     * com `lancadoPor` de outra conta não conta (duas pessoas podem pagar a
+     * mesma conta); `lancadoPor` nulo — gasto deste celular ainda não enviado,
+     * ou antigo — continua contando. Os [gastos] já vêm só do usuário, vivos e
+     * dentro da janela (o repositório filtra `userId`, `deletadoEm` e `criadoEm`
+     * no SQLite); a conferência do instante aqui é só cinto e suspensório para
+     * um repositório de teste menos fiel.
      */
     private fun ehDuplicata(
         titulo: String,
@@ -170,7 +173,8 @@ object RegistroRapido {
     ): Boolean {
         val alvo = normalizarTitulo(titulo)
         val bateGasto = gastos.any {
-            it.criadoEm.isAfter(limite) && it.valor.compareTo(valor) == 0 && normalizarTitulo(it.titulo) == alvo
+            val deOutraConta = it.lancadoPor != null && it.lancadoPor != userId
+            !deOutraConta && it.criadoEm.isAfter(limite) && it.valor.compareTo(valor) == 0 && normalizarTitulo(it.titulo) == alvo
         }
         if (bateGasto) return true
         return fila.ler(userId).any {

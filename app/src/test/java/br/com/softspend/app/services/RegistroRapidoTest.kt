@@ -408,6 +408,39 @@ class RegistroRapidoTest {
         assertTrue(registrar("12,34", "Padaria") is ResultadoRegistro.Gravado)
     }
 
+    @Test fun gastoLancadoPorOutraContaNaoEhDuplicata() = runTest {
+        viagem(0, papel = PapelNaViagem.CONVIDADO)
+        registrar("150,00", "Restaurante")
+        val lancadoPelaAna = s.gastos().single()
+        s.alterarGasto(lancadoPelaAna.id) { it.copy(lancadoPor = "ana") }
+        agora = agora.plusSeconds(10)
+
+        assertTrue(registrar("150,00", "Restaurante") is ResultadoRegistro.Gravado)
+        assertEquals(2, s.gastos().size)
+    }
+
+    @Test fun gastoLancadoPeloProprioUsuarioEhDuplicata() = runTest {
+        viagem(0, papel = PapelNaViagem.CONVIDADO)
+        registrar("150,00", "Restaurante")
+        val lancadoPorMim = s.gastos().single()
+        s.alterarGasto(lancadoPorMim.id) { it.copy(lancadoPor = userId) }
+        agora = agora.plusSeconds(10)
+
+        assertEquals(ResultadoRegistro.Duplicado, registrar("150,00", "Restaurante"))
+        assertEquals(1, s.gastos().size)
+    }
+
+    @Test fun gastoSemLancadoPorEhDuplicata() = runTest {
+        viagem(0, papel = PapelNaViagem.CONVIDADO)
+        registrar("150,00", "Restaurante")
+        val semAutor = s.gastos().single()
+        s.alterarGasto(semAutor.id) { it.copy(lancadoPor = null) }
+        agora = agora.plusSeconds(10)
+
+        assertEquals(ResultadoRegistro.Duplicado, registrar("150,00", "Restaurante"))
+        assertEquals(1, s.gastos().size)
+    }
+
     @Test fun duplicataDeOutroUsuarioNaoConta() = runTest {
         // Mesma compra, há 10 s, mas na fila e na viagem de outra conta.
         val (_, diasOutro) = viagem(0, dono = "u2")
