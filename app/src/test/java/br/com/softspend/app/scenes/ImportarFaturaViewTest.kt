@@ -4,17 +4,19 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.SavedStateHandle
@@ -94,11 +96,19 @@ class ImportarFaturaViewTest {
         regra.waitForIdle()
     }
 
-    private fun areaDaCompra(nome: String) =
-        regra.onNode(hasText(nome, substring = true) and isToggleable())
+    private fun rolarAte(matcher: SemanticsMatcher) {
+        regra.onNode(hasScrollToNodeAction()).performScrollToNode(matcher)
+        regra.waitForIdle()
+    }
+
+    private fun areaDaCompra(nome: String): SemanticsNodeInteraction {
+        val matcher = hasText(nome, substring = true) and isToggleable()
+        rolarAte(matcher)
+        return regra.onNode(matcher)
+    }
 
     private fun assertAreaDaCompra(nome: String, estado: ToggleableState) {
-        val area = areaDaCompra(nome).performScrollTo().assertIsDisplayed()
+        val area = areaDaCompra(nome).assertIsDisplayed()
         area.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
         area.assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, estado))
     }
@@ -126,16 +136,33 @@ class ImportarFaturaViewTest {
         regra.onNodeWithText("Na fatura").assertExists()
         regra.onNodeWithText("Desvincular").assertExists()
         regra.onNode(hasContentDescription("Desvincular compra Padaria Sao Joao, R$ 150,00")).assertExists()
+        rolarAte(hasText("Faltam na viagem"))
         regra.onNodeWithText("Faltam na viagem").assertExists()
+        rolarAte(hasText("Uber Brasil"))
         regra.onNodeWithText("Uber Brasil").assertExists()
         regra.onNode(hasContentDescription("Marcar compra Uber Brasil, R$ 50,00")).assertExists()
+        rolarAte(hasContentDescription("Marcar compra Cafe Central, R$ 30,00"))
         regra.onNode(hasContentDescription("Marcar compra Cafe Central, R$ 30,00")).assertExists()
         regra.onNodeWithText("23/07 · parcela 2 de 3").assertExists()
+        rolarAte(hasText("Estorno"))
         regra.onNodeWithText("Estorno").assertExists()
+        rolarAte(hasContentDescription("1 compras fora da viagem, ignoradas"))
         regra.onNode(hasContentDescription("1 compras fora da viagem, ignoradas")).assertExists()
         // "Fora desta viagem" nasce recolhido.
         regra.onNodeWithText("Eletro Store").assertDoesNotExist()
         regra.onNodeWithText("Importar").assertIsDisplayed()
+    }
+
+    @Test fun conferenciaCom300ComprasCompoeSoAsLinhasVisiveis() {
+        val compras = List(300) { i ->
+            CompraLida(i, d(20 + i % 6), "COMPRA $i", BigDecimal("1"), dentroDaViagem = true)
+        }
+        desenhar(conferindo(faturaPadrao().copy(compras = compras)))
+
+        val linhas = regra.onAllNodes(hasContentDescription("compra Compra", substring = true)).fetchSemanticsNodes()
+        assertTrue("linhas compostas: ${linhas.size} (300 na fatura)", linhas.size in 1..49)
+        regra.onNode(hasContentDescription("Marcar compra Compra 0, R$ 1,00")).assertExists()
+        regra.onNode(hasContentDescription("Marcar compra Compra 299, R$ 1,00")).assertDoesNotExist()
     }
 
     @Test fun assinaturaNecessariaNoImportarApareceNaConferencia() {
@@ -155,14 +182,14 @@ class ImportarFaturaViewTest {
         assertAreaDaCompra("Uber Brasil", ToggleableState.Off)
 
         val area = areaDaCompra("Uber Brasil")
-        area.performScrollTo().performClick()
+        area.performClick()
         regra.waitForIdle()
 
         assertTrue(vm.estado.value.faltam.first { it.id == 1 }.marcada)
         assertAreaDaCompra("Uber Brasil", ToggleableState.On)
         regra.onNode(hasContentDescription("Desmarcar compra Uber Brasil, R$ 50,00")).assertExists()
 
-        area.performScrollTo().performClick()
+        area.performClick()
         regra.waitForIdle()
 
         assertTrue(!vm.estado.value.faltam.first { it.id == 1 }.marcada)
@@ -173,20 +200,26 @@ class ImportarFaturaViewTest {
     @Test fun marcarTodasMarcaAsQueFaltamEViraDesmarcarTodas() {
         val vm = conferindo()
         desenhar(vm)
+        rolarAte(hasContentDescription("Marcar compra Uber Brasil, R$ 50,00"))
         regra.onNode(hasContentDescription("Marcar compra Uber Brasil, R$ 50,00")).assertExists()
+        rolarAte(hasContentDescription("Marcar compra Cafe Central, R$ 30,00"))
         regra.onNode(hasContentDescription("Marcar compra Cafe Central, R$ 30,00")).assertExists()
 
-        regra.onNodeWithText("Marcar todas").performScrollTo().performClick()
+        rolarAte(hasText("Marcar todas"))
+        regra.onNodeWithText("Marcar todas").performClick()
         regra.waitForIdle()
 
         regra.onNodeWithText("Desmarcar todas").assertExists()
+        rolarAte(hasContentDescription("Desmarcar compra Uber Brasil, R$ 50,00"))
         regra.onNode(hasContentDescription("Desmarcar compra Uber Brasil, R$ 50,00")).assertExists()
+        rolarAte(hasContentDescription("Desmarcar compra Cafe Central, R$ 30,00"))
         regra.onNode(hasContentDescription("Desmarcar compra Cafe Central, R$ 30,00")).assertExists()
         assertAreaDaCompra("Uber Brasil", ToggleableState.On)
         assertAreaDaCompra("Cafe Central", ToggleableState.On)
         assertTrue(vm.estado.value.faltam.all { it.marcada })
 
-        regra.onNodeWithText("Desmarcar todas").performScrollTo().performClick()
+        rolarAte(hasText("Desmarcar todas"))
+        regra.onNodeWithText("Desmarcar todas").performClick()
         regra.waitForIdle()
         assertAreaDaCompra("Uber Brasil", ToggleableState.Off)
         assertAreaDaCompra("Cafe Central", ToggleableState.Off)
@@ -197,7 +230,8 @@ class ImportarFaturaViewTest {
         val vm = conferindo()
         desenhar(vm)
 
-        regra.onNode(hasContentDescription("Marcar compra Uber Brasil, R$ 50,00")).performScrollTo().performClick()
+        rolarAte(hasContentDescription("Marcar compra Uber Brasil, R$ 50,00"))
+        regra.onNode(hasContentDescription("Marcar compra Uber Brasil, R$ 50,00")).performClick()
         regra.waitForIdle()
 
         assertTrue(vm.estado.value.faltam.first { it.id == 1 }.marcada)
@@ -215,7 +249,8 @@ class ImportarFaturaViewTest {
         val vm = conferindo(fatura)
         desenhar(vm)
 
-        regra.onNode(hasContentDescription("Confirmar compra Padaria Sao Joao, R$ 150,00")).performScrollTo().performClick()
+        rolarAte(hasContentDescription("Confirmar compra Padaria Sao Joao, R$ 150,00"))
+        regra.onNode(hasContentDescription("Confirmar compra Padaria Sao Joao, R$ 150,00")).performClick()
         regra.waitForIdle()
 
         assertTrue(vm.estado.value.jaLancadas.first { it.id == 0 }.confirmada)
@@ -224,7 +259,8 @@ class ImportarFaturaViewTest {
     @Test fun foraDaViagemAbreAoTocar() {
         desenhar(conferindo())
 
-        regra.onNode(hasContentDescription("1 compras fora da viagem, ignoradas")).performScrollTo().performClick()
+        rolarAte(hasContentDescription("1 compras fora da viagem, ignoradas"))
+        regra.onNode(hasContentDescription("1 compras fora da viagem, ignoradas")).performClick()
         regra.waitForIdle()
 
         regra.onNodeWithText("Eletro Store").assertExists()
@@ -234,10 +270,12 @@ class ImportarFaturaViewTest {
         val vm = conferindo()
         desenhar(vm)
 
-        regra.onNode(hasContentDescription("Desvincular compra Padaria Sao Joao, R$ 150,00")).performScrollTo().performClick()
+        rolarAte(hasContentDescription("Desvincular compra Padaria Sao Joao, R$ 150,00"))
+        regra.onNode(hasContentDescription("Desvincular compra Padaria Sao Joao, R$ 150,00")).performClick()
         regra.waitForIdle()
 
         regra.onNodeWithText("Já lançadas").assertDoesNotExist()
+        rolarAte(hasContentDescription("Vincular de novo compra Padaria Sao Joao, R$ 150,00"))
         regra.onNode(hasContentDescription("Vincular de novo compra Padaria Sao Joao, R$ 150,00")).assertExists()
         assertEquals(listOf(0, 1, 2), vm.estado.value.faltam.map { it.id })
     }

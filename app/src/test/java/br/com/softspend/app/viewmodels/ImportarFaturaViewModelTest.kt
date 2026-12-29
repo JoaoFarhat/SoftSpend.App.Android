@@ -268,6 +268,44 @@ class ImportarFaturaViewModelTest {
         assertEquals(listOf(4), vm.e.foraDaViagem.map { it.id })
     }
 
+    @Test fun gruposETodasFaltamMarcadasCom300Compras() = runTest {
+        val vm = viewModel()
+        val compras = List(300) { i ->
+            when {
+                i < 60 -> compra(
+                    i, d(20 + i % 6), "10", "COMPRA JA LANÇADA $i",
+                    match = MatchPreviaFatura(gastoId = 1_000L + i.toLong(), score = 90, status = "AUTO_MATCHED"),
+                )
+                i < 210 -> compra(i, d(20 + i % 6), "10", "COMPRA FALTANDO $i")
+                i < 270 -> compra(
+                    i, d(20 + i % 6), "10", "OUTRO LANÇAMENTO $i",
+                    tipo = if (i % 2 == 0) TipoCompraFatura.ESTORNO else TipoCompraFatura.ENCARGO,
+                )
+                else -> compra(i, d(1 + i % 20, 8), "10", "COMPRA FORA $i", dentroDaViagem = false)
+            }
+        }
+        conferindo(vm, faturaPadrao().copy(compras = compras))
+
+        assertEquals(300, vm.e.compras.size)
+        assertEquals(60, vm.e.jaLancadas.size)
+        assertEquals(150, vm.e.faltam.size)
+        assertEquals(60, vm.e.estornosEEncargos.size)
+        assertEquals(30, vm.e.foraDaViagem.size)
+        assertEquals((0..59).toList(), vm.e.jaLancadas.map { it.id })
+        assertEquals((60..209).toList(), vm.e.faltam.map { it.id })
+        assertEquals((210..269).toList(), vm.e.estornosEEncargos.map { it.id })
+        assertEquals((270..299).toList(), vm.e.foraDaViagem.map { it.id })
+        assertFalse(vm.e.todasFaltamMarcadas)
+
+        vm.marcarTodas()
+        assertTrue(vm.e.todasFaltamMarcadas)
+        assertEquals(150, vm.e.faltam.count { it.marcada })
+
+        vm.alternarMarcada(60)
+        assertFalse(vm.e.todasFaltamMarcadas)
+        assertEquals(149, vm.e.faltam.count { it.marcada })
+    }
+
     // endregion
 
     // region §2.11: só as marcadas viram gasto

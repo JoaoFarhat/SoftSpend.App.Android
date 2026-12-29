@@ -17,6 +17,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -386,62 +389,69 @@ private fun PedindoSenha(senhaIncorreta: Boolean, senha: String, vm: ImportarFat
 private fun Conferencia(estado: EstadoImportarFatura, vm: ImportarFaturaViewModel) {
     var foraAberto by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
-        Column(
-            Modifier
+        LazyColumn(
+            modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = Espaco.g)
                 .larguraLegivel(),
         ) {
-            Cabecalho(estado)
-            Avisos(estado)
-            if (estado.precisaVencimento) CampoVencimento(estado.vencimentoInformado, vm::informarVencimento)
+            item(key = "cabecalho") { Cabecalho(estado) }
+            item(key = "avisos") { Avisos(estado) }
+            if (estado.precisaVencimento) {
+                item(key = "vencimento") { CampoVencimento(estado.vencimentoInformado, vm::informarVencimento) }
+            }
             if (estado.compras.isEmpty()) {
-                Text(
-                    TextosFatura.NENHUMA_COMPRA,
-                    fontSize = 17.sp,
-                    color = coresTema.textoFraco,
-                    modifier = Modifier
-                        .padding(horizontal = Espaco.g + 2.dp)
-                        .padding(top = 28.dp)
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(Raio.lista))
-                        .background(coresTema.superficie)
-                        .padding(Espaco.g),
-                )
+                item(key = "sem_compras") {
+                    Text(
+                        TextosFatura.NENHUMA_COMPRA,
+                        fontSize = 17.sp,
+                        color = coresTema.textoFraco,
+                        modifier = Modifier
+                            .padding(horizontal = Espaco.g + 2.dp)
+                            .padding(top = 28.dp)
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(Raio.lista))
+                            .background(coresTema.superficie)
+                            .padding(Espaco.g),
+                    )
+                }
             } else {
                 if (estado.jaLancadas.isNotEmpty()) {
-                    Secao("Já lançadas")
-                    Grupo(estado.jaLancadas) { LinhaJaLancada(it, vm) }
+                    item(key = "secao_ja_lancadas") { Secao("Já lançadas") }
+                    comprasDoGrupo("ja_lancada", estado.jaLancadas) { LinhaJaLancada(it, vm) }
                 }
                 if (estado.faltam.isNotEmpty() || estado.estornosEEncargos.isNotEmpty()) {
-                    Secao("Faltam na viagem") {
-                        if (estado.faltam.isNotEmpty()) {
-                            TextButton(
-                                onClick = { if (estado.todasFaltamMarcadas) vm.desmarcarTodas() else vm.marcarTodas() },
-                                modifier = Modifier.heightIn(min = 48.dp),
-                            ) {
-                                Text(
-                                    if (estado.todasFaltamMarcadas) "Desmarcar todas" else "Marcar todas",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = coresTema.marcaTexto,
-                                )
+                    item(key = "secao_faltam") {
+                        Secao("Faltam na viagem") {
+                            if (estado.faltam.isNotEmpty()) {
+                                TextButton(
+                                    onClick = { if (estado.todasFaltamMarcadas) vm.desmarcarTodas() else vm.marcarTodas() },
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                ) {
+                                    Text(
+                                        if (estado.todasFaltamMarcadas) "Desmarcar todas" else "Marcar todas",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = coresTema.marcaTexto,
+                                    )
+                                }
                             }
                         }
                     }
-                    if (estado.faltam.isNotEmpty()) Grupo(estado.faltam) { LinhaFaltam(it, vm) }
+                    if (estado.faltam.isNotEmpty()) comprasDoGrupo("faltam", estado.faltam) { LinhaFaltam(it, vm) }
                     if (estado.estornosEEncargos.isNotEmpty()) {
-                        Spacer(Modifier.height(Espaco.p))
-                        Grupo(estado.estornosEEncargos) { LinhaOutros(it) }
+                        item(key = "espaco_estornos") { Spacer(Modifier.height(Espaco.p)) }
+                        comprasDoGrupo("outros", estado.estornosEEncargos) { LinhaOutros(it) }
                     }
                 }
                 if (estado.foraDaViagem.isNotEmpty()) {
-                    SecaoFora(estado.foraDaViagem.size, foraAberto) { foraAberto = !foraAberto }
-                    if (foraAberto) Grupo(estado.foraDaViagem) { LinhaOutros(it, fora = true) }
+                    item(key = "secao_fora") {
+                        SecaoFora(estado.foraDaViagem.size, foraAberto) { foraAberto = !foraAberto }
+                    }
+                    if (foraAberto) comprasDoGrupo("fora", estado.foraDaViagem) { LinhaOutros(it, fora = true) }
                 }
             }
+            item(key = "fim") { Spacer(Modifier.height(Espaco.g)) }
         }
         Rodape { BotaoPrincipal("Importar", onClick = vm::tocarImportar) }
     }
@@ -610,19 +620,36 @@ private fun SecaoFora(quantidade: Int, aberto: Boolean, alternar: () -> Unit) {
 }
 
 /** Cartão de linhas com divisor, como as listas do app. */
+private fun LazyListScope.comprasDoGrupo(
+    prefixo: String,
+    itens: List<CompraConferencia>,
+    linha: @Composable (CompraConferencia) -> Unit,
+) {
+    items(
+        count = itens.size,
+        key = { indice -> "${prefixo}_${itens[indice].id}" },
+    ) { indice ->
+        ItemDoGrupo(indice, itens.size) { linha(itens[indice]) }
+    }
+}
+
 @Composable
-private fun Grupo(itens: List<CompraConferencia>, linha: @Composable (CompraConferencia) -> Unit) {
+private fun ItemDoGrupo(indice: Int, quantidade: Int, conteudo: @Composable () -> Unit) {
+    val forma = when {
+        quantidade == 1 -> RoundedCornerShape(Raio.lista)
+        indice == 0 -> RoundedCornerShape(topStart = Raio.lista, topEnd = Raio.lista)
+        indice == quantidade - 1 -> RoundedCornerShape(bottomStart = Raio.lista, bottomEnd = Raio.lista)
+        else -> RoundedCornerShape(0.dp)
+    }
     Column(
         Modifier
             .padding(horizontal = Espaco.g + 2.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(Raio.lista))
+            .clip(forma)
             .background(coresTema.superficie),
     ) {
-        itens.forEachIndexed { i, item ->
-            if (i > 0) Box(Modifier.padding(start = 64.dp).fillMaxWidth().height(0.5.dp).background(coresTema.borda))
-            linha(item)
-        }
+        if (indice > 0) Box(Modifier.padding(start = 64.dp).fillMaxWidth().height(0.5.dp).background(coresTema.borda))
+        conteudo()
     }
 }
 

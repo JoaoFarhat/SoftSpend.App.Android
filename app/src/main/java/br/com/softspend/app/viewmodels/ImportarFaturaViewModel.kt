@@ -92,6 +92,15 @@ data class CompraConferencia(
     override fun toString(): String = "CompraConferencia(id=$id, ***)"
 }
 
+private data class GruposDaConferencia(
+    val jaLancadas: List<CompraConferencia>,
+    val faltam: List<CompraConferencia>,
+    val estornosEEncargos: List<CompraConferencia>,
+    val foraDaViagem: List<CompraConferencia>,
+) {
+    val todasFaltamMarcadas: Boolean = faltam.isNotEmpty() && faltam.all { it.marcada }
+}
+
 /** O que a tela "Importar fatura" desenha. A senha do PDF **não** fica aqui (ver [ImportarFaturaViewModel.senha]). */
 data class EstadoImportarFatura(
     val etapa: EtapaFatura = EtapaFatura.Escolhendo,
@@ -109,21 +118,37 @@ data class EstadoImportarFatura(
     /** A leitura não achou o vencimento: a conferência pede a data antes do "Importar". */
     val precisaVencimento: Boolean get() = fatura?.vencimento == null
 
+    private val grupos: GruposDaConferencia by lazy {
+        val jaLancadas = mutableListOf<CompraConferencia>()
+        val faltam = mutableListOf<CompraConferencia>()
+        val estornosEEncargos = mutableListOf<CompraConferencia>()
+        val foraDaViagem = mutableListOf<CompraConferencia>()
+        for (item in compras) {
+            if (item.dia == null) {
+                foraDaViagem += item
+                continue
+            }
+            if (item.compra.match != null && !item.desvinculada) jaLancadas += item
+            if (item.ehFaltam) faltam += item
+            if (item.compra.tipo != TipoCompraFatura.COMPRA) estornosEEncargos += item
+        }
+        GruposDaConferencia(jaLancadas, faltam, estornosEEncargos, foraDaViagem)
+    }
+
     /** "Já lançadas": a compra bateu com um gasto da viagem e a pessoa não desvinculou. */
-    val jaLancadas: List<CompraConferencia> get() = compras.filter { it.dia != null && it.compra.match != null && !it.desvinculada }
+    val jaLancadas: List<CompraConferencia> get() = grupos.jaLancadas
 
     /** "Faltam na viagem": dentro das datas, sem vínculo (ou desvinculada). */
-    val faltam: List<CompraConferencia> get() = compras.filter { it.ehFaltam }
+    val faltam: List<CompraConferencia> get() = grupos.faltam
 
     /** Estornos e encargos dentro da viagem: aparecem, mas nunca viram gasto nem casam. */
-    val estornosEEncargos: List<CompraConferencia>
-        get() = compras.filter { it.dia != null && it.compra.tipo != TipoCompraFatura.COMPRA }
+    val estornosEEncargos: List<CompraConferencia> get() = grupos.estornosEEncargos
 
     /** "Fora desta viagem": o resto da fatura, recolhido e ignorado. */
-    val foraDaViagem: List<CompraConferencia> get() = compras.filter { it.dia == null }
+    val foraDaViagem: List<CompraConferencia> get() = grupos.foraDaViagem
 
     /** "Desmarcar todas" no lugar de "Marcar todas". */
-    val todasFaltamMarcadas: Boolean get() = faltam.isNotEmpty() && faltam.all { it.marcada }
+    val todasFaltamMarcadas: Boolean get() = grupos.todasFaltamMarcadas
 
     override fun toString(): String = "EstadoImportarFatura(etapa=$etapa, compras=${compras.size}, ***)"
 }

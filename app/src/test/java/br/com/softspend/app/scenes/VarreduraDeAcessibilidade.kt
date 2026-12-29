@@ -42,17 +42,20 @@ internal class VarreduraDeAcessibilidade(private val regra: ComposeContentTestRu
 
     /**
      * Rola cada contêiner rolável até o fim (nas duas direções) para compor os
-     * itens de LazyColumn fora da janela e devolve os nós que casam com
-     * [matcher]. Um `setContent` por teste: montagens diferentes viram testes
-     * diferentes.
+     * itens de LazyColumn fora da janela e chama [aoEncontrar] com os nós que
+     * casam com [matcher] enquanto estão compostos. Um `setContent` por teste:
+     * montagens diferentes viram testes diferentes.
      */
-    private fun varrer(matcher: SemanticsMatcher, unmerged: Boolean = false): List<SemanticsNode> {
-        val vistos = linkedMapOf<Int, SemanticsNode>()
+    private fun varrer(
+        matcher: SemanticsMatcher,
+        unmerged: Boolean = false,
+        aoEncontrar: (SemanticsNode) -> Unit,
+    ) {
         repeat(8) {
             regra.onAllNodes(matcher, useUnmergedTree = unmerged).fetchSemanticsNodes()
-                .forEach { vistos.putIfAbsent(it.id, it) }
+                .forEach(aoEncontrar)
             val rolaveis = regra.onAllNodes(rolavel, useUnmergedTree = unmerged).fetchSemanticsNodes()
-            if (rolaveis.isEmpty()) return vistos.values.toList()
+            if (rolaveis.isEmpty()) return
             rolaveis.indices.forEach { i ->
                 runCatching {
                     regra.onAllNodes(rolavel, useUnmergedTree = unmerged)[i]
@@ -61,7 +64,6 @@ internal class VarreduraDeAcessibilidade(private val regra: ComposeContentTestRu
                 regra.waitForIdle()
             }
         }
-        return vistos.values.toList()
     }
 
     /** Texto e descrição do próprio nó (já mesclados, quando o nó agrega filhos). */
@@ -100,8 +102,8 @@ internal class VarreduraDeAcessibilidade(private val regra: ComposeContentTestRu
 
     /** Clicável com rótulo falável e área ≥ 48 × 48 dp (§8). */
     fun conferirClicaveis(tela: String) {
-        val problemas = mutableListOf<String>()
-        varrer(hasClickAction()).forEach { no ->
+        val problemas = linkedSetOf<String>()
+        varrer(hasClickAction()) { no ->
             if (!no.escondidoDaAcessibilidade() && !no.temRotuloParaTalkBack() && !no.ehLinkInline()) {
                 problemas += "clicável sem rótulo para o TalkBack: $no"
             }
@@ -190,12 +192,12 @@ internal class VarreduraDeAcessibilidade(private val regra: ComposeContentTestRu
      * fonte de 200% — na árvore NÃO mesclada, para chegar a cada `Text` real.
      */
     fun conferirFonteGrande(tela: String) {
-        val cortados = mutableListOf<String>()
-        varrer(temLayoutDeTexto, unmerged = true).forEach { no ->
+        val cortados = linkedSetOf<String>()
+        varrer(temLayoutDeTexto, unmerged = true) { no ->
             val layouts = mutableListOf<TextLayoutResult>()
             no.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
-            if (layouts.firstOrNull()?.cortado() != true) return@forEach
-            if (no.dentroDeCampoEditavel()) return@forEach
+            if (layouts.firstOrNull()?.cortado() != true) return@varrer
+            if (no.dentroDeCampoEditavel()) return@varrer
             if (no.dentroDeInterativo() || no.ehValor()) {
                 cortados += "\"${no.rotuloProprio()}\" (${no.boundsInRoot})"
             }
