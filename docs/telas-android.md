@@ -407,7 +407,7 @@ Título "Fechar viagem" (barra). De cima para baixo:
 **Gerar** (`FecharViagemViewModel.exportar`): é o `exportarCiclo` do iOS, com a mesma ordem.
 1. Se a viagem tem alterações não enviadas (ou ainda não tem `backendId`) e não se aceitou pendências: `sync(forcar = true)`,
    esperando **no máximo 20 s** e **sem cancelar** o envio (`EsperaComTeto`; o teto é injetável nos testes).
-2. Sem `backendId` depois disso: erro "Ciclo ainda não sincronizado com o servidor" (a mensagem do iOS, `statusCode 400`).
+2. Sem `backendId` depois disso: erro "A viagem ainda não foi enviada. Conecte-se à internet e tente de novo." (a mensagem do iOS, `statusCode 400`).
 3. Se ainda sobram alterações e não se aceitou: **não exporta** e pergunta: diálogo com o título **"1 alteração ainda não foi
    enviada e fica fora do relatório"** (ou **"{n} alterações ainda não foram enviadas e ficam fora do relatório"**), botões
    **"Gerar assim mesmo"** e **"Cancelar"**. "Gerar assim mesmo" exporta direto, sem novo sync.

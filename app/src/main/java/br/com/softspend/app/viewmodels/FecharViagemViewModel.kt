@@ -205,7 +205,7 @@ class FecharViagemViewModel(
      * O `exportarCiclo` do iOS, na mesma ordem (§7.4):
      * 1. com alteração não enviada (ou sem `backendId`) e sem aceitar
      *    pendências: sync forçado, esperado no máximo [tetoSync];
-     * 2. sem `backendId` depois disso: o erro "Ciclo ainda não sincronizado";
+     * 2. sem `backendId` depois disso: o erro de exportação sem envio do iOS;
      * 3. sobrando alterações e sem aceitar: devolve [ResultadoExportacao.Pendencias] sem exportar;
      * 4. baixa o relatório e grava em `relatorios/`.
      */
@@ -224,7 +224,7 @@ class FecharViagemViewModel(
         // Relida depois do sync: o `backendId` pode ter acabado de chegar.
         val viagem = repositorio.observarViagem(id).first()
         val backendId = viagem?.backendId
-            ?: throw APIError.ServerError(CICLO_NAO_SINCRONIZADO, "-", 400)
+            ?: throw APIError.ServerError(VIAGEM_NAO_ENVIADA, "-", 400)
 
         if (!aceitarPendencias) {
             val pendentes = repositorio.contarAlteracoesDaViagem(id)
@@ -247,7 +247,7 @@ class FecharViagemViewModel(
         const val ARG_CICLO_ID = "cicloId"
 
         /** A mensagem do iOS (`statusCode 400`). */
-        const val CICLO_NAO_SINCRONIZADO = "Ciclo ainda não sincronizado com o servidor"
+        const val VIAGEM_NAO_ENVIADA = "A viagem ainda não foi enviada. Conecte-se à internet e tente de novo."
         const val TITULO_SEM_CONEXAO = "Sem conexão"
         const val MENSAGEM_SEM_CONEXAO = "Você precisa estar online para exportar o relatório."
 

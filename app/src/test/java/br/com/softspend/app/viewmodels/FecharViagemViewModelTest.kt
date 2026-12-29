@@ -376,7 +376,7 @@ class FecharViagemViewModelTest {
         assertEquals(1, chamadasSync)
         assertTrue(api.chamadas.isEmpty())
         assertEquals("Erro", vm.estado.value.erro?.titulo)
-        assertEquals("Ciclo ainda não sincronizado com o servidor", vm.estado.value.erro?.mensagem)
+        assertEquals("A viagem ainda não foi enviada. Conecte-se à internet e tente de novo.", vm.estado.value.erro?.mensagem)
         assertFalse(vm.estado.value.exportando)
         vm.erroLido()
         assertNull(vm.estado.value.erro)
