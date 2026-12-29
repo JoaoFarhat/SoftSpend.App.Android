@@ -310,10 +310,13 @@ class DetalheViagemViewModelTest {
     private fun marcado(valor: String, marca: QuemPagou?): (UUID) -> Gasto =
         { diaId -> gastoDeTeste(valor = BigDecimal(valor), diaId = diaId).copy(quemPagou = marca) }
 
-    private fun abrirCom(v: Viagem): DetalheViagemViewModel {
+    private fun abrirCom(v: Viagem, meuId: String? = null): DetalheViagemViewModel {
         repo.viagens.value = listOf(v)
-        return DetalheViagemViewModel(repo, SavedStateHandle(mapOf(DetalheViagemViewModel.ARG_CICLO_ID to v.id.toString())))
-            .also { scheduler.advanceUntilIdle() }
+        return DetalheViagemViewModel(
+            repo,
+            SavedStateHandle(mapOf(DetalheViagemViewModel.ARG_CICLO_ID to v.id.toString())),
+            usuarioId = { meuId },
+        ).also { scheduler.advanceUntilIdle() }
     }
 
     @Test fun aReembolsarApareceComMarcasESomaSoOProprioBolso() {
@@ -347,13 +350,63 @@ class DetalheViagemViewModelTest {
         assertEquals("A reembolsar: R$ 72,10", abrirCom(v).estado.value.textoAReembolsar)
     }
 
-    /** Viagem compartilhada (convidado): a soma é a de todos os gastos que o aparelho tem, de quem quer que tenha lançado. */
-    @Test fun aReembolsarNaViagemCompartilhadaSomaTodosOsGastos() {
+    private val donoReembolso = MembroDaViagem("dono-1", "ana", PapelNaViagem.DONO)
+    private val convReembolso = MembroDaViagem("conv-1", "bia", PapelNaViagem.CONVIDADO)
+
+    private fun marcadoPor(valor: String, autor: String?, backendId: Long? = 900): (UUID) -> Gasto =
+        { diaId ->
+            gastoDeTeste(valor = BigDecimal(valor), diaId = diaId)
+                .copy(quemPagou = QuemPagou.PROPRIO, lancadoPor = autor, backendId = backendId)
+        }
+
+    /** A viagem com dona e convidado; [papel] é o de quem está logada neste aparelho. */
+    private fun compartilhada(papel: String, v: Viagem): Viagem =
+        v.copy(papel = papel, membros = listOf(donoReembolso, convReembolso))
+
+    /** Na viagem compartilhada, cada pessoa vê a soma só dos gastos que ela lançou. */
+    @Test fun aReembolsarNaViagemCompartilhadaSomaSoOsMeus() {
         val v = comGastos(
-            { diaId -> gastoDeTeste(valor = BigDecimal("20"), diaId = diaId).copy(quemPagou = QuemPagou.PROPRIO, lancadoPor = "dono-1") },
-            { diaId -> gastoDeTeste(valor = BigDecimal("5"), diaId = diaId).copy(quemPagou = QuemPagou.PROPRIO, lancadoPor = "conv-1") },
-        ).copy(papel = PapelNaViagem.CONVIDADO)
-        assertEquals("A reembolsar: R$ 25,00", abrirCom(v).estado.value.textoAReembolsar)
+            marcadoPor("20", "dono-1"),
+            marcadoPor("5", "conv-1"),
+        )
+        val daDona = compartilhada(PapelNaViagem.DONO, v)
+        val doConvidado = compartilhada(PapelNaViagem.CONVIDADO, v)
+
+        assertEquals("A reembolsar: R$ 5,00", abrirCom(doConvidado, meuId = "conv-1").estado.value.textoAReembolsar)
+        assertEquals("A reembolsar: R$ 20,00", abrirCom(daDona, meuId = "dono-1").estado.value.textoAReembolsar)
+    }
+
+    /** Gasto marcado só por outra pessoa não faz a linha aparecer para mim. */
+    @Test fun aReembolsarSomeQuandoSoOutraPessoaMarcou() {
+        val soDoDono = compartilhada(PapelNaViagem.CONVIDADO, comGastos(marcadoPor("20", "dono-1")))
+        val soDoConvidado = compartilhada(PapelNaViagem.DONO, comGastos(marcadoPor("5", "conv-1")))
+
+        assertNull(abrirCom(soDoDono, meuId = "conv-1").estado.value.textoAReembolsar)
+        assertNull(abrirCom(soDoConvidado, meuId = "dono-1").estado.value.textoAReembolsar)
+    }
+
+    /** No convidado, gasto antigo sem `lancadoPor` é da dona; só o ainda não enviado deste aparelho é meu. */
+    @Test fun noConvidadoGastoSemLancadoPorSoContaSeAindaNaoSubiu() {
+        val v = compartilhada(
+            PapelNaViagem.CONVIDADO,
+            comGastos(
+                marcadoPor("7", null, backendId = null),
+                marcadoPor("30", null, backendId = 701),
+            ),
+        )
+        assertEquals("A reembolsar: R$ 7,00", abrirCom(v, meuId = "conv-1").estado.value.textoAReembolsar)
+    }
+
+    /** Na dona, gasto antigo sem `lancadoPor` é dela (de antes do compartilhamento). */
+    @Test fun naDonaGastoSemLancadoPorComBackendIdConta() {
+        val v = compartilhada(PapelNaViagem.DONO, comGastos(marcadoPor("20", null, backendId = 701)))
+        assertEquals("A reembolsar: R$ 20,00", abrirCom(v, meuId = "dono-1").estado.value.textoAReembolsar)
+    }
+
+    /** O convidado saiu da viagem, mas o `lancadoPor` do gasto continua dele: não vira gasto da dona. */
+    @Test fun gastoDeConvidadoQueSaiuNaoContaNaViagemSoDaDona() {
+        val v = comGastos(marcadoPor("5", "conv-1")).copy(membros = listOf(donoReembolso))
+        assertNull(abrirCom(v, meuId = "dono-1").estado.value.textoAReembolsar)
     }
 
     // endregion

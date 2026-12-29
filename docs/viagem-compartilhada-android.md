@@ -142,8 +142,8 @@ O Detalhe da viagem relê ao abrir e a cada volta do app ao primeiro plano (`Pri
   aparelho) ou nada (gasto antigo sem `lancado_por`, conta que já saiu da lista, viagem só do dono).
 - **Cartão da lista de viagens** (`rotuloCompartilhada`): "Compartilhada · N pessoas" (N = membros), também no
   TalkBack. Quando só o dono resta, o cartão volta a não mostrar "Compartilhada".
-- `a_reembolsar` e "quem pagou" seguem a tarefa de 22/12 (soma de todos os gastos que o aparelho tem); esta tarefa
-  não mexe neles.
+- `a_reembolsar` e "quem pagou" seguiam a tarefa de 22/12 quando esta tarefa entrou. Desde 29/12, o "A reembolsar"
+  da tela soma só os gastos lançados pela conta logada (`ReembolsoDaViagem.ehMeu`); o resto do "quem pagou" não mudou.
 - Testes: `ParticipantesDaViagemViewModelTest` (ordem, dono, convidado, offline, viagem só do dono),
   `DetalheViagemCompartilhadaViewTest` (a tela em Compose), `ViagemCompartilhadaTelasTest` (ordem, e-mail,
   rótulo do cartão, "Lançado por" nos três casos), `SairDaViagemTest` (banco de verdade: some sem aviso; 404 conta

@@ -95,16 +95,19 @@ data class EstadoDetalheViagem(
         get() = if (mostrarSozinho) SO_VOCE_NA_VIAGEM else null
 
     /**
-     * "A reembolsar: R$ 123,45": só quando algum gasto vivo da viagem tem
-     * marca de "Quem pagou" (com marca mas sem `PROPRIO`, "R$ 0,00"). Soma o
-     * valor em reais dos gastos do próprio bolso que o aparelho tem (na viagem
-     * compartilhada, de todos); não entra no saldo, na diária nem no teto.
+     * "A reembolsar: R$ 123,45": só quando algum gasto vivo **meu** tem marca
+     * de "Quem pagou" (com marca mas sem `PROPRIO`, "R$ 0,00"). Soma o valor
+     * em reais dos gastos do próprio bolso lançados pela conta logada; na
+     * viagem compartilhada, o gasto lançado por outra pessoa não entra nem
+     * faz a linha aparecer. Não entra no saldo, na diária nem no teto.
      */
     val textoAReembolsar: String?
         get() {
-            val gastos = viagem?.dias.orEmpty().flatMap { it.gastos }
-            if (!ReembolsoDaViagem.temMarca(gastos)) return null
-            return "A reembolsar: ${formatarBRL(ReembolsoDaViagem.aReembolsar(gastos))}"
+            val v = viagem ?: return null
+            val meusGastos = v.dias.flatMap { it.gastos }
+                .filter { ReembolsoDaViagem.ehMeu(it, v, meuId) }
+            if (!ReembolsoDaViagem.temMarca(meusGastos)) return null
+            return "A reembolsar: ${formatarBRL(ReembolsoDaViagem.aReembolsar(meusGastos))}"
         }
 
     /** O dono tira convidados; nunca a si mesmo. */

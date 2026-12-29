@@ -499,9 +499,10 @@ daquela viagem.
   "Importar fatura do cartão" entra na fase 5). Excluir pede: título **"Excluir {Cidade}?"** (ou "Excluir viagem?"), mensagem **"A
   viagem e todos os gastos dela serão apagados."**, botões **"Excluir viagem"** e **"Cancelar"**; sucesso volta; falha: diálogo
   de erro. Ao abrir, `abrirViagem(id)` (sem trocar a do Início).
-- No topo do **Detalhe da viagem**, quando algum gasto vivo tem marca de "Quem pagou": **"A reembolsar: R$ …"**, acima de
-  "Quem está na viagem" quando as duas aparecem; soma só os gastos "Do próprio bolso" em reais (sem nenhum deles, aparece
-  "R$ 0,00") e é só informativo — não entra no saldo, na diária nem no teto.
+- No topo do **Detalhe da viagem**, quando algum gasto vivo lançado pela pessoa logada tem marca de "Quem pagou":
+  **"A reembolsar: R$ …"**, acima de "Quem está na viagem" quando as duas aparecem; soma só os gastos "Do próprio bolso"
+  que ela lançou, em reais (sem nenhum deles, aparece "R$ 0,00") e é só informativo — não entra no saldo, na diária nem
+  no teto. Na viagem compartilhada, gasto lançado por outra pessoa não soma nem faz a linha aparecer.
 
 ### 7.8 Perfil e ajustes (`PerfilView`, de verdade)
 
