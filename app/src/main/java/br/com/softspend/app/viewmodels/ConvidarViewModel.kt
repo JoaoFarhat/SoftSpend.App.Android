@@ -134,7 +134,7 @@ class ConvidarViewModel(
             }
             if (viagem.backendId == null) {
                 _estado.update {
-                    it.copy(gerando = false, erro = MensagemDeErro(mensagem = FecharViagemViewModel.CICLO_NAO_SINCRONIZADO))
+                    it.copy(gerando = false, erro = MensagemDeErro(mensagem = FecharViagemViewModel.VIAGEM_NAO_ENVIADA))
                 }
                 return@launch
             }

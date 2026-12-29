@@ -323,7 +323,7 @@ class ConviteViewModelTest {
         val vm = convidar(cicloId)
 
         val estado = esperar(vm.estado) { it.erro != null }
-        assertEquals(FecharViagemViewModel.CICLO_NAO_SINCRONIZADO, estado.erro?.mensagem)
+        assertEquals(FecharViagemViewModel.VIAGEM_NAO_ENVIADA, estado.erro?.mensagem)
         assertNull(estado.codigo)
         assertTrue(api.chamadas.isEmpty())
     }
