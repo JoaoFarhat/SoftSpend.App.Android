@@ -4,11 +4,13 @@ import android.content.Context
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import br.com.softspend.app.models.CicloResponse
+import br.com.softspend.app.models.CicloSoftex
 import br.com.softspend.app.models.DiaSoftexResponse
 import br.com.softspend.app.models.GastosDiaResponse
 import br.com.softspend.app.models.MembroResponse
 import br.com.softspend.app.models.PapelNaViagem
 import br.com.softspend.app.models.SoftSpendDatabase
+import br.com.softspend.app.models.SyncStatus
 import br.com.softspend.app.models.bancoEmMemoria
 import br.com.softspend.app.network.FakeSyncApi
 import br.com.softspend.app.network.FakeViagemCompartilhadaAPI
@@ -141,6 +143,28 @@ class ConviteViewModelTest {
     /** A viagem do dono já no aparelho (lida do servidor, com o id 10 de lá). */
     private fun viagemNoAparelho(papel: String = PapelNaViagem.DONO): UUID =
         runBlocking { repo.gravarViagemRecebida(viagemDoServidor(papel = papel)) }!!
+
+    /** A viagem criada sem internet: está no aparelho, ainda sem o id do servidor. */
+    private fun criarViagemSemEnviar(): UUID {
+        runBlocking {
+            repo.criarViagem(
+                destino = "Lisboa",
+                ida = LocalDate.of(2026, 9, 1),
+                volta = LocalDate.of(2026, 9, 3),
+                total = BigDecimal("300"),
+            )
+        }
+        return runBlocking { repo.observarViagens().first() }.single().id
+    }
+
+    /** Muda a linha da viagem como o envio ou a leitura do servidor faria. */
+    private fun alterarViagemNoBanco(cicloId: UUID, mudar: (CicloSoftex) -> CicloSoftex) {
+        runBlocking {
+            val dao = banco.cicloDao()
+            val ciclo = dao.buscar(cicloId, eu)!!
+            dao.atualizar(mudar(ciclo), eu)
+        }
+    }
 
     private fun <T> esperar(fluxo: kotlinx.coroutines.flow.StateFlow<T>, condicao: (T) -> Boolean): T =
         runBlocking { withTimeout(5_000) { fluxo.first(condicao) } }
@@ -311,20 +335,50 @@ class ConviteViewModelTest {
     }
 
     @Test fun viagemNaoSincronizadaNaoChamaServidor() {
-        runBlocking {
-            repo.criarViagem(
-                destino = "Lisboa",
-                ida = LocalDate.of(2026, 9, 1),
-                volta = LocalDate.of(2026, 9, 3),
-                total = BigDecimal("300"),
-            )
-        }
-        val cicloId = runBlocking { repo.observarViagens().first() }.single().id
-        val vm = convidar(cicloId)
+        val vm = convidar(criarViagemSemEnviar())
 
         val estado = esperar(vm.estado) { it.erro != null }
-        assertEquals(FecharViagemViewModel.VIAGEM_NAO_ENVIADA, estado.erro?.mensagem)
+        assertEquals(FrasesDoConvite.VIAGEM_NAO_ENVIADA, estado.erro?.mensagem)
         assertNull(estado.codigo)
+        assertTrue(api.chamadas.isEmpty())
+    }
+
+    @Test fun gerarReleAViagemQuandoOEnvioTermina() {
+        val cicloId = criarViagemSemEnviar()
+        val vm = abrirConvidar(cicloId)
+        assertEquals(FrasesDoConvite.VIAGEM_NAO_ENVIADA, vm.estado.value.erro?.mensagem)
+
+        vm.erroLido()
+        vm.gerar()
+
+        val aindaSemEnvio = esperar(vm.estado) { it.erro != null }
+        assertEquals(FrasesDoConvite.VIAGEM_NAO_ENVIADA, aindaSemEnvio.erro?.mensagem)
+        assertNull(aindaSemEnvio.codigo)
+        assertTrue(api.chamadas.isEmpty())
+
+        alterarViagemNoBanco(cicloId) {
+            it.copy(backendId = 7, syncStatusRaw = SyncStatus.SYNCED.valor)
+        }
+        vm.erroLido()
+        vm.gerar()
+
+        val estado = esperar(vm.estado) { it.codigo != null }
+        assertEquals("ABCD2345", estado.codigo)
+        assertNull(estado.erro)
+        assertEquals(listOf("GERAR 7"), api.chamadas)
+    }
+
+    @Test fun viagemQueViraDeConvidadoAntesDoGerarVoltaSemChamar() {
+        val cicloId = criarViagemSemEnviar()
+        val vm = abrirConvidar(cicloId)
+        alterarViagemNoBanco(cicloId) { it.copy(papel = PapelNaViagem.CONVIDADO) }
+
+        vm.erroLido()
+        vm.gerar()
+
+        val estado = esperar(vm.estado) { it.concluido }
+        assertNull(estado.codigo)
+        assertNull(estado.erro)
         assertTrue(api.chamadas.isEmpty())
     }
 
