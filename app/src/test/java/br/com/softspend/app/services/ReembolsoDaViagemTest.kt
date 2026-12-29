@@ -3,11 +3,16 @@ package br.com.softspend.app.services
 import br.com.softspend.app.models.Categoria
 import br.com.softspend.app.models.Gasto
 import br.com.softspend.app.models.GastosDia
+import br.com.softspend.app.models.MembroDaViagem
+import br.com.softspend.app.models.PapelNaViagem
 import br.com.softspend.app.models.QuemPagou
 import java.math.BigDecimal
 import java.time.Instant
+import java.time.LocalDate
 import java.util.UUID
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** A soma local do "a reembolsar" (a mesma conta do `a_reembolsar` do servidor). */
@@ -97,6 +102,53 @@ class ReembolsoDaViagemTest {
         assertEquals(false, ReembolsoDaViagem.temMarca(emptyList()))
         assertEquals(false, ReembolsoDaViagem.temMarca(listOf(doDominio("10", null))))
         assertEquals(true, ReembolsoDaViagem.temMarca(listOf(doDominio("10", null), doDominio("5", QuemPagou.ADIANTAMENTO))))
+    }
+
+    // MARK: ehMeu (quem lançou na viagem compartilhada)
+
+    private val dono = MembroDaViagem("dono-1", "ana", PapelNaViagem.DONO)
+    private val convidado = MembroDaViagem("conv-1", "bia", PapelNaViagem.CONVIDADO)
+
+    private fun viagemDeReembolso(papel: String, membros: List<MembroDaViagem>) =
+        viagemDeTeste(titulo = "Lisboa", ida = LocalDate.of(2026, 9, 1), volta = LocalDate.of(2026, 9, 2))
+            .copy(papel = papel, membros = membros)
+
+    private fun compartilhada(papel: String) = viagemDeReembolso(papel, listOf(dono, convidado))
+
+    private fun gastoDaViagem(lancadoPor: String?, backendId: Long? = 900) =
+        gastoDeTeste(diaId = diaId).copy(lancadoPor = lancadoPor, backendId = backendId)
+
+    @Test fun ehMeuComparaLancadoPorComMeuId() {
+        val doConvidado = compartilhada(PapelNaViagem.CONVIDADO)
+        val daDona = compartilhada(PapelNaViagem.DONO)
+        assertTrue(ReembolsoDaViagem.ehMeu(gastoDaViagem("conv-1"), doConvidado, meuId = "conv-1"))
+        assertFalse(ReembolsoDaViagem.ehMeu(gastoDaViagem("dono-1"), doConvidado, meuId = "conv-1"))
+        assertTrue(ReembolsoDaViagem.ehMeu(gastoDaViagem("dono-1"), daDona, meuId = "dono-1"))
+    }
+
+    @Test fun ehMeuSemLancadoPorDependeDeBackendIdEPapel() {
+        val doConvidado = compartilhada(PapelNaViagem.CONVIDADO)
+        val daDona = compartilhada(PapelNaViagem.DONO)
+
+        assertTrue(ReembolsoDaViagem.ehMeu(gastoDaViagem(null, backendId = null), doConvidado, meuId = "conv-1"))
+        assertFalse(ReembolsoDaViagem.ehMeu(gastoDaViagem(null, backendId = 900), doConvidado, meuId = "conv-1"))
+        assertTrue(ReembolsoDaViagem.ehMeu(gastoDaViagem(null, backendId = 900), daDona, meuId = "dono-1"))
+    }
+
+    /** Sem o id da conta, a comparação não arrisca na viagem compartilhada; na não compartilhada, o gasto é meu. */
+    @Test fun ehMeuComMeuIdNuloSoContaViagemNaoCompartilhada() {
+        val gastoAntigo = gastoDaViagem(null, backendId = 900)
+        val naoCompartilhada = viagemDeReembolso(PapelNaViagem.DONO, listOf(dono))
+
+        assertTrue(ReembolsoDaViagem.ehMeu(gastoAntigo, naoCompartilhada, meuId = null))
+        assertFalse(ReembolsoDaViagem.ehMeu(gastoAntigo, compartilhada(PapelNaViagem.DONO), meuId = null))
+        assertFalse(ReembolsoDaViagem.ehMeu(gastoAntigo, compartilhada(PapelNaViagem.CONVIDADO), meuId = null))
+    }
+
+    /** O convidado saiu e a viagem voltou a ser só da dona, mas o gasto continua tendo sido lançado por ele. */
+    @Test fun ehMeuNaoContaGastoDeConvidadoQueSaiu() {
+        val soDaDona = viagemDeReembolso(PapelNaViagem.DONO, listOf(dono))
+        assertFalse(ReembolsoDaViagem.ehMeu(gastoDaViagem("conv-1"), soDaDona, meuId = "dono-1"))
     }
 
     @Test fun rotulosSaoOsDoRelatorio() {
