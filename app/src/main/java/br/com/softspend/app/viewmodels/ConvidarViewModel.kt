@@ -34,6 +34,7 @@ object FrasesDoConvite {
     const val CODIGO_INVALIDO = "Código inválido, vencido ou já usado."
     const val VIAGEM_CHEIA = "Esta viagem já tem 5 convidados."
     const val SEM_CONEXAO = "Sem conexão. Tente de novo quando voltar."
+    const val VIAGEM_NAO_ENVIADA = "A viagem ainda está sendo enviada. Tente de novo em instantes."
     const val AVISO_GERAR_NOVO = "Gerar um novo código cancela o anterior."
     const val VALIDADE = "Vale por 7 dias."
 
@@ -113,42 +114,51 @@ class ConvidarViewModel(
     private val _estado = MutableStateFlow(EstadoConvidar())
     val estado: StateFlow<EstadoConvidar> = _estado.asStateFlow()
 
-    /** O id da viagem no servidor, lido uma vez ao abrir. */
+    /** O id da viagem no servidor, lido ao abrir e relido no "Gerar código" quando ainda não existia. */
     private var backendId: Long? = null
 
     init {
         _estado.update { it.copy(gerando = true) }
         viewModelScope.launch {
-            val viagem = try {
-                cicloId?.let { repositorio.observarViagem(it).first() }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _estado.update { it.copy(gerando = false, erro = e.paraErro()) }
-                return@launch
-            }
-            if (viagem == null || viagem.ehConvidado) {
-                // Só o dono convida (a tela nem mostra o botão ao convidado).
-                _estado.update { it.copy(gerando = false, concluido = true) }
-                return@launch
-            }
-            if (viagem.backendId == null) {
-                _estado.update {
-                    it.copy(gerando = false, erro = MensagemDeErro(mensagem = FecharViagemViewModel.VIAGEM_NAO_ENVIADA))
-                }
-                return@launch
-            }
-            backendId = viagem.backendId
+            lerBackendIdDaViagem()
             _estado.update { it.copy(gerando = false) }
         }
     }
 
+    private suspend fun lerBackendIdDaViagem(): Long? {
+        val viagem = try {
+            cicloId?.let { repositorio.observarViagem(it).first() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _estado.update { it.copy(gerando = false, erro = e.paraErro()) }
+            return null
+        }
+        if (viagem == null || viagem.ehConvidado) {
+            // Só o dono convida (a tela nem mostra o botão ao convidado).
+            _estado.update { it.copy(gerando = false, concluido = true) }
+            return null
+        }
+        val id = viagem.backendId
+        if (id == null) {
+            _estado.update {
+                it.copy(gerando = false, erro = MensagemDeErro(mensagem = FrasesDoConvite.VIAGEM_NAO_ENVIADA))
+            }
+            return null
+        }
+        backendId = id
+        return id
+    }
+
     /** "Gerar código" da abertura ou "Gerar novo código" (cancela o anterior no servidor). */
     fun gerar() {
-        val id = backendId ?: return
         if (_estado.value.ocupado) return
         _estado.update { it.copy(gerando = true) }
-        viewModelScope.launch { pedirCodigo(id) }
+        viewModelScope.launch {
+            val id = backendId ?: lerBackendIdDaViagem() ?: return@launch
+            _estado.update { it.copy(erro = null) }
+            pedirCodigo(id)
+        }
     }
 
     private suspend fun pedirCodigo(id: Long) {
